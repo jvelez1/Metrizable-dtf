@@ -1,5 +1,6 @@
 import { base, check, importWidth, MAX_INPUT } from './model'
 import type { Source, DocumentState, Settings } from './model'
+import { flat, inspectAttribute, inspectStylesheet, unsafe } from './css'
 const encoder = new TextEncoder()
 const decoder = new TextDecoder('utf-8', { fatal: true })
 const signature = encoder.encode('MDTF1\n')
@@ -18,10 +19,14 @@ function dimension(raw: string | null): number {
   return Number(m[1]) * unit[m[2]?.toLowerCase() || 'px']
 }
 const supported = new Set(
-  'svg g defs path rect circle ellipse line polyline polygon linearGradient radialGradient stop clipPath title desc metadata'.split(
+  'svg g defs path rect circle ellipse line polyline polygon linearGradient radialGradient stop clipPath style title desc'.split(
     ' ',
   ),
 )
+// Namespaces of data that only Inkscape, Illustrator or Affinity read back.
+const editor =
+  /^https?:\/\/(www\.inkscape\.org|(inkscape|sodipodi)\.sourceforge\.net|ns\.adobe\.com|www\.serif\.com|www\.affinity\.studio)\//
+const doctype = /<!DOCTYPE\s+svg(\s+(PUBLIC\s+("[^"]*"|'[^']*')|SYSTEM)\s+("[^"]*"|'[^']*'))?\s*>/i
 function utf8(bytes: Uint8Array) {
   try {
     return decoder.decode(bytes)
@@ -45,8 +50,10 @@ function sideways(exif: DataView) {
 }
 export function inspectSvg(bytes: Uint8Array) {
   if (bytes.length > 4_000_000) throw Error('size')
-  const text = utf8(bytes)
-  if (/<!DOCTYPE|<!ENTITY|<\?xml-stylesheet|<script\b/i.test(text)) throw Error('unsafe')
+  // The parser never sees the DOCTYPE, so it cannot load a DTD.
+  const text = utf8(bytes).replace(doctype, '')
+  if (/<\?xml-stylesheet|<script\b/i.test(text)) throw Error('unsafe')
+  if (/<!DOCTYPE|<!ENTITY/i.test(text)) throw Error('entity')
   const doc = new DOMParser().parseFromString(text, 'image/svg+xml')
   const svg = doc.documentElement
   if (
@@ -55,9 +62,14 @@ export function inspectSvg(bytes: Uint8Array) {
     doc.querySelector('parsererror')
   )
     throw Error('svg')
-  const nodes = svg.querySelectorAll('*')
-  if (nodes.length > 12000) throw Error('size')
-  for (const node of [svg, ...nodes]) {
+  if (svg.querySelectorAll('*').length > 12000) throw Error('size')
+  for (const node of svg.querySelectorAll('*'))
+    if (
+      editor.test(node.namespaceURI ?? '') ||
+      (node.localName === 'metadata' && node.namespaceURI === svg.namespaceURI)
+    )
+      node.remove()
+  for (const node of [svg, ...svg.querySelectorAll('*')]) {
     if (node.localName === 'text' || node.localName === 'tspan') throw Error('text')
     if (
       !supported.has(node.localName) ||
@@ -67,19 +79,20 @@ export function inspectSvg(bytes: Uint8Array) {
       throw Error('unsupported')
     let depth = 0
     for (let p = node.parentElement; p; p = p.parentElement) if (++depth > 64) throw Error('size')
-    for (const attr of node.attributes) {
-      const v = attr.value
-      if (
-        /^on|^href$|^src$|^base$/i.test(attr.localName) ||
-        /javascript:|data:|file:|@import|image-set\(|src\(|\\|\/\*/i.test(v)
-      )
-        throw Error('unsafe')
-      if (/url\s*\(/i.test(v.replace(/url\(\s*['"]?#[\w.-]+['"]?\s*\)/gi, ''))) throw Error('unsafe')
-      if (
-        /^(mask|filter|vector-effect|marker.*)$/i.test(attr.localName) ||
-        /\b(mask|filter|vector-effect|marker[^:]*):/i.test(v)
-      )
-        throw Error('unsupported')
+    if (node.localName === 'style') {
+      inspectStylesheet(node)
+      node.textContent = flat(node.textContent!)
+    }
+    for (const attr of [...node.attributes]) {
+      // The renderer drops lengths with outer spaces and splits class names only at a space.
+      const v = attr.localName === 'id' ? attr.value : (attr.value = flat(attr.value))
+      if (editor.test(attr.namespaceURI ?? '')) {
+        node.removeAttributeNode(attr)
+        continue
+      }
+      const link = attr.localName === 'href' && /Gradient$/.test(node.localName) && /^#[\w.-]+$/.test(v)
+      if ((/^on|^href$|^src$|^base$/i.test(attr.localName) && !link) || unsafe(v)) throw Error('unsafe')
+      inspectAttribute(attr.localName, v)
     }
   }
   const b = svg

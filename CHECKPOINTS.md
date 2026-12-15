@@ -47,7 +47,7 @@ Dot positions and some edge pixels differ slightly from e982020, so a saved proj
 
 - Known limitation, left unchanged by decision. A large PNG tagged 72 ppi exceeds the output limit as soon as it opens at 300 ppi. 2,000 × 2,000 px is about 705 mm. The original file and its physical size are kept, and the operator enters a smaller width. Until then the previous design stays dimmed behind the message. Automatic size suggestions will have a dedicated issue.
 - Fixed later in #18. A PNG that passed inspection but could not be decoded showed the general render message, and an SVG was only rendered after it replaced the current design.
-- Common Inkscape and Illustrator exports can be refused because of editor namespaces or `<style>` blocks. This is the documented static subset.
+- Partly addressed in #17. Inkscape, Illustrator and Affinity exports were refused because of editor data, a `DOCTYPE`, linked gradients or `<style>` blocks. Clones, masks, patterns, blur and live text are still refused.
 - Pixels where the removed color blends into another color keep a trace of it at zero tolerance. Raise the tolerance.
 - The Podman image build passed its Rust, type and TypeScript stages. The virtual machine, with 2 GB shared by other containers, then ran out of memory in the DOM harness. Issue #4 needs more memory available.
 - Headless Chromium only. Safari, Firefox, native file dialogs and physical prints were not tested.
