@@ -3,5 +3,5 @@
 version = 4
 
 [[package]]
-name = "metrizable-dtf"
+name = "romy-dtf"
 version = "0.1.0"

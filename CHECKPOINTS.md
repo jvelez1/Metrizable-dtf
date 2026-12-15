@@ -1,4 +1,4 @@
-# Metrizable-dtf · checkpoints
+# RomyDTF · checkpoints
 
 **Paused at step 6, before Podman.** The real browser check passed and awaits review. Step 7 has not started. Each row is a stopping point. Proceed one agreed step at a time and report the evidence and any limitations before opening another feature.
 

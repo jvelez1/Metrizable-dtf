@@ -1,4 +1,4 @@
-# Metrizable-dtf · 0.1.0
+# RomyDTF · 0.1.0
 
 A local editor for preparing one artwork file at a time for an external DTF supplier. The first target is Apple Silicon macOS. The editor supports English and Spanish. See [the step-by-step checklist](CHECKPOINTS.md) for what was tested and where work paused.
 
@@ -21,14 +21,16 @@ Shortcuts include ⌘O, ⌘S, ⌘Z, ⇧⌘Z and ⌘E. Use F to fit, 1 for actual
 
 ## Podman on the Mac
 
+**Upgrading from an earlier name.** Save the current project as a portable `.mdtf` file before switching. Stop the previous container to free port 3847. RomyDTF uses a separate volume and launch key. Open the saved copy in RomyDTF and verify it before retiring any older data. The v1 project format is unchanged.
+
 The launcher is prepared for the local rootless connection named `podman-machine-default`. Actual startup and persistence across container replacement still need verification on a Mac with access to the Podman VM.
 
 - Double-click [Start.command](Start.command) in Finder or run `./Start.command` in the project directory. Allow network access for the first image build. A later normal launch uses the existing image. The launcher can start an existing Podman machine. It does not initialize or reset one.
-- The script opens a private link to the editor on 127.0.0.1 port 3847. Reopen through the launcher to connect a new tab. Keep the link private. The key is stored under `~/Library/Application Support/Metrizable-dtf/launch-key` and as a Podman secret. The page consumes the fragment, saves it in session storage and clears it from the address bar.
-- One non-root container serves the UI, saves the current project in the named volume `metrizable-dtf-data` and runs the native image processing command for exports. Preview rendering runs in the browser. No home folder or Podman socket is mounted.
+- The script opens a private link to the editor on 127.0.0.1 port 3847. Reopen through the launcher to connect a new tab. Keep the link private. The key is stored under `~/Library/Application Support/RomyDTF/launch-key` and as a Podman secret. The page consumes the fragment, saves it in session storage and clears it from the address bar.
+- One non-root container serves the UI, saves the current project in the named volume `romy-dtf-data` and runs the native image processing command for exports. Preview rendering runs in the browser. No home folder or Podman socket is mounted.
 - Wait for **Saved locally** before closing. Autosave holds only one active project. Download a project copy before switching designs, updating, or deleting a Podman machine or volume. In case of a revision conflict, save a copy and reopen the latest version. There is no live collaboration.
-- Stop with `podman --connection podman-machine-default stop metrizable-dtf`. Reopen with the launcher. After source changes, `./Start.command --build` rebuilds and replaces the labelled app container, preserves the volume and rotates the key. Close old tabs first. The launcher requires a free port 3847 and a VM capable of the 1 GiB and two CPU container limits.
-- If launch fails, check `podman --connection podman-machine-default info` and `podman --connection podman-machine-default logs metrizable-dtf`. Do not share the launch key. No installation of Docker or a separate database is needed.
+- Stop with `podman --connection podman-machine-default stop romy-dtf`. Reopen with the launcher. After source changes, `./Start.command --build` rebuilds and replaces the labelled app container, preserves the volume and rotates the key. Close old tabs first. The launcher requires a free port 3847 and a VM capable of the 1 GiB and two CPU container limits.
+- If launch fails, check `podman --connection podman-machine-default info` and `podman --connection podman-machine-default logs romy-dtf`. Do not share the launch key. No installation of Docker or a separate database is needed.
 
 ## Scope and limits
 

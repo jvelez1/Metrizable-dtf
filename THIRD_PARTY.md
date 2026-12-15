@@ -1,4 +1,4 @@
-# Metrizable-dtf third-party components
+# RomyDTF third-party components
 
 The bundled editor includes Svelte (MIT), fflate (MIT), Lucide (ISC and MIT) and Inter (SIL Open Font License 1.1). License texts from installed packages are included with the built editor in the third-party-notices template.
 
