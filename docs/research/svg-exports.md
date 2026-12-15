@@ -1,6 +1,6 @@
 # Inkscape and Illustrator SVG exports
 
-Research for [issue #17](https://github.com/jvelez1/Metrizable-dtf/issues/17), 15 December 2026. The importer is the unchanged version in 457859d. Nothing here is implemented. The supported subset still needs approval.
+Research for [issue #17](https://github.com/jvelez1/Metrizable-dtf/issues/17), 15 December 2026. The importer is the unchanged version in 457859d. Nothing here is implemented. Group A below was approved as the scope of issue #17 on 15 December 2026.
 
 ## Findings
 
@@ -32,7 +32,7 @@ Optimized exports need Inkscape opened as an app, for example with `open -n -W -
 
 ## Illustrator
 
-**Controlled exports are pending.** Illustrator is not installed on this Mac. No export was imitated.
+**Controlled exports are pending.** Illustrator was not available on the Mac used for this research. No export was imitated.
 
 As partial evidence, these are real files from Wikimedia Commons, marked there as made with Illustrator and published as CC0 or public domain. Their export settings are unknown and they may have been edited later. They are small and mostly old, so the counts do not describe current Illustrator behavior. Three are stored here unchanged.
 
@@ -53,12 +53,12 @@ As partial evidence, these are real files from Wikimedia Commons, marked there a
 
 None of these files gives a physical size in mm or inches. The three that open ask the operator to confirm the size.
 
-## Proposed subset, for approval
+## Supported subset
 
 | Group | Change | Samples that would open |
 | --- | --- | --- |
-| A, recommended now | Ignore editor-only elements, attributes and metadata in the copy sent to the renderer. Allow links between gradients in the same file. Accept a `DOCTYPE` without an internal subset. Accept `<style>` limited to simple class colors and strokes, with the existing link and script checks applied inside it. | Inkscape 2 → 6 of 11. Third-party 3 → 6 of 12. |
-| B, separate decision | Same-file clones, masks, patterns and blur. Each needs limits, because nested clones and large blurs can exhaust memory. | Inkscape 6 → 10 of 11 |
+| A, approved | Ignore editor-only elements, attributes and metadata in the copy sent to the renderer. Allow links between gradients in the same file. Accept a `DOCTYPE` without an internal subset. Accept `<style>` limited to simple class colors and strokes, with the existing link and script checks applied inside it. | Inkscape 2 → 6 of 11. Third-party 3 → 6 of 12. |
+| B, not approved, separate decision | Same-file clones, masks, patterns and blur. Each needs limits, because nested clones and large blurs can exhaust memory. | Inkscape 6 → 10 of 11 |
 | C, keep refusing | Live text, linked or embedded images, scripts, event handlers, `@import`, remote fonts, `ENTITY`, `<foreignObject>` and `<switch>`. Explain how to export again. | |
 
 Counts are derived from the listed causes. They have not been tested with a changed importer. The saved project would still contain the original bytes.
