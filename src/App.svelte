@@ -31,17 +31,21 @@
     ShieldCheck,
     Layers,
     Ruler,
+    Eraser,
   } from '@lucide/svelte'
   import Share from './Share.svelte'
   import { checks, messages } from './share'
   import Field from './Field.svelte'
   import Slider from './Slider.svelte'
   import {
+    added,
     base,
     advance,
+    check,
     confirm,
     draftScale,
     finest,
+    full,
     heightMM,
     importWidth,
     shapes,
@@ -77,6 +81,8 @@
     ellipse: 'M8 4a6.5 4 0 1 0 .01 0z',
     lines: 'M2 3h12v2H2zM2 7h12v2H2zM2 11h12v2H2z',
     crosshatch: 'M2 4h12v1.6H2zM2 10.4h12V12H2zM4 2h1.6v12H4zM10.4 2H12v12h-1.6z',
+    stochastic:
+      'M2 2h2v2H2zM8 1h2v2H8zM12 4h2v2h-2zM5 5h2v2H5zM9 7h2v2H9zM1 8h2v2H1zM5 10h2v2H5zM12 10h2v2h-2zM9 13h2v2H9zM2 13h2v2H2z',
   }
   $: shapeName = (s: Shape = 'circle') => t(s[0].toUpperCase() + s.slice(1))
   $: message = (code: string) => issue(lang, code)
@@ -154,6 +160,9 @@
   $: warnings = checks(doc, settings, result).map((i) => messages[i])
   $: controls = doc && !loading && !busy && !error && result && !exporting
   $: edited = doc && doc.cursor > 0
+  $: all = full(settings)
+  $: tones = settings.shadows !== undefined
+  $: stochastic = settings.shape === 'stochastic'
   $: exact = result && result.w === result.tw && result.h === result.th
   // An enlarged draft turns dots into blocks. Up close, render the screen at full resolution.
   $: zoomed =
@@ -466,7 +475,7 @@
   }
   function change(delta: Partial<Settings>, replace = false) {
     if (!doc || exporting || initial) return
-    const s = { ...settings, ...delta }
+    const s = check({ ...settings, ...delta })
     if (JSON.stringify(s) === JSON.stringify(settings)) return
     doc = advance(doc, s, replace)
     settings = s
@@ -482,7 +491,8 @@
   }
   function reset() {
     if (!doc) return
-    change({ ...base, width: importWidth(doc.source) })
+    const later = { ...added, shadows: undefined, highlights: undefined }
+    change({ ...later, ...base, width: importWidth(doc.source) })
   }
   function useDensity() {
     if (sized === settings.width) confirmSize()
@@ -1094,6 +1104,24 @@
           />
         </section>
         <section>
+          <h2><Eraser />{t('Edges')}</h2>
+          <div class="row protect">
+            {t('Clean edge color')}<button
+              class="toggle"
+              role="switch"
+              aria-checked={all.clean}
+              aria-label={t('Clean edge color')}
+              on:click={() => change({ clean: !all.clean })}
+            ></button>
+          </div>
+          <Slider
+            label={t('Remove faint pixels')}
+            value={all.edge}
+            update={(edge, r) => change({ edge }, r)}
+          />
+          {#if all.edge}<p>{t('Pixels below this opacity are removed, also in soft glows.')}</p>{/if}
+        </section>
+        <section>
           <h2>
             <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
               {#each Array(9) as _, i}<circle
@@ -1121,37 +1149,52 @@
                       name="shape"
                       aria-label={shapeName(shape)}
                       checked={shape === (settings.shape ?? 'circle')}
-                      on:change={() => change({ shape: shape === 'circle' ? undefined : shape })}
+                      on:change={() => change({ shape })}
                     />
                     <svg viewBox="0 0 16 16" aria-hidden="true"><path d={icons[shape]} /></svg>
                   </label>{/each}
               </div>
             </div>
-            {#if settings.reduction === 0}<div class="alert">
+            {#if !all.shadows && !settings.reduction && !all.highlights && !all.wear}<div class="alert">
                 <CircleAlert /><span>
                   {t('Solid areas show no pattern at 0% coverage reduction.')}
-                </span><button class="outline" on:click={() => change({ reduction: 24 })}>
+                </span><button class="outline" on:click={() =>
+                    change({ reduction: 24, ...(tones && { shadows: 24, highlights: 24 }) })}>
                   {t('Use 24%')}
                 </button>
               </div>{/if}
-            <div class="fields gap">
-              <Field
-                label={t('Frequency')}
-                unit="LPI"
-                value={settings.lpi}
-                min={1}
-                max={200}
-                change={(lpi) => change({ lpi })}
-              />
-              <Field
-                label={t('Angle')}
-                unit="°"
-                value={settings.angle}
-                min={0}
-                max={180}
-                change={(angle) => change({ angle })}
-              />
-            </div>
+            {#if stochastic}<div class="fields gap">
+                <Field
+                  label={t('Dot size')}
+                  unit="mm"
+                  value={all.dot}
+                  min={0.05}
+                  max={2}
+                  precision={2}
+                  step={0.05}
+                  change={(dot) => change({ dot })}
+                />
+              </div>
+            {:else}
+              <div class="fields gap">
+                <Field
+                  label={t('Frequency')}
+                  unit="LPI"
+                  value={settings.lpi}
+                  min={1}
+                  max={200}
+                  change={(lpi) => change({ lpi })}
+                />
+                <Field
+                  label={t('Angle')}
+                  unit="°"
+                  value={settings.angle}
+                  min={0}
+                  max={180}
+                  change={(angle) => change({ angle })}
+                />
+              </div>
+            {/if}
             {#if settings.shape === 'crosshatch' && settings.angle !== 45}<button
                 class="outline wide"
                 on:click={() => change({ angle: 45 })}
@@ -1159,12 +1202,41 @@
                 {t('Use 45° for a classic crosshatch')}
               </button>{/if}
           {/if}
-          <Slider
-            label={t('Coverage reduction')}
-            value={settings.reduction}
-            update={(reduction, r) => change({ reduction }, r)}
-          />
-          {#if settings.screen}
+          {#if tones}
+            <h3 class="sub">{t('Coverage reduction')}</h3>
+            <Slider
+              label={t('Shadows')}
+              value={all.shadows}
+              update={(shadows, r) => change({ shadows }, r)}
+            />
+            <Slider
+              label={t('Midtones')}
+              value={settings.reduction}
+              update={(reduction, r) => change({ reduction }, r)}
+            />
+            <Slider
+              label={t('Highlights')}
+              value={all.highlights}
+              update={(highlights, r) => change({ highlights }, r)}
+            />
+          {:else}
+            <Slider
+              label={t('Coverage reduction')}
+              value={settings.reduction}
+              update={(reduction, r) => change({ reduction }, r)}
+            />
+          {/if}
+          <label class="check">
+            <input
+              type="checkbox"
+              checked={tones}
+              on:change={(e) => {
+                const same = e.currentTarget.checked ? settings.reduction : undefined
+                change({ shadows: same, highlights: same })
+              }}
+            />{t('Separate shadows, midtones and highlights')}
+          </label>
+          {#if settings.screen && !stochastic}
             <label class="check">
               <input
                 type="checkbox"
@@ -1172,7 +1244,32 @@
                 on:change={(e) => change({ smooth: e.currentTarget.checked })}
               />{t('Smooth edges')}
             </label>
-          {:else if settings.reduction > 0}<p>{t('Unscreened opacity is reduced continuously.')}</p>{/if}
+          {/if}
+          {#if settings.screen}
+            <Slider label={t('Wear')} value={all.wear} update={(wear, r) => change({ wear }, r)} />
+            {#if all.wear}<div class="fields gap worn">
+                <Field
+                  label={t('Patch size')}
+                  unit="mm"
+                  value={all.wearSize}
+                  min={0.2}
+                  max={20}
+                  precision={1}
+                  step={0.5}
+                  change={(wearSize) => change({ wearSize })}
+                />
+                <Field
+                  label={t('Variation')}
+                  unit="#"
+                  value={all.seed}
+                  min={0}
+                  max={9999}
+                  change={(seed) => change({ seed })}
+                />
+              </div>{/if}
+          {:else if all.shadows || settings.reduction || all.highlights}<p>
+              {t('Unscreened opacity is reduced continuously.')}
+            </p>{/if}
         </section>
         <section>
           <h2><ShieldCheck />{t('Protection')}</h2>
@@ -1188,6 +1285,23 @@
                 on:click={() => change({ [key]: !active })}
               ></button>
             </div>
+            {#if key === 'fine' && active}<div class="detail">
+                <Slider
+                  label={t('Protection strength')}
+                  value={all.detail}
+                  update={(detail, r) => change({ detail }, r)}
+                />
+                <Field
+                  label={t('Stroke width')}
+                  unit="mm"
+                  value={all.detailWidth}
+                  min={0.05}
+                  max={2}
+                  precision={2}
+                  step={0.05}
+                  change={(detailWidth) => change({ detailWidth })}
+                />
+              </div>{/if}
           {/each}
         </section>
       {:else}
@@ -1198,18 +1312,21 @@
           </div>
           <div class="row protect">{t('Print size')}<b>{settings.width} × {+mmH.toFixed(2)} mm</b></div>
           <div class="row protect">{t('Resolution')}<b>{settings.ppi} ppi</b></div>
-          {#if settings.screen}<div class="row protect">
+          {#if settings.screen && !stochastic}<div class="row protect">
               {t('Screen cell')}<b>
                 {(25.4 / settings.lpi).toFixed(3)} mm · {(settings.ppi / settings.lpi).toFixed(2)} px
               </b>
             </div>{/if}
-          {#if settings.screen && settings.reduction % 100}
+          {#if settings.screen && (all.shadows % 100 || settings.reduction % 100 || all.highlights % 100)}
             {#each finest(settings) as mm, i}<div class="row protect">
                 {t(i ? 'Thinnest gap' : 'Thinnest ink')}<b>
                   {mm.toFixed(2)} mm · {((mm * settings.ppi) / 25.4).toFixed(1)} px
                 </b>
               </div>{/each}
-            <p>{t('Measured in solid areas without protection. Ask your supplier for their limits.')}</p>
+            <p>{t('Measured in solid areas without protection or wear. Ask your supplier for their limits.')}</p>
+            {#if tones && !stochastic}<p>
+                {t('Between two tones the size changes gradually and can be smaller near 0%.')}
+              </p>{/if}
           {/if}
           <div class="row protect">{t('Orientation')}<b>{t('Normal · unmirrored')}</b></div>
           {#if error}<div class="alert red"><CircleAlert />{message(error)}</div>{/if}
@@ -1305,7 +1422,9 @@
       <div class="row">
         {t('Halftone')}<b>
           {settings.screen
-            ? shapeName(settings.shape) + ' · ' + settings.lpi + ' LPI · ' + settings.angle + '°'
+            ? shapeName(settings.shape) +
+              (stochastic ? ` · ${all.dot} mm` : ` · ${settings.lpi} LPI · ${settings.angle}°`) +
+              (all.wear ? ` · ${t('Wear')} ${all.wear}%` : '')
             : t('Off')}
         </b>
       </div>

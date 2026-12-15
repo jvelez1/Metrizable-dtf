@@ -307,6 +307,7 @@ fn serve(listener: TcpListener, state: Arc<State>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use romy_dtf::HEADER;
 
     fn route<T: Read>(input: T, state: &State) -> Reply {
         super::route(input, state, &mut 0)
@@ -389,16 +390,17 @@ mod tests {
             route(request(host, "", MAX_BYTES + 1).as_bytes(), &state).0,
             413
         );
-        let mut bytes = request(host, "", 88).into_bytes();
+        let mut bytes = request(host, "", HEADER + 8).into_bytes();
         for field in [
-            1u32, 169, 85, 300, 35, 22, 1, 0, 0, 0, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0,
+            2u32, 169, 85, 300, 35, 22, 1, 0, 0, 0, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 100, 220, 0, 250, 0, 3000, 1, 0, 0, 0,
         ] {
             bytes.extend_from_slice(&field.to_le_bytes());
         }
         bytes.extend_from_slice(&[0, 0, 0, 255, 255, 170, 0, 160]);
         let (code, _, reply) = route(&bytes[..], &state);
         assert_eq!(code, 200);
-        assert_eq!(&reply[80..], &[0, 0, 0, 0, 255, 170, 0, 160]);
+        assert_eq!(&reply[HEADER..], &[0, 0, 0, 0, 255, 170, 0, 160]);
     }
 
     // Every refusal leaves the saved bytes, the revision and the directory as they were.

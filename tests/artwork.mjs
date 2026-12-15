@@ -513,6 +513,69 @@ try {
   assert.equal(await size(), 1800)
   pass('zooming into a screen shows real dots, and the fitted view keeps the faster draft')
 
+  // 10. Separate tones, edges, stochastic dots and wear, each undone by a reset.
+  await open(
+    'tones.svg',
+    svg(
+      'width="60mm" height="30mm" viewBox="0 0 60 30"',
+      '<path d="M0 0h20v30H0z" fill="#000"/><path d="M20 0h20v30H20z" fill="#808080"/><path d="M40 0h16v30H40z" fill="#fff"/>' +
+        '<path d="M57 0h2v30h-2z" fill="#f00" opacity=".2"/>',
+    ),
+  )
+  await button('Exact preview').click()
+  await ready()
+  const plain = await canvas(1)
+  const bands = async () => {
+    const c = await canvas(1)
+    return [40, 280, 510].map((x) => Math.round(mean(c, x, 40, x + 120, 310)))
+  }
+  await page.getByLabel('Separate shadows, midtones and highlights').check()
+  await slide('Shadows', 70)
+  await slide('Midtones', 30)
+  await slide('Highlights', 10)
+  assert.deepEqual(await bands(), [30, 70, 90])
+  await toggle('Halftone').click()
+  await ready()
+  for (const name of ['Circle', 'Stochastic']) {
+    await shape(name).check()
+    await ready()
+    for (const [i, tone] of (await bands()).entries()) assert(Math.abs(tone - [30, 70, 90][i]) <= 1, name)
+    await page.locator('.stage').screenshot({ path: `test-results/tones-${name}.png` })
+  }
+  assert.equal(await page.getByLabel('Frequency', { exact: true }).count(), 0)
+  await set('Dot size', 0.5)
+  const dots = await canvas(1)
+  for (let y = 0; y < 60; y++)
+    for (let x = 0; x < 60; x++)
+      assert.equal(dots.at(x, y)[3], dots.at(x - (x % 6), y - (y % 6))[3]) // 0.5 mm is 6 px.
+  await button('Preflight').click()
+  assert.equal(await page.getByText('0.51 mm · 6.0 px').count(), 2)
+  await button('Prepare').click()
+  pass('separate tones reach 30, 70 and 90% with round and stochastic dots of whole size')
+
+  await slide('Wear', 60)
+  const worn = await canvas(1)
+  assert(Buffer.compare(worn.data, dots.data))
+  const less = await bands()
+  assert(less.every((v, i) => v < [30, 70, 90][i]), less.join())
+  await set('Variation', 2)
+  assert(Buffer.compare((await canvas(1)).data, worn.data))
+  await button('Undo').click()
+  await ready()
+  assert.equal(Buffer.compare((await canvas(1)).data, worn.data), 0)
+  await page.screenshot({ path: 'test-results/wear.png' })
+  await toggle('Halftone').click()
+  const faint = async () => mean(await canvas(1), 675, 40, 695, 310)
+  await ready()
+  assert((await faint()) > 5)
+  await slide('Remove faint pixels', 30)
+  assert.equal(await faint(), 0)
+  await button('Reset settings').click()
+  await ready()
+  assert.equal(Buffer.compare((await canvas(1)).data, plain.data), 0)
+  assert.equal(await page.getByLabel('Shadows', { exact: true }).count(), 0)
+  pass('wear repeats after undo, faint pixels go, and reset clears every new setting')
+
   assert.deepEqual(outside, [])
   assert.deepEqual(errors, [])
   pass('no outside request or console error · Chromium ' + browser.version())

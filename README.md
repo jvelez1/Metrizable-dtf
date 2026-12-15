@@ -12,8 +12,8 @@ Open the generated `dist/index.html` in a recent desktop browser. This generated
 
 1. Try the Summit sample or choose **Import** and select one static SVG or PNG. The editor checks that the new artwork can render before asking you to replace an edited sample or an open design. If decoding or rendering fails, your current design and its undo history stay intact.
 2. Enter the width or height in millimetres. The other dimension follows the source aspect ratio, including any transparent margins. When the size was inferred from pixel units, enter the real width or select **Confirm size** in **Preflight**. The initial output resolution is 300 ppi.
-3. Choose black, white or a custom color for knockout. The eyedropper samples the original preview. Tolerance progressively reduces opacity near the selected RGB values. A tolerance of zero removes only exact matches, including their anti-aliased edges against transparency.
-4. Enable halftoning. Start with 35 LPI to explore the effect. Choose circles, squares, diamonds, long diamonds, ellipses, lines or crosshatch. Every shape keeps the same tone. Solid areas stay solid at zero reduction. Reduce coverage to screen them. Fine detail and glow protection are heuristics. Neither restores intentionally removed colors.
+3. Choose black, white or a custom color for knockout. The eyedropper samples the original preview. Tolerance progressively reduces opacity near the selected RGB values. A tolerance of zero removes only exact matches, including their anti-aliased edges against transparency. Under **Edges**, clean the color that a removed background leaves on the outline, or remove faint pixels.
+4. Enable halftoning. Start with 35 LPI to explore the effect. Choose circles, squares, diamonds, long diamonds, ellipses, lines, crosshatch or stochastic dots of one size. Every shape keeps the same tone. Solid areas stay solid at zero reduction. Reduce coverage to screen them, with separate values for shadows, midtones and highlights if needed. Wear removes ink in repeatable patches. Fine detail and glow protection are heuristics. Neither restores intentionally removed colors.
 5. Check **Split**, then **Preflight** and the full-resolution view. Background swatches are preview-only. Review the export, download a PNG and check the size again in the supplier’s builder.
 6. Save a portable `.mdtf` file to retain the original bytes, settings and up to 100 history states. Use **Open project** to resume. The checksum detects accidental damage.
 
@@ -21,7 +21,7 @@ Shortcuts include ⌘O, ⌘S, ⌘Z, ⇧⌘Z and ⌘E. Use F to fit, 1 for actual
 
 ## Podman on the Mac
 
-**Upgrading from an earlier name.** Save the current project as a portable `.mdtf` file before switching. Stop the previous container to free port 3847. RomyDTF uses a separate volume and launch key. Open the saved copy in RomyDTF and verify it before retiring any older data. Earlier v1 files open in this version. The editor keeps the size confirmation as a boolean for older readers and stores its undo position separately.
+**Upgrading from an earlier name.** Save the current project as a portable `.mdtf` file before switching. Stop the previous container to free port 3847. RomyDTF uses a separate volume and launch key. Open the saved copy in RomyDTF and verify it before retiring any older data. Earlier v1 files open in this version. The editor keeps the size confirmation as a boolean for older readers and stores its undo position separately. A project that uses any setting added later, such as a screen shape, needs a version that has it.
 
 The launcher is prepared for the local rootless connection named `podman-machine-default`. See the [acceptance record](docs/acceptance/issue-4.md) for what was tested on a real Mac.
 

@@ -596,6 +596,20 @@ h2 button {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+.sub {
+  margin: 17px 0 -6px;
+  font-size: 12px;
+  font-weight: 550;
+}
+.worn {
+  margin-top: 13px;
+}
+.detail {
+  margin-bottom: 17px;
+}
+.detail .field {
+  margin-top: 13px;
+}
 .field + .gap,
 .field + .alert,
 .alert + .gap {

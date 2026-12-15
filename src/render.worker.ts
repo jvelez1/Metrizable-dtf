@@ -2,7 +2,7 @@ import { svgPixels } from './svgPixels'
 import { initWasm } from '@resvg/resvg-wasm'
 import resvg from '@resvg/resvg-wasm/index_bg.wasm?url&inline'
 import core from './engine.wasm?url&inline'
-import { draftScale, header, rust } from './model'
+import { draftScale, header, headerBytes, rust } from './model'
 import type { Request, Outputs, Engine } from './model'
 import { png } from './png'
 
@@ -69,9 +69,9 @@ async function process(task: Task) {
     })
     if (!res.ok) throw Error(res.status === 401 ? 'auth' : 'render')
     const data = await res.arrayBuffer()
-    if (data.byteLength !== 80 + rendered.byteLength) throw Error('render')
-    head.set(new Uint32Array(data, 0, 20))
-    rendered.set(new Uint8Array(data, 80))
+    if (data.byteLength !== headerBytes + rendered.byteLength) throw Error('render')
+    head.set(new Uint32Array(data, 0, headerBytes / 4))
+    rendered.set(new Uint8Array(data, headerBytes))
   } else rust(instance, head, rendered)
   const info: Outputs = {
     id,

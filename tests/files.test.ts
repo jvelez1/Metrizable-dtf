@@ -9,7 +9,9 @@ import {
   heightMM,
   importWidth,
   unconfirmed,
+  added,
   base,
+  check,
   rust,
   shapes,
   finest,
@@ -89,6 +91,34 @@ test('a screen shape is stored only when it is not the circle', async () => {
   }
   assert.deepEqual(await reopen(undefined), base) // As written by earlier versions.
   for (const bad of ['star', '', 1, null]) await assert.rejects(reopen(bad), /project/)
+})
+test('later settings are validated, and stored only when they change something', () => {
+  assert.equal(JSON.stringify(check({ ...base, ...added })), JSON.stringify(base))
+  const all = {
+    ...base,
+    shape: 'stochastic' as const,
+    detail: 50,
+    detailWidth: 0.4,
+    edge: 20,
+    clean: true,
+    dot: 0.3,
+    wear: 40,
+    wearSize: 1.5,
+    seed: 9,
+    shadows: 60,
+    highlights: 0,
+  }
+  assert.deepEqual(check(all), all)
+  const head = header({ ...all, reduction: 24 }, { width: 10, height: 10 } as never)
+  assert.deepEqual([...head.slice(19, 29)], [7, 60, 0, 50, 400, 20, 300, 40, 1500, 9])
+  assert.equal(head[6] & 128, 128)
+  // Without separate tones the three values are the same.
+  const plain = header({ ...base, reduction: 24 }, { width: 10, height: 10 } as never)
+  assert.deepEqual([plain[9], plain[20], plain[21]], [24, 24, 24])
+  for (const bad of [{ shadows: 5 }, { clean: 1 }, { dot: '1' }, { other: 1 }, { wear: null }])
+    assert.throws(() => check({ ...base, ...bad } as never), /project/, JSON.stringify(bad))
+  for (const bad of [{ dot: 0 }, { dot: NaN }, { wear: 101 }, { seed: 1.5 }, { detailWidth: 3 }, { shadows: -1, highlights: 0 }]) // prettier-ignore
+    assert.throws(() => check({ ...base, ...bad }), /range/, JSON.stringify(bad))
 })
 test('imported width outlives the history and an inferred size can be confirmed', async () => {
   let doc = await load('pixels.svg', sample('width="960" height="480"'))

@@ -9,6 +9,7 @@
 !THIRD_PARTY.md
 !index.html
 !engine/src/*.rs
+!engine/src/*.bin
 !src/*.svelte
 !src/*.svg
 !src/*.ts

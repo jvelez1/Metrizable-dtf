@@ -33,6 +33,22 @@ const es: Record<string, string> = {
   Ellipse: 'Elipse',
   Lines: 'Líneas',
   Crosshatch: 'Líneas cruzadas',
+  Stochastic: 'Estocástico',
+  'Dot size': 'Tamaño de punto',
+  Shadows: 'Sombras',
+  Midtones: 'Medios tonos',
+  Highlights: 'Luces',
+  'Separate shadows, midtones and highlights': 'Separar sombras, medios tonos y luces',
+  Wear: 'Desgaste',
+  'Patch size': 'Tamaño de mancha',
+  Variation: 'Variación',
+  Edges: 'Bordes',
+  'Clean edge color': 'Limpiar color del borde',
+  'Remove faint pixels': 'Quitar píxeles débiles',
+  'Pixels below this opacity are removed, also in soft glows.':
+    'Se quitan los píxeles por debajo de esta opacidad, también en brillos suaves.',
+  'Protection strength': 'Fuerza de la protección',
+  'Stroke width': 'Grosor del trazo',
   Frequency: 'Frecuencia',
   Angle: 'Ángulo',
   'Coverage reduction': 'Reducción de cobertura',
@@ -106,8 +122,10 @@ const es: Record<string, string> = {
   'Use 45° for a classic crosshatch': 'Usar 45° para un rayado clásico',
   'Thinnest ink': 'Trazo más fino',
   'Thinnest gap': 'Hueco más fino',
-  'Measured in solid areas without protection. Ask your supplier for their limits.':
-    'Medidas en zonas sólidas sin protección. Consulta los límites de tu proveedor.',
+  'Measured in solid areas without protection or wear. Ask your supplier for their limits.':
+    'Medidas en zonas sólidas sin protección ni desgaste. Consulta los límites de tu proveedor.',
+  'Between two tones the size changes gradually and can be smaller near 0%.':
+    'Entre dos tonos el tamaño cambia poco a poco y puede ser menor cerca del 0 %.',
   'Unscreened opacity is reduced continuously.':
     'Sin semitono, la opacidad se reduce de forma continua.',
   'Confirm print width. Source size was inferred.':

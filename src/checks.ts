@@ -12,7 +12,8 @@ export const messages = [
   'This shape shifts tones at 0° and 90° with this frequency. Try 22°.',
 ]
 export function checks(d: DocumentState | undefined, s: Settings, r?: Outputs) {
-  const shape = s.shape && s.shape !== 'circle'
+  // With up to 6 samples per cell, aligned cells miss the requested tone by 5 to 24 points.
+  const shape = s.shape && !['circle', 'stochastic'].includes(s.shape)
   return [
     d && unconfirmed(d),
     d?.source.notes.includes('icc'),

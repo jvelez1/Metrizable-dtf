@@ -16,11 +16,39 @@ export const base = {
   smooth: true,
 }
 // In the order of the engine's shape numbers.
-export const shapes = ['circle', 'square', 'diamond', 'rhombus', 'ellipse', 'lines', 'crosshatch'] as const
+export const shapes = [
+  'circle',
+  'square',
+  'diamond',
+  'rhombus',
+  'ellipse',
+  'lines',
+  'crosshatch',
+  'stochastic',
+] as const
 export type Shape = (typeof shapes)[number]
-// Only a shape other than the circle is stored. Projects without one keep their exact bytes
-// and still open in versions that only know the circle.
-export type Settings = typeof base & { shape?: Shape }
+// Settings added after the first release, with the values that reproduce it. A default is never
+// stored, so projects that do not use them keep their exact bytes and open in older versions.
+export const added = {
+  shape: 'circle' as Shape,
+  detail: 100,
+  detailWidth: 0.22,
+  edge: 0,
+  clean: false,
+  dot: 0.25,
+  wear: 0,
+  wearSize: 3,
+  seed: 1,
+}
+// With separate tones, reduction is the midtones. Both values are present or neither.
+type Tones = { shadows?: number; highlights?: number }
+export type Settings = typeof base & Partial<typeof added> & Tones
+export const full = (s: Settings) => ({
+  ...added,
+  shadows: s.reduction,
+  highlights: s.reduction,
+  ...s,
+})
 export type Source = {
   name: string
   type: 'svg' | 'png'
@@ -67,20 +95,33 @@ function radius(coverage: number, stretch: number) {
 }
 // Thinnest ink and gap of a solid area in mm. Separate dots and holes count by the largest disc
 // that fits inside, continuous lines and channels by their narrowest point.
-export function finest({ shape, lpi, reduction }: Settings) {
-  const gap = reduction / 100,
-    ink = 1 - gap
+export function finest(s: Settings) {
+  const { shape, lpi, ppi, dot, reduction, shadows, highlights } = full(s)
+  // A stochastic dot takes whole output pixels, as in the engine.
+  if (shape === 'stochastic') {
+    const mm = (Math.ceil((Math.round(dot * 1000) * ppi) / 25400) * 25.4) / ppi
+    return [mm, mm]
+  }
   const diamond = (c: number, stretch: number) => Math.sqrt((2 * c * stretch) / (1 + stretch ** 2))
-  const cells = {
-    circle: () => [2 * radius(ink, 1), Math.SQRT2 - 2 * radius(ink, 1)],
-    square: () => [Math.sqrt(ink), 1 - Math.sqrt(ink)],
-    diamond: () => [diamond(ink, 1), diamond(gap, 1)],
-    rhombus: () => [diamond(ink, 1.75), diamond(gap, 1.75)],
-    ellipse: () => [radius(ink, 1.5) / 0.75, 1 - radius(ink, 1.5) / 0.75],
-    lines: () => [ink, gap],
-    crosshatch: () => [1 - Math.sqrt(gap), Math.sqrt(gap)],
-  }[shape ?? 'circle']()
-  return cells.map((c) => (Math.min(1, Math.max(0, c)) * 25.4) / lpi)
+  const sizes = [shadows, reduction, highlights]
+    .filter((r) => r % 100)
+    .map((r) => {
+      const gap = r / 100,
+        ink = 1 - gap
+      return {
+        circle: () => [2 * radius(ink, 1), Math.SQRT2 - 2 * radius(ink, 1)],
+        square: () => [Math.sqrt(ink), 1 - Math.sqrt(ink)],
+        diamond: () => [diamond(ink, 1), diamond(gap, 1)],
+        rhombus: () => [diamond(ink, 1.75), diamond(gap, 1.75)],
+        ellipse: () => [radius(ink, 1.5) / 0.75, 1 - radius(ink, 1.5) / 0.75],
+        lines: () => [ink, gap],
+        crosshatch: () => [1 - Math.sqrt(gap), Math.sqrt(gap)],
+      }[shape]()
+    })
+  return [0, 1].map((i) => {
+    const cells = Math.min(...sizes.map((size) => size[i]))
+    return (Math.min(1, Math.max(0, cells)) * 25.4) / lpi
+  })
 }
 export const stem = (name: string) =>
   name
@@ -88,37 +129,52 @@ export const stem = (name: string) =>
     .replace(/[^\p{L}\p{N}_. -]/gu, '_')
     .slice(0, 96) || 'Artwork'
 
+const limits: Partial<Record<keyof Settings, [min: number, max: number, whole: boolean]>> = {
+  width: [1, 2000, false],
+  ppi: [72, 1200, true],
+  lpi: [1, 200, true],
+  angle: [0, 180, true],
+  tolerance: [0, 100, true],
+  reduction: [0, 100, true],
+  shadows: [0, 100, true],
+  highlights: [0, 100, true],
+  detail: [0, 100, true],
+  detailWidth: [0.05, 2, false],
+  edge: [0, 100, true],
+  dot: [0.05, 2, false],
+  wear: [0, 100, true],
+  wearSize: [0.2, 20, false],
+  seed: [0, 9999, true],
+}
+// Returns the settings in a fixed order, without defaults of later versions.
 export function check(s: Settings): Settings {
   if (!s || typeof s !== 'object') throw Error('project')
-  const { shape = 'circle', ...rest } = s
-  const valid: Settings = { ...base }
-  if (Object.keys(rest).length !== Object.keys(base).length || !shapes.includes(shape))
-    throw Error('project')
-  for (const field of Object.keys(base) as (keyof typeof base)[]) {
-    if (typeof s[field] !== typeof base[field]) throw Error('project')
-    Object.assign(valid, { [field]: s[field] })
+  const given: Record<string, unknown> = { ...s }
+  const valid: Record<string, unknown> = {}
+  const known = { ...base, ...added, shadows: 0, highlights: 0 }
+  for (const [key, normal] of Object.entries(known)) {
+    const value = given[key]
+    delete given[key]
+    if (value === undefined && !(key in base)) continue
+    if (typeof value !== typeof normal) throw Error('project')
+    if (!(key in added) || value !== normal) valid[key] = value
   }
-  for (const [v, min, max] of [
-    [s.width, 1, 2000],
-    [s.ppi, 72, 1200],
-    [s.lpi, 1, 200],
-    [s.angle, 0, 180],
-    [s.tolerance, 0, 100],
-    [s.reduction, 0, 100],
-  ]) {
-    if (!Number.isFinite(v) || v < min || v > max) throw Error('range')
+  if (Object.keys(given).length || 'shadows' in valid !== 'highlights' in valid) throw Error('project')
+  const settings = valid as Settings
+  if (!shapes.includes(settings.shape ?? 'circle')) throw Error('project')
+  for (const [key, [min, max, whole]] of Object.entries(limits)) {
+    const v = valid[key] as number | undefined
+    if (v !== undefined && !(v >= min && v <= max && (!whole || Number.isInteger(v)))) throw Error('range')
   }
-  if (
-    ![s.ppi, s.lpi, s.angle, s.tolerance, s.reduction].every(Number.isInteger) ||
-    !/^#[a-f0-9]{6}$/i.test(s.color)
-  )
-    throw Error('range')
-  if (shape !== 'circle') valid.shape = shape
-  return valid
+  if (!/^#[a-f0-9]{6}$/i.test(settings.color)) throw Error('range')
+  return settings
 }
 
+// Size of the engine's command header.
+const words = 32
+export const headerBytes = 4 * words
 export function header(s: Settings, source: Source, w = 0, h = 0) {
-  check(s)
+  const v = full(check(s))
   const flags =
     +s.black +
     2 * +s.white +
@@ -126,10 +182,11 @@ export function header(s: Settings, source: Source, w = 0, h = 0) {
     8 * +s.screen +
     16 * +s.fine +
     32 * +s.glow +
-    64 * +s.smooth
-  const head = new Uint32Array(20)
+    64 * +s.smooth +
+    128 * +v.clean
+  const head = new Uint32Array(words)
   head.set([
-    1,
+    2,
     Math.round(s.width * 1000),
     Math.round(heightMM(s, source) * 1000),
     s.ppi,
@@ -142,7 +199,22 @@ export function header(s: Settings, source: Source, w = 0, h = 0) {
     w,
     h,
   ])
-  head[19] = shapes.indexOf(s.shape ?? 'circle')
+  const um = (mm: number) => Math.round(mm * 1000)
+  head.set(
+    [
+      shapes.indexOf(v.shape),
+      v.shadows,
+      v.highlights,
+      v.detail,
+      um(v.detailWidth),
+      v.edge,
+      um(v.dot),
+      v.wear,
+      um(v.wearSize),
+      v.seed,
+    ],
+    19,
+  )
   return head
 }
 export interface Outputs {
@@ -174,17 +246,17 @@ export type Engine = {
 }
 
 export function rust(engine: Engine, head: Uint32Array, rgba?: Uint8ClampedArray) {
-  const len = 80 + (rgba?.length ?? 0)
+  const len = headerBytes + (rgba?.length ?? 0)
   const ptr = engine.reserve(len)
   if (!ptr) throw Error('size')
   const view = new Uint8Array(engine.memory.buffer, ptr, len)
   view.set(new Uint8Array(head.buffer), 0)
-  if (rgba) view.set(rgba, 80)
+  if (rgba) view.set(rgba, headerBytes)
   const status = engine.process()
   if (status) throw Error(['', 'range', 'lpi', 'size'][status] ?? 'render')
   // An allocation during processing can grow memory and detach the input view.
-  head.set(new Uint32Array(engine.memory.buffer, ptr, 20))
-  if (rgba) rgba.set(new Uint8Array(engine.memory.buffer, ptr + 80, rgba.length))
+  head.set(new Uint32Array(engine.memory.buffer, ptr, words))
+  if (rgba) rgba.set(new Uint8Array(engine.memory.buffer, ptr + headerBytes, rgba.length))
 }
 export function advance(doc: DocumentState, settings: Settings, replace = false): DocumentState {
   const snapshots = doc.snapshots.slice(0, doc.cursor + (replace ? 0 : 1))

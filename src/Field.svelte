@@ -6,6 +6,7 @@
   export let max: number
   export let disabled = false
   export let precision = 0
+  export let step = 1
   export let change: (n: number) => void
   function commit(e: Event) {
     const field = e.currentTarget as HTMLInputElement
@@ -36,7 +37,11 @@
         if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
           e.preventDefault()
           change(
-            Math.max(min, Math.min(max, value + (e.key === 'ArrowUp' ? 1 : -1) * (e.shiftKey ? 10 : 1))),
+            // Width and height keep their own precision. Finer steps need rounding.
+            +Math.max(
+              min,
+              Math.min(max, value + (e.key === 'ArrowUp' ? step : -step) * (e.shiftKey ? 10 : 1)),
+            ).toFixed(Math.max(precision, 3)),
           )
         }
       }}

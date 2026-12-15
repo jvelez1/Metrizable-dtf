@@ -1,6 +1,6 @@
-//! The same bounded v1 command is used by the local service and WebAssembly.
-//! The header is 20 little-endian u32s followed by straight sRGB RGBA8.
-pub const HEADER: usize = 80;
+//! The same bounded v2 command is used by the local service and WebAssembly.
+//! The header is 32 little-endian u32s followed by straight sRGB RGBA8.
+pub const HEADER: usize = 128;
 pub const LIMIT: usize = 25_000_000;
 pub const MAX_BYTES: usize = HEADER + LIMIT * 4;
 const MAX_SIDE: u32 = 16384;
@@ -11,6 +11,7 @@ const SCREEN: u32 = 8;
 const FINE: u32 = 16;
 const GLOW: u32 = 32;
 const SMOOTH: u32 = 64;
+const CLEAN: u32 = 128;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Plan {
@@ -69,7 +70,8 @@ fn diamond_rank(d: f64, stretch: f64) -> f64 {
     let tips = (d - 0.5).max(0.).powi(2) + (d - 0.5 * stretch).max(0.).powi(2);
     (2. * (d * d - tips) / stretch).clamp(0., 1.)
 }
-const SHAPES: u32 = 7;
+const STOCHASTIC: u32 = 7;
+const SHAPES: u32 = 8;
 /// Fraction of the cell that fills before this position, from -0.5 to 0.5 on each axis.
 /// Each shape covers exactly the requested area, so changing it keeps the tone.
 fn rank(shape: u32, u: f64, v: f64) -> f64 {
@@ -98,6 +100,39 @@ fn match_weight(distance: u8, alpha: u8, tolerance: u32) -> f32 {
     }
 }
 
+// Dots of one size whose number follows the tone. Every cell of the tile has its own rank, in
+// blue-noise order, so dots spread evenly. See scripts/bluenoise.mjs.
+fn scatter(x: usize, y: usize) -> f32 {
+    const SIDE: usize = 128;
+    static TILE: &[u8; 2 * SIDE * SIDE] = include_bytes!("bluenoise.bin");
+    let i = 2 * (y % SIDE * SIDE + x % SIDE);
+    (u16::from_le_bytes([TILE[i], TILE[i + 1]]) as f32 + 0.5) / (SIDE * SIDE) as f32
+}
+
+// Repeatable value noise from 0 to 1, with one random value per unit.
+fn noise(x: f64, y: f64, seed: u32) -> f32 {
+    let (left, top) = (x.floor(), y.floor());
+    let (u, v) = (smooth((x - left) as f32), smooth((y - top) as f32));
+    let at = |dx: u32, dy: u32| {
+        let (x, y) = ((left as u32).wrapping_add(dx), (top as u32).wrapping_add(dy));
+        let mut h = x.wrapping_mul(0x9E37_79B1)
+            ^ y.wrapping_mul(0x85EB_CA77).rotate_left(13)
+            ^ seed.wrapping_mul(0xC2B2_AE3D);
+        h = (h ^ (h >> 15)).wrapping_mul(0x2C1B_3C6D);
+        h = (h ^ (h >> 12)).wrapping_mul(0x297A_2D39);
+        ((h ^ (h >> 15)) >> 8) as f32 / 16_777_215.
+    };
+    let row = |dy| at(0, dy) + (at(1, dy) - at(0, dy)) * u;
+    row(0) + (row(1) - row(0)) * v
+}
+// Share of ink lost at a position measured in patches. Larger amounts widen the worn patches.
+fn wear(x: f64, y: f64, amount: f32, seed: u32) -> f32 {
+    let n = 0.55 * noise(x, y, seed)
+        + 0.3 * noise(x * 2.3, y * 2.3, seed ^ 0x5555)
+        + 0.15 * noise(x * 5.1, y * 5.1, seed ^ 0xAAAA);
+    smooth((0.22 + 0.55 * amount - n) / 0.3)
+}
+
 fn read_word(bytes: &[u8], i: usize) -> u32 {
     u32::from_le_bytes(bytes[4 * i..4 * i + 4].try_into().unwrap())
 }
@@ -105,38 +140,139 @@ fn write_word(bytes: &mut [u8], i: usize, v: u32) {
     bytes[4 * i..4 * i + 4].copy_from_slice(&v.to_le_bytes())
 }
 
+fn distance(a: &[u8], b: &[u8]) -> u8 {
+    (0..3).map(|k| a[k].abs_diff(b[k])).max().unwrap()
+}
+// Gives edge pixels their own color back, before knockout and tones read them.
+// A translucent pixel takes the color of the nearest solid one. An opaque pixel next to a removed
+// background can be a mix of that background and the color further inside. Then it gets the
+// inner color, and the share of it in the mix as opacity.
+fn clean_edges(
+    data: &mut [u8],
+    w: usize,
+    h: usize,
+    reach: isize,
+    tolerance: u32,
+    targets: &[Option<[u8; 3]>; 3],
+) {
+    let mut near: Vec<(isize, isize)> = (-reach..=reach)
+        .flat_map(|y| (-reach..=reach).map(move |x| (x, y)))
+        .collect();
+    near.sort_by_key(|&(x, y)| (x * x + y * y, y, x));
+    let around = |i: usize, count: usize| {
+        let (x, y) = ((i % w) as isize, (i / w) as isize);
+        near[..count]
+            .iter()
+            .map(move |&(dx, dy)| (x + dx, y + dy))
+            .filter(|&(x, y)| x >= 0 && y >= 0 && x < w as isize && y < h as isize)
+            .map(|(x, y)| y as usize * w + x as usize)
+    };
+    // 0 for kept pixels, otherwise the number of the knockout target that removes them.
+    let removed: Vec<u8> = data
+        .chunks_exact(4)
+        .map(|p| {
+            // Nearly exact matches count too, because compressed backgrounds carry some noise.
+            let hit = |t: &Option<[u8; 3]>| {
+                t.is_some_and(|t| match_weight(distance(p, &t), p[3], tolerance) > 0.97)
+            };
+            targets.iter().position(hit).map_or(0, |t| t as u8 + 1)
+        })
+        .collect();
+    let solid = |data: &[u8], i: usize| removed[i] == 0 && data[4 * i + 3] >= 250;
+    let mut edge = vec![0u8; w * h];
+    for i in (0..w * h).filter(|&i| removed[i] > 0 && data[4 * i + 3] > 0) {
+        // The four closest neighbors tell whether this is a border at all.
+        if around(i, 5).any(|j| solid(data, j)) {
+            for j in around(i, near.len()).filter(|&j| solid(data, j)) {
+                if edge[j] == 0 {
+                    edge[j] = removed[i]
+                }
+            }
+        }
+    }
+    // Every decision reads the original pixels.
+    let mut changes: Vec<(usize, usize, u8)> = vec![];
+    for i in 0..w * h {
+        let p = &data[4 * i..4 * i + 4];
+        if edge[i] > 0 {
+            let away = targets[edge[i] as usize - 1].unwrap();
+            let mut best = (distance(p, &away) as f32, i, p[3]);
+            for j in around(i, near.len()).filter(|&j| solid(data, j)) {
+                let inner = &data[4 * j..4 * j + 3];
+                let far = distance(inner, &away) as f32;
+                if far <= best.0 {
+                    continue;
+                }
+                let axis: [f32; 3] = std::array::from_fn(|k| inner[k] as f32 - away[k] as f32);
+                let offset: [f32; 3] = std::array::from_fn(|k| p[k] as f32 - away[k] as f32);
+                let dot = |a: &[f32; 3], b: &[f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+                let share = (dot(&offset, &axis) / dot(&axis, &axis)).clamp(0., 1.);
+                // Up to 10 of 255 levels off the straight mix, for rounding and compression.
+                if (0..3).all(|k| (offset[k] - share * axis[k]).abs() <= 10.) {
+                    best = (far, j, (p[3] as f32 * share).round() as u8)
+                }
+            }
+            if best.1 != i {
+                changes.push((i, best.1, best.2))
+            }
+        } else if removed[i] == 0 && p[3] > 0 && p[3] < 250 {
+            if let Some(j) = around(i, near.len()).find(|&j| solid(data, j)) {
+                changes.push((i, j, p[3]))
+            }
+        }
+    }
+    let colors: Vec<[u8; 3]> = changes
+        .iter()
+        .map(|&(_, j, _)| [data[4 * j], data[4 * j + 1], data[4 * j + 2]])
+        .collect();
+    for (&(i, _, alpha), color) in changes.iter().zip(&colors) {
+        data[4 * i..4 * i + 3].copy_from_slice(color);
+        data[4 * i + 3] = alpha;
+    }
+}
+
 /// 0 version, 1..2 size µm, 3 ppi, 4 lpi, 5 angle, 6 flags,
 /// 7 tolerance %, 8 custom RGB, 9 reduction %, 10..11 actual render size.
 /// 12..14 output width/height/ppm, 15..18 before/after alpha ppm & visible counts.
-/// 19 screen shape, 0 is the circle. See `rank`.
-/// A plan-only request has no pixels. Smaller previews preserve physical frequency.
+/// 19 screen shape, 0 is the circle. See `rank`. The stochastic screen ignores 4 and 5.
+/// 20..21 reduction % of shadows and highlights. 9 is the midtones. Equal values are uniform.
+/// 22 fine-detail strength %, 23 its stroke width µm. 24 alpha % below which pixels are removed.
+/// 25 stochastic dot µm, 26 wear %, 27 wear patch µm, 28 wear seed. 29..31 are unused.
 pub fn execute(bytes: &mut [u8]) -> Result<(), u32> {
     if bytes.len() < HEADER || bytes.len() > MAX_BYTES {
         return Err(1);
     }
     let field = |i| read_word(bytes, i);
-    let (ppi, lpi, angle, flags, tolerance, color, reduction) = (
-        field(3),
-        field(4),
-        field(5),
-        field(6),
-        field(7),
-        field(8),
-        field(9),
-    );
-    if field(0) != 1
+    let percent = |i| field(i) as f32 / 100.;
+    let (ppi, lpi, angle, flags, tolerance, color) =
+        (field(3), field(4), field(5), field(6), field(7), field(8));
+    if field(0) != 2
         || angle > 180
-        || flags > 127
-        || tolerance > 100
+        || flags > 255
         || color > 0xffffff
-        || reduction > 100
+        || [7, 9, 20, 21, 22, 24, 26].iter().any(|&i| field(i) > 100)
         || field(19) >= SHAPES
+        || !(50..=2000).contains(&field(23))
+        || !(50..=2000).contains(&field(25))
+        || !(200..=20000).contains(&field(27))
+        || field(28) > 9999
     {
         return Err(1);
     }
     let shape = field(19);
     let has = |mask| flags & mask != 0;
-    let target = plan(field(1), field(2), ppi, lpi, has(SCREEN))?;
+    let target = plan(
+        field(1),
+        field(2),
+        ppi,
+        lpi,
+        has(SCREEN) && shape != STOCHASTIC,
+    )?;
+    let (shadows, midtones, highlights) = (field(20) as f32, field(9) as f32, field(21) as f32);
+    let (strength, faint, worn) = (percent(22), percent(24), percent(26));
+    let (detail, patch, seed) = (field(23) as f64 / 1000., field(27) as f64 / 1000., field(28));
+    // Whole output pixels, never below the requested dot.
+    let dot = (field(25) * ppi).div_ceil(25400);
     let (w, h) = (field(10), field(11));
     for (i, v) in [target.width, target.height, target.ppm].iter().enumerate() {
         write_word(bytes, 12 + i, *v)
@@ -157,25 +293,23 @@ pub fn execute(bytes: &mut [u8]) -> Result<(), u32> {
     let channels = [(color >> 16) as u8, (color >> 8) as u8, color as u8];
     let scale = w as f64 / target.width as f64;
     let pitch = target.pitch * scale;
+    let cell = dot as f64 * scale;
     let (sin, cos) = (angle as f64).to_radians().sin_cos();
-    let radius = (0.22 * ppi as f64 * scale / 25.4).round().max(1.) as usize;
-    // Keep an immutable one-byte coverage plane for paired-edge detection.
-    // Narrow positive strokes have low alpha on both opposing sides.
-    let alpha: Vec<u8> = if has(FINE) {
-        data.chunks_exact(4).map(|p| p[3]).collect()
-    } else {
-        vec![]
-    };
-    let mut before = 0u64;
-    let mut after = 0u64;
-    let mut visible = 0;
-    let mut partial = 0;
-    for (i, p) in data.chunks_exact_mut(4).enumerate() {
-        let original = p[3];
-        if original == 0 {
-            continue;
-        }
-        before += original as u64;
+    let pixels = |mm: f64| (mm * ppi as f64 * scale / 25.4).round().max(1.) as usize;
+    let radius = pixels(detail);
+    let patches = 25.4 / (ppi as f64 * scale * patch);
+    let before: u64 = data.chunks_exact(4).map(|p| p[3] as u64).sum();
+    if has(CLEAN) {
+        let reach = pixels(0.25).min(4) as isize;
+        let targets = [(BLACK, [0; 3]), (WHITE, [255; 3]), (COLOR, channels)]
+            .map(|(flag, color)| has(flag).then_some(color));
+        clean_edges(data, w, h, reach, tolerance, &targets);
+    }
+    // Results replace alpha in place. Neighbors and dot centers still need the original.
+    let alpha: Vec<u8> = data.chunks_exact(4).map(|p| p[3]).collect();
+    // Desired coverage and protection of one pixel.
+    let coverage = |data: &[u8], i: usize| {
+        let (p, original) = (&data[4 * i..4 * i + 3], alpha[i]);
         let (x, y) = (i % w, i / w);
         let bright = p[0].max(p[1]).max(p[2]);
         let dark = p[0].min(p[1]).min(p[2]);
@@ -195,9 +329,13 @@ pub fn execute(bytes: &mut [u8]) -> Result<(), u32> {
                 .unwrap();
             remove = remove.max(match_weight(d, original, tolerance));
         }
-        let base = original as f32 / 255. * (1. - remove);
+        let mut base = original as f32 / 255. * (1. - remove);
+        if base < faint {
+            base = 0.
+        }
         let mut protected = 0f32;
         if has(FINE) {
+            // Narrow positive strokes have low alpha on both opposing sides.
             let at = |xx: isize, yy: isize| {
                 if xx < 0 || yy < 0 || xx >= w as isize || yy >= h as isize {
                     0
@@ -209,7 +347,7 @@ pub fn execute(bytes: &mut [u8]) -> Result<(), u32> {
             let across = at(xx - r, yy)
                 .max(at(xx + r, yy))
                 .min(at(xx, yy - r).max(at(xx, yy + r)));
-            protected = smooth(original.saturating_sub(across) as f32 / 160.);
+            protected = strength * smooth(original.saturating_sub(across) as f32 / 160.);
         }
         if has(GLOW) {
             let chroma = (bright - dark) as f32 / 255.;
@@ -217,15 +355,65 @@ pub fn execute(bytes: &mut [u8]) -> Result<(), u32> {
                 .max(smooth((1. - original as f32 / 255.) * 2.))
                 .max(smooth((chroma - 0.4) * 2.) * 0.8);
         }
-        let c = base * (1. - reduction as f32 / 100. * (1. - protected));
-        let out = if has(SCREEN) && c > 0. && c < 1. && pitch >= 2. {
+        // Encoded Rec. 709 luma, close to perceived lightness. 0.5 is the midtone.
+        let tone =
+            (0.2126 * p[0] as f32 + 0.7152 * p[1] as f32 + 0.0722 * p[2] as f32) / 255. * 2.;
+        let reduction = if tone < 1. {
+            shadows + (midtones - shadows) * tone
+        } else {
+            midtones + (highlights - midtones) * (tone - 1.)
+        };
+        let mut c = base * (1. - reduction / 100. * (1. - protected));
+        if worn > 0. && has(SCREEN) && c > 0. {
+            let (x, y) = ((x as f64 + 0.5) * patches, (y as f64 + 0.5) * patches);
+            c *= 1. - wear(x, y, worn, seed) * (1. - protected);
+        }
+        (c, protected)
+    };
+    let mut after = 0u64;
+    let mut visible = 0;
+    let mut partial = 0;
+    for i in 0..w * h {
+        if alpha[i] == 0 {
+            continue;
+        }
+        let (x, y) = (i % w, i / w);
+        let (mut c, protected) = coverage(data, i);
+        let out = if !has(SCREEN) || c <= 0. || c >= 1. {
+            c
+        } else if shape == STOCHASTIC {
+            if cell < 1. {
+                c
+            } else {
+                // The whole dot follows the tone at its center, so gradients never split it.
+                // Outside the artwork there is no such tone.
+                let at = |v: usize| ((v as f64 + 0.5) / cell).floor();
+                let middle = |v: usize| ((at(v) + 0.5) * cell) as usize;
+                let (mx, my) = (middle(x), middle(y));
+                let center = my * w + mx;
+                if mx < w && my < h && center != i && alpha[center] > 0 {
+                    let (other, _) = coverage(data, center);
+                    if other > 0. {
+                        c = other
+                    }
+                }
+                let ink = (c > scatter(at(x) as usize, at(y) as usize)) as u8 as f32;
+                ink + (c - ink) * protected
+            }
+        } else if pitch >= 2. {
             // Pixel centers plus a fixed phase. Without it, whole-pixel cells at 0 or 90
             // degrees sample mirrored positions with equal ranks and tone jumps in large steps.
             let (dx, dy) = (x as f64 + 0.875, y as f64 + 0.625);
-            let u = ((dx * cos + dy * sin) / pitch).rem_euclid(1.) - 0.5;
-            let v = ((dy * cos - dx * sin) / pitch).rem_euclid(1.) - 0.5;
+            let (along, across) = ((dx * cos + dy * sin) / pitch, (dy * cos - dx * sin) / pitch);
+            let u = along.rem_euclid(1.) - 0.5;
+            let v = across.rem_euclid(1.) - 0.5;
             let rank = rank(shape, u, v) as f32;
-            if has(SMOOTH) {
+            if worn > 0. {
+                // Ragged dots. The change fades out near empty and solid areas.
+                let grain = noise(along * 3., across * 3., !seed) - 0.5;
+                c = (c + 2.4 * worn * grain * c * (1. - c) * (1. - protected)).clamp(0., 1.);
+            }
+            if has(SMOOTH) && c > 0. && c < 1. {
                 // Shrink the transition near 0 and 1 so it stays centered on c. Otherwise faint
                 // glows gain specks and near-solid areas gain pinholes.
                 let half = (0.5 / (pitch as f32 * 0.55)).min(c).min(1. - c);
@@ -239,11 +427,12 @@ pub fn execute(bytes: &mut [u8]) -> Result<(), u32> {
         } else {
             c
         };
-        p[3] = (out * 255.).round() as u8;
-        after += p[3] as u64;
-        if p[3] > 0 {
+        let out = (out * 255.).round() as u8;
+        data[4 * i + 3] = out;
+        after += out as u64;
+        if out > 0 {
             visible += 1;
-            if p[3] < 255 {
+            if out < 255 {
                 partial += 1
             }
         }
@@ -293,7 +482,7 @@ mod tests {
         px: &[u8],
         w: usize,
     ) -> Vec<u8> {
-        run_shape(0, flags, amount, tolerance, lpi, angle, px, w)
+        run_shape(0, flags, amount, tolerance, lpi, angle, px, w, &[])
     }
     #[allow(clippy::too_many_arguments)]
     fn run_shape(
@@ -305,12 +494,13 @@ mod tests {
         angle: u32,
         px: &[u8],
         w: usize,
+        more: &[(usize, u32)],
     ) -> Vec<u8> {
         let mut b = vec![0; HEADER];
         b.extend_from_slice(px);
         let h = px.len() / 4 / w;
         for (i, v) in [
-            1,
+            2,
             (w as f64 * 25400. / 300.).round() as u32,
             (h as f64 * 25400. / 300.).round() as u32,
             300,
@@ -328,7 +518,12 @@ mod tests {
         {
             write_word(&mut b, i, *v)
         }
-        write_word(&mut b, 19, shape);
+        for (i, v) in [(19, shape), (20, amount), (21, amount), (22, 100), (23, 220)] {
+            write_word(&mut b, i, v)
+        }
+        for (i, v) in [(25, 250), (27, 3000), (28, 1)].iter().chain(more) {
+            write_word(&mut b, *i, *v)
+        }
         execute(&mut b).unwrap();
         b[HEADER..].to_vec()
     }
@@ -381,6 +576,7 @@ mod tests {
                 angle,
                 &[9, 9, 9, a].repeat(210 * 210),
                 210,
+                &[],
             );
             let sum: f64 = out.chunks(4).map(|p| p[3] as f64).sum();
             worst.max((sum / 44100. - a as f64).abs() / 2.55)
@@ -422,16 +618,100 @@ mod tests {
                     }
                 }
             }
-            let out = run_shape(shape, SCREEN, 0, 0, 35, 22, &grey, 210);
+            let out = run_shape(shape, SCREEN, 0, 0, 35, 22, &grey, 210, &[]);
             assert!(!seen.contains(&out), "shape {shape} repeats another one");
             seen.push(out);
         }
         for px in [[9, 9, 9, 0], [9, 9, 9, 255]] {
             for shape in 0..SHAPES {
-                let out = run_shape(shape, SCREEN | SMOOTH, 0, 0, 35, 22, &px.repeat(400), 20);
+                let out = run_shape(shape, SCREEN | SMOOTH, 0, 0, 35, 22, &px.repeat(400), 20, &[]);
                 assert_eq!(out, px.repeat(400));
             }
         }
+    }
+    fn extra(shape: u32, flags: u32, amount: u32, px: &[u8], w: usize, more: &[(usize, u32)]) -> Vec<u8> {
+        run_shape(shape, flags, amount, 18, 35, 22, px, w, more)
+    }
+    fn ink(out: &[u8]) -> f64 {
+        out.chunks(4).map(|p| p[3] as f64).sum::<f64>() / (out.len() as f64 * 255. / 4.)
+    }
+    #[test]
+    fn tones_reduce_separately() {
+        let grey = |v: u8| extra(0, 0, 30, &[v, v, v, 255], 1, &[(20, 80), (21, 10)])[3];
+        // Black takes the shadow value, white the highlight value, and 25% is halfway.
+        assert_eq!((grey(0), grey(255)), (51, 230));
+        assert!(grey(127).abs_diff(179) < 2 && grey(64).abs_diff(115) < 2);
+        assert!((1..=255).all(|v| grey(v) >= grey(v - 1)));
+    }
+    #[test]
+    fn detail_strength_and_width() {
+        // Strokes of 4 and 12 px, 0.34 and 1 mm at 300 ppi.
+        let px: Vec<u8> = (0..60 * 40)
+            .flat_map(|i| [0, 0, 0, if matches!(i % 60, 10..=13 | 30..=41) { 255 } else { 0 }])
+            .collect();
+        let at = |x: usize, more: &[(usize, u32)]| extra(0, FINE, 60, &px, 60, more)[4 * (20 * 60 + x) + 3];
+        assert_eq!((at(11, &[(23, 340)]), at(35, &[(23, 340)])), (255, 102));
+        assert_eq!(at(35, &[(23, 1020)]), 255);
+        assert_eq!(at(11, &[(23, 340), (22, 0)]), 102);
+        assert!(at(11, &[(23, 340), (22, 50)]).abs_diff(179) < 2);
+    }
+    #[test]
+    fn edges_lose_faint_pixels_and_background_color() {
+        // Red over white: the second pixel is a mix and the third a faint remainder.
+        let px = [
+            200, 0, 0, 255, 227, 127, 127, 128, 250, 230, 230, 20, 255, 255, 255, 0,
+        ];
+        let out = extra(0, CLEAN, 0, &px, 4, &[(24, 30)]);
+        assert_eq!(out[..8], [200, 0, 0, 255, 200, 0, 0, 128]);
+        assert_eq!((out[11], out[15]), (0, 0));
+        assert_eq!(extra(0, 0, 0, &px, 4, &[]), px);
+        // Opaque red on white: a half mix becomes half-transparent red once white is removed.
+        let opaque = [
+            200, 0, 0, 255, 200, 0, 0, 255, 228, 128, 128, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        ];
+        let out = extra(0, CLEAN | WHITE, 0, &opaque, 5, &[]);
+        assert_eq!(out[..11], [200, 0, 0, 255, 200, 0, 0, 255, 200, 0, 0]);
+        assert!(out[11].abs_diff(127) < 3 && out[15] == 0 && out[19] == 0);
+        // A color of its own beside the background is not a mix.
+        let own = [200, 0, 0, 255, 40, 90, 200, 255, 255, 255, 255, 255];
+        assert_eq!(extra(0, CLEAN | WHITE, 0, &own, 3, &[])[..8], own[..8]);
+        // Without a solid pixel nearby, as in a soft glow, colors stay.
+        let glow = [10, 200, 90, 90, 60, 20, 250, 70];
+        assert_eq!(extra(0, CLEAN, 0, &glow, 2, &[]), glow);
+    }
+    #[test]
+    fn scattered_dots_keep_tone_and_size() {
+        let w = 384;
+        for a in [5, 40, 128, 200, 250] {
+            let out = extra(STOCHASTIC, SCREEN, 0, &[9, 9, 9, a].repeat(w * w), w, &[]);
+            assert!((ink(&out) - a as f64 / 255.).abs() < 0.001, "{a}");
+        }
+        // 0.25 mm at 300 ppi needs 3 px. In a gradient every dot is still a whole 3 × 3 block.
+        let ramp: Vec<u8> = (0..w * w).flat_map(|i| [9, 9, 9, (i % w * 2 / 3) as u8]).collect();
+        let out = extra(STOCHASTIC, SCREEN | SMOOTH, 0, &ramp, w, &[]);
+        for i in (0..w * w).filter(|i| i % w > 5) {
+            let first = i / w / 3 * 3 * w + i % w / 3 * 3;
+            assert_eq!(out[4 * i + 3], out[4 * first + 3]);
+        }
+    }
+    #[test]
+    fn wear_is_repeatable_and_spares_protected_detail() {
+        let w = 400;
+        let px = [9, 9, 9, 255].repeat(w * w);
+        for shape in [0, STOCHASTIC] {
+            let run = |amount, seed| extra(shape, SCREEN, 24, &px, w, &[(26, amount), (28, seed)]);
+            assert_eq!(run(50, 7), run(50, 7));
+            assert_ne!(run(50, 7), run(50, 8));
+            let kept: Vec<f64> = [0, 25, 50, 75, 100].iter().map(|&a| ink(&run(a, 7))).collect();
+            assert!(kept.windows(2).all(|k| k[1] < k[0]), "{kept:?}");
+            assert!(kept[2] > 0.4 && kept[4] > 0.05, "{kept:?}");
+        }
+        // A hairline survives full wear while the protection is on.
+        let line: Vec<u8> = (0..w * 40)
+            .flat_map(|i| [9, 9, 9, if i % w % 40 == 20 { 255 } else { 0 }])
+            .collect();
+        let kept = |flags| ink(&extra(0, SCREEN | flags, 24, &line, w, &[(26, 100)]));
+        assert!((kept(FINE) - 0.025).abs() < 1e-9 && kept(0) < 0.015);
     }
     #[test]
     fn exact_knockout_ignores_premultiplied_rounding_only() {
