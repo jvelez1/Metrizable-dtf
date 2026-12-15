@@ -106,7 +106,7 @@ export type Request = {
   id: number
   settings: Settings
   source: Source
-  mode: 'draft' | 'detail' | 'export'
+  mode: 'import' | 'draft' | 'detail' | 'export'
   token: string
 }
 export type Engine = {

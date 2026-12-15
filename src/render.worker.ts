@@ -37,6 +37,8 @@ async function pixels(task: Task, w: number, h: number) {
   }
   const bitmap = await createImageBitmap(new Blob([task.source.bytes], { type: 'image/png' }), {
     imageOrientation: 'from-image',
+  }).catch(() => {
+    throw Error('png')
   })
   try {
     // A decoder that disagrees about orientation would stretch the artwork.
@@ -54,9 +56,21 @@ async function pixels(task: Task, w: number, h: number) {
 async function process(task: Task) {
   const { source, settings, id, mode } = task
   const head = header(settings, source)
-  rust(await engine, head)
+  const instance = await engine
+  try {
+    rust(instance, head)
+  } catch (e) {
+    // A saved setting can block output even when the artwork itself is readable.
+    // Probe the source at bounded size before allowing the editor to replace anything.
+    const reason = (e as Error).message
+    if (mode !== 'import' || (reason !== 'size' && reason !== 'lpi')) throw e
+    await pixels(task, 1, 1)
+    self.postMessage({ id, blocked: reason })
+    return
+  }
   const [tw, th] = head.subarray(12, 14)
-  const scale = mode === 'draft' ? Math.min(1, 1800 / Math.max(tw, th)) : 1
+  const draft = mode === 'draft' || mode === 'import'
+  const scale = draft ? Math.min(1, 1800 / Math.max(tw, th)) : 1
   const w = Math.max(1, Math.round(tw * scale)),
     h = Math.max(1, Math.round(th * scale))
   head[10] = w
@@ -74,7 +88,7 @@ async function process(task: Task) {
     if (data.byteLength !== 80 + rendered.byteLength) throw Error('render')
     head.set(new Uint32Array(data, 0, 20))
     rendered.set(new Uint8Array(data, 80))
-  } else rust(await engine, head, rendered)
+  } else rust(instance, head, rendered)
   const info: Outputs = {
     id,
     w,
