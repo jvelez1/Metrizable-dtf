@@ -276,6 +276,18 @@ try {
   await page.locator('.toast', { hasText: 'plain SVG' }).waitFor()
   assert.equal(await artwork(), 'editor.svg')
   await button('Dismiss').click()
+  // A color the renderer would paint black never replaces the design.
+  const refuse = async (css, text, close) => {
+    await choose('paint.svg', svg('width="1mm" height="1mm"', `<rect width="1" height="1" style="${css}"/>`))
+    await page.locator('.toast', { hasText: text }).waitFor()
+    assert.equal(await artwork(), 'editor.svg')
+    await button(close).click()
+  }
+  for (const css of ['fill:var(--brand,red)', 'fill:color(display-p3 1 0 0)', 'opacity:calc(0.5)'])
+    await refuse(css, 'cannot be shown exactly', 'Dismiss')
+  await button('EN').click()
+  await refuse('fill:red!important', 'no se pueden mostrar con exactitud', 'Cerrar')
+  await button('ES').click()
   assert.deepEqual(outside, [])
   pass('editor data, DOCTYPE, linked gradients and class colors render correctly and fetch nothing')
 

@@ -211,9 +211,9 @@ test('style blocks accept class colors and strokes and nothing else', () => {
     '.b{fill:url(data:image/png;base64,AA)}',
   ])
     assert.throws(() => style(css), /^Error: unsafe$/, css)
+  for (const css of ['.b{filter:url(#a)}', '.b{filter : url(#a)}', '.b{mask:url(#a)}'])
+    assert.throws(() => style(css), /^Error: unsupported$/, css)
   for (const css of [
-    '.b{filter:url(#a)}',
-    '.b{mask:url(#a)}',
     '.b{fill:red!important}',
     '.b:hover{fill:red}',
     'path{fill:red}',
@@ -221,10 +221,10 @@ test('style blocks accept class colors and strokes and nothing else', () => {
     '.b{fill:red',
     '.b{fill}',
     '.b{fill:red}}',
-    '.b{font-family:a}',
+    '.b{unknown:a}',
   ])
-    assert.throws(() => style(css), /^Error: unsupported$/, css)
-  assert.throws(() => style('.b{fill:red}', 'media="print"'), /unsupported/)
+    assert.throws(() => style(css), /^Error: paint$/, css)
+  assert.throws(() => style('.b{fill:red}', 'media="print"'), /paint/)
   assert.throws(() => style('.b{fill:red}'.repeat(2001)), /size/)
 })
 test('unknown foreign elements and active content stay blocked', () => {
@@ -242,13 +242,17 @@ test('effects set to none draw nothing and do not block the file', () => {
   const path = (attrs: string) => inspectSvg(svg('viewBox="0 0 1 1"', `<path ${attrs}/>`))
   for (const attrs of [
     'style="fill:#000;marker:none;marker-start:none;marker-end : none;filter:none;vector-effect:none;mask:none"',
-    'filter="none" mask=" none " marker-mid="none" vector-effect="none"',
+    'filter="none" mask="none" marker-mid="none" vector-effect="none"',
   ])
     assert(path(attrs), attrs)
   for (const attrs of [
     'style="marker:none;marker-start:url(#a)"',
     'style="filter:none url(#a)"',
     'style="filter:nonexistent"',
+    'style="filter : url(#a)"',
+    'style="mask\n:\turl(#a)"',
+    'style="marker-end :url(#a)"',
+    'style="vector-effect : non-scaling-stroke"',
     'mask="url(#a)"',
     'vector-effect="non-scaling-stroke"',
   ])
