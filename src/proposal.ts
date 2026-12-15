@@ -1,0 +1,54 @@
+import { advance, shapes, type DocumentState, type Settings } from './model'
+
+const fields = [
+  'width',
+  'ppi',
+  'lpi',
+  'angle',
+  'reduction',
+  'tolerance',
+  'color',
+  'shape',
+  'black',
+  'white',
+  'custom',
+  'screen',
+  'fine',
+  'glow',
+  'smooth',
+] as const
+export function candidate(doc: DocumentState, proposal: string) {
+  const [id, action, status, ...values] = proposal.split(' ')
+  if (
+    !/^[a-f0-9]{32}$/.test(id) ||
+    action !== 'edit' ||
+    status !== 'review' ||
+    values.length !== fields.length
+  )
+    throw Error('project')
+  const current = doc.snapshots[doc.cursor]
+  const next = { ...current }
+  values.forEach((value, i) => {
+    if (value === '-') return
+    const n = Number(value)
+    if (!/^\d+$/.test(value) || !Number.isSafeInteger(n)) throw Error('range')
+    const key = fields[i]
+    if (key === 'width') next.width = n / 1000
+    else if (key === 'color') next.color = '#' + n.toString(16).padStart(6, '0')
+    else if (key === 'shape') {
+      if (!shapes[n]) throw Error('range')
+      next.shape = shapes[n]
+    } else if (typeof current[key] === 'boolean') {
+      if (n > 1) throw Error('range')
+      Object.assign(next, { [key]: !!n })
+    } else Object.assign(next, { [key]: n })
+  })
+  return advance(doc, next)
+}
+
+export function differences(before: Settings, after: Settings) {
+  const read = (s: Settings, key: keyof Settings) => s[key] ?? 'circle'
+  return fields
+    .filter((k) => read(before, k) !== read(after, k))
+    .map((k) => [k, read(before, k), read(after, k)] as const)
+}

@@ -1,9 +1,22 @@
 <script lang="ts">
   import { onDestroy } from 'svelte'
+  import Review from './Review.svelte'
   import { PlugZap } from '@lucide/svelte'
   import { exchange, nonce, snapshot, thumbnail, type Shared } from './share'
   export let canvas: HTMLCanvasElement
   let imageStatus = ''
+  let proposal = '',
+    baseSeq = 0
+  $: if (proposal && (baseSeq !== state.seq || state.pending)) proposal = ''
+  async function decline() {
+    const id = proposal.split(' ')[0]
+    proposal = ''
+    try {
+      await exchange(key, 'decline', id)
+    } catch {
+      stop('stale')
+    }
+  }
   async function shareImage() {
     const session = key
     try {
@@ -34,7 +47,7 @@
   function stop(reason = '') {
     const old = key
     clearTimeout(timer)
-    key = code = imageStatus = ''
+    key = code = proposal = imageStatus = ''
     waiting = active = false
     problem = reason
     if (old) void exchange(old, 'stop').catch(() => {})
@@ -52,19 +65,24 @@
     clearTimeout(timer)
     waiting = true
     try {
+      const seq = state.seq
       const body = op === 'grant' ? code + ' ' + snapshot(state) : op === 'sync' ? snapshot(state) : ''
       const reply = await exchange(session, op, body)
       if (session !== key) {
         if (op === 'open') void exchange(session, 'stop').catch(() => {})
         return
       }
-      if (reply === 'active') {
+      if (op === 'sync' && reply !== 'active' && seq === state.seq && !state.pending && !state.busy) {
+        baseSeq = seq
+        proposal = reply
+      } else if (reply === 'active') {
+        proposal = ''
         if (!active) {
           until = Date.now() + 900000
           active = true
           panel.close()
         }
-      } else if (reply !== 'waiting') code = reply
+      } else if (op === 'poll' && reply !== 'waiting') code = reply
       timer = setTimeout(() => step(active ? 'sync' : 'poll'), 1000)
     } catch (e) {
       if (session === key) stop((e as Error).message)
@@ -82,80 +100,92 @@
   on:click={() => panel.showModal()}
   title={tr('Share this tab', 'Compartir esta pestaña')}
 >
-  <PlugZap /> MCP{active ? ' · ON' : problem ? ' !' : ''}
+  <PlugZap /> MCP{proposal ? ' · 1' : active ? ' · ON' : problem ? ' !' : ''}
 </button>
 <dialog
+  class:reviewing={!!proposal}
   bind:this={panel}
   aria-labelledby="share-heading"
   on:close={() => {
     if (!active) stop()
   }}
 >
-  <h3 id="share-heading">{tr('Share this tab', 'Compartir esta pestaña')} · MCP</h3>
-  <p>
-    {tr(
-      'The paired client can read measurements, settings and print checks for 15 minutes. It may send them to its AI provider.',
-      'El cliente vinculado podrá leer medidas, ajustes y verificaciones durante 15 minutos. Podría enviarlos a su proveedor de IA.',
-    )}
-  </p>
-  <p>
-    {tr(
-      'No file names, originals or history. Opening another design ends the session.',
-      'Se excluyen los nombres, el original y el historial. Abrir otro diseño cierra la sesión.',
-    )}
-  </p>
-  <div class="summary" role="status">
-    {#if active}
-      <strong>
-        {tr('Connected until', 'Conectado hasta')}
-        {new Date(until).toLocaleTimeString()} · {code}
-      </strong>
-      <p>
-        {tr(
-          'The client may send this processed thumbnail to its provider. One retrieval within 60 seconds.',
-          'El cliente podría enviar esta miniatura procesada a su proveedor. Una sola consulta en 60 segundos.',
-        )}
-      </p>
-      <button
-        class="outline"
-        disabled={state.busy || !!state.error || !state.result || state.pending || imageStatus === 'sending'}
-        on:click={shareImage}
-      >
-        {tr('Share thumbnail once', 'Compartir miniatura una vez')}
-      </button>
-      {#if imageStatus === 'sent'}{tr(
-          'Sent for one retrieval. Ask for preview_render.',
-          'Enviada para una consulta. Pide preview_render.',
-        )}
-      {:else if imageStatus === 'failed'}{tr(
-          'Check the current revision and try again.',
-          'Revisa la versión actual y vuelve a intentarlo.',
-        )}{/if}
-    {:else if problem || blocked}
-      {problem === 'in_use'
-        ? tr('Another tab or client is pairing. Stop it first.', 'Hay otra conexión. Ciérrala primero.')
-        : tr(
-            'Sharing stopped. Check the connection and saved revision.',
-            'Conexión detenida. Revisa la conexión y la versión guardada.',
+  {#if proposal}
+    <h3 id="share-heading">{tr('Review proposal', 'Revisar propuesta')} · MCP</h3>
+    {#key proposal}
+      <Review doc={state.doc} {proposal} {lang} original={canvas} {decline} />
+    {/key}
+  {:else}
+    <h3 id="share-heading">{tr('Share this tab', 'Compartir esta pestaña')} · MCP</h3>
+    <p>
+      {tr(
+        'The paired client can read measurements, settings and print checks for 15 minutes. It may send them to its AI provider.',
+        'El cliente vinculado podrá leer medidas, ajustes y verificaciones durante 15 minutos. Podría enviarlos a su proveedor de IA.',
+      )}
+    </p>
+    <p>
+      {tr(
+        'No file names, originals or history. Opening another design ends the session.',
+        'Se excluyen los nombres, el original y el historial. Abrir otro diseño cierra la sesión.',
+      )}
+    </p>
+    <div class="summary" role="status">
+      {#if active}
+        <strong>
+          {tr('Connected until', 'Conectado hasta')}
+          {new Date(until).toLocaleTimeString()} · {code}
+        </strong>
+        <p>
+          {tr(
+            'The client may send this processed thumbnail to its provider. One retrieval within 60 seconds.',
+            'El cliente podría enviar esta miniatura procesada a su proveedor. Una sola consulta en 60 segundos.',
           )}
-    {:else if code}
-      {tr(
-        'Compare this code with your client. Only approve a match.',
-        'Compara el código con el de tu cliente. Acepta solo si coincide.',
-      )}
-      <strong class="code">{code}</strong>
-    {:else if key}
-      {tr(
-        'Ask your client to run session_pair within two minutes.',
-        'Pide a tu cliente que ejecute session_pair en los próximos dos minutos.',
-      )}
-    {:else}
-      {tr(
-        'Start here, then run session_pair from the client you trust.',
-        'Empieza aquí y ejecuta session_pair desde tu cliente de confianza.',
-      )}
-    {/if}
-  </div>
+        </p>
+        <button
+          class="outline"
+          disabled={state.busy ||
+            !!state.error ||
+            !state.result ||
+            state.pending ||
+            imageStatus === 'sending'}
+          on:click={shareImage}
+        >
+          {tr('Share thumbnail once', 'Compartir miniatura una vez')}
+        </button>
+        {#if imageStatus === 'sent'}{tr(
+            'Sent for one retrieval. Ask for preview_render.',
+            'Enviada para una consulta. Pide preview_render.',
+          )}
+        {:else if imageStatus === 'failed'}{tr(
+            'Check the current revision and try again.',
+            'Revisa la versión actual y vuelve a intentarlo.',
+          )}{/if}
+      {:else if problem || blocked}
+        {problem === 'in_use'
+          ? tr('Another tab or client is pairing. Stop it first.', 'Hay otra conexión. Ciérrala primero.')
+          : tr(
+              'Sharing stopped. Check the connection and saved revision.',
+              'Conexión detenida. Revisa la conexión y la versión guardada.',
+            )}
+      {:else if code}
+        {tr(
+          'Compare this code with your client. Only approve a match.',
+          'Compara el código con el de tu cliente. Acepta solo si coincide.',
+        )}
+        <strong class="code">{code}</strong>
+      {:else if key}
+        {tr(
+          'Ask your client to run session_pair within two minutes.',
+          'Pide a tu cliente que ejecute session_pair en los próximos dos minutos.',
+        )}
+      {:else}
+        {tr(
+          'Start here, then run session_pair from the client you trust.',
+          'Empieza aquí y ejecuta session_pair desde tu cliente de confianza.',
+        )}
+      {/if}
+    </div>
+  {/if}
   <div class="actions">
     <button on:click={() => panel.close()}>
       {active ? tr('Close', 'Cerrar') : tr('Cancel', 'Cancelar')}
@@ -183,6 +213,11 @@
 </dialog>
 
 <style>
+  dialog.reviewing {
+    width: 600px;
+    max-width: 94vw;
+    max-height: 92dvh;
+  }
   .mcp.live,
   .code {
     color: var(--accent);

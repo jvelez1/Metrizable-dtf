@@ -20,13 +20,97 @@ const TOOLS:&[(&str,&str,&str)]=&[
     ("document_state","state","Read current shared settings, save and render status. Never infer artwork or production readiness."),
     ("geometry_measure","measure","Measure the shared canvas including transparent margins. Use the identifiers returned by document_state."),
     ("preview_render","preview","Consume one PNG thumbnail of this revision, at most 1024 px per side. The operator must first share it in the editor."),
+    ("commands_propose","propose","Propose a single reversible set of edits for operator review. Only specify requested fields. Width is in mm. Never confirms or saves."),
     ("preflight_run","preflight","Inspect DTF reference warnings, including whether exact pixel checks are pending. The supplier is unverified."),
 ];
+
+const FIELDS: [&str; 15] = [
+    "width",
+    "ppi",
+    "lpi",
+    "angle",
+    "reduction",
+    "tolerance",
+    "color",
+    "shape",
+    "black",
+    "white",
+    "custom",
+    "screen",
+    "fine",
+    "glow",
+    "smooth",
+];
+const SHAPES: [&str; 7] = [
+    "circle",
+    "square",
+    "diamond",
+    "rhombus",
+    "ellipse",
+    "lines",
+    "crosshatch",
+];
+fn changes_schema() -> Value {
+    let mut fields = json!({
+        "width":{"type":"number","minimum":1,"maximum":2000,"description":"Print width in mm. Keep aspect ratio."},
+        "ppi":{"type":"integer","minimum":72,"maximum":1200},
+        "lpi":{"type":"integer","minimum":1,"maximum":200},
+        "angle":{"type":"integer","minimum":0,"maximum":180},
+        "reduction":{"type":"integer","minimum":0,"maximum":100},
+        "tolerance":{"type":"integer","minimum":0,"maximum":100},
+        "color":{"type":"string","pattern":"^#[0-9a-fA-F]{6}$"},
+        "shape":{"type":"string","enum":SHAPES}
+    });
+    for name in &FIELDS[8..] {
+        fields[*name] = json!({"type":"boolean"})
+    }
+    json!({"type":"object","properties":fields,"additionalProperties":false,"minProperties":1})
+}
+fn changes(v: &Value) -> Option<String> {
+    let obj = v.as_object()?;
+    if obj.is_empty() || obj.keys().any(|k| !FIELDS.contains(&k.as_str())) {
+        return None;
+    }
+    let mut out = Vec::new();
+    for field in FIELDS {
+        let Some(value) = obj.get(field) else {
+            out.push("-".to_owned());
+            continue;
+        };
+        let num = match field {
+            "width" => {
+                let mm = value.as_f64()?;
+                if !(1.0..=2000.0).contains(&mm) {
+                    return None;
+                }
+                (mm * 1000.).round() as u64
+            }
+            "color" => {
+                let s = value.as_str()?.strip_prefix('#')?;
+                if s.len() != 6 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    return None;
+                }
+                u64::from_str_radix(s, 16).ok()?
+            }
+            "shape" => {
+                let s = value.as_str()?;
+                SHAPES.iter().position(|k| *k == s)? as u64
+            }
+            "ppi" | "lpi" | "angle" | "tolerance" | "reduction" => value.as_u64()?,
+            _ => value.as_bool()? as u64,
+        };
+        out.push(num.to_string());
+    }
+    Some(out.join(" "))
+}
 
 fn schema(op: &str) -> Value {
     let mut fields = json!({});
     if !matches!(op, "connect" | "state") {
         fields = json!({"documentId":{"type":"string","pattern":"^[a-f0-9]{32}$"},"sequence":{"type":"string","pattern":"^[0-9]{1,20}$"},"revision":{"type":"string","pattern":"^[0-9]{1,20}$"}});
+    }
+    if op == "propose" {
+        fields["changes"] = changes_schema()
     }
     let required: Vec<_> = fields.as_object().unwrap().keys().cloned().collect();
     json!({"type":"object","properties":fields,"required":required,"additionalProperties":false})
@@ -34,7 +118,7 @@ fn schema(op: &str) -> Value {
 fn tool((name, op, desc): &(&'static str, &'static str, &'static str)) -> Tool {
     Tool::new(*name, *desc, schema(op).as_object().unwrap().clone()).with_annotations(
         ToolAnnotations::new()
-            .read_only(*op != "connect")
+            .read_only(matches!(*op, "state" | "measure" | "preflight"))
             .destructive(false)
             .open_world(false),
     )
@@ -60,11 +144,11 @@ fn payload(op: &str, args: &Args) -> Option<String> {
         }
         v.parse::<u64>().ok()
     };
-    Some(format!(
-        "{id} {} {}",
-        number("sequence")?,
-        number("revision")?
-    ))
+    let base = format!("{id} {} {}", number("sequence")?, number("revision")?);
+    if op == "propose" {
+        return Some(format!("{base}\n{}", changes(args.get("changes")?)?));
+    }
+    Some(base)
 }
 
 // Fixed loopback endpoint. No redirects, configurable URLs, filesystem arguments or cookies.
@@ -150,7 +234,10 @@ impl ServerHandler for Live {
         if status != 200 {
             let code = std::str::from_utf8(&bytes).unwrap_or("");
             return Ok(failure(match code {
-                "share_preview_in_editor"
+                "draft_pending"
+                | "review_pending"
+                | "invalid_patch"
+                | "share_preview_in_editor"
                 | "not_shared"
                 | "in_use"
                 | "approval_required"
@@ -168,7 +255,9 @@ impl ServerHandler for Live {
             if !data.starts_with("iVBOR") || data.len() > 1_398_100 {
                 return Ok(failure("invalid_reply"));
             }
-            return Ok(CallToolResult::success(vec![ContentBlock::image(data, "image/png")]).into());
+            return Ok(
+                CallToolResult::success(vec![ContentBlock::image(data, "image/png")]).into(),
+            );
         }
         Ok(match serde_json::from_slice::<Value>(&bytes) {
             Ok(value) if value.is_object() => success(value),

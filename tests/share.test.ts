@@ -30,3 +30,21 @@ test('sharing uses only numeric whitelisted settings and pending pixel checks', 
   assert.match(body, /^[0-9 ]+$/)
   assert.equal(body.split(' ').length, 17)
 })
+
+test('proposal is an isolated history entry with a locked aspect ratio', async () => {
+  const { candidate, differences } = await import('../src/proposal')
+  const { heightMM } = await import('../src/model')
+  const p = 'a'.repeat(32) + ' edit review '
+  const updated = candidate(doc, p + '280000 - - - - - - - 1 - - 1 - - -')
+  const next = updated.snapshots[1]
+  assert.equal(next.width, 280)
+  assert.equal(heightMM(next, updated.source), 140)
+  assert.equal(doc.snapshots.length, 1)
+  assert.equal(doc.cursor, 0)
+  assert.deepEqual(
+    differences(doc.snapshots[0], next).map((d) => d[0]),
+    ['width', 'black', 'screen'],
+  )
+  assert.throws(() => candidate(doc, p + '0 - - - - - - - - - - - - - -'))
+  assert.throws(() => candidate(doc, p + '280000 - - - - - - - 2 - - - - - -'))
+})

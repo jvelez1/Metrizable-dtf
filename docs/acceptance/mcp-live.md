@@ -13,3 +13,7 @@ Pruebas locales de Rust y TypeScript con datos sintéticos, incluyendo actualiza
 ## 03 · Miniatura de un solo uso
 
 Desde MCP, pulsa «Compartir miniatura una vez». El cliente tiene 60 segundos para ejecutar `preview_render` con los mismos identificadores. Se comparte el lienzo procesado con transparencia, sin el fondo de simulación. Se limita a 1024 px por lado y menos de 1 MiB de PNG. El editor vuelve a codificar la miniatura y reduce sus dimensiones si hace falta. Se descarta al cambiar la instantánea, revocar o consumir. El proveedor del cliente podría conservar lo recibido. La prueba Rust verifica denegación sin permiso, un solo uso e invalidación.
+
+## 04 · Propuesta y comparación
+
+`commands_propose` recibe identificadores y un objeto parcial `changes`. El servidor valida una lista cerrada de ajustes y conserva una sola propuesta durante dos minutos. El editor usa su renderizador para la comparación y vuelve a calcular el alto con la proporción original. Descartar no genera un paso de historial. Rust y TypeScript verifican la propuesta de 254 × 127 a 280 × 140 mm, conservación del original y rechazo de valores inválidos.

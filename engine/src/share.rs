@@ -1,4 +1,5 @@
 //! A single short-lived, explicitly paired tab. Never load current.mdtf for a read.
+use super::proposal::{patch, Proposal};
 use super::{error, Reply};
 use std::io::Read;
 use std::time::{Duration, Instant};
@@ -216,6 +217,7 @@ struct Link {
     updated: Instant,
     snapshot: Option<Snapshot>,
     preview: Option<(Instant, String)>,
+    proposal: Option<Proposal>,
 }
 #[derive(Default)]
 pub struct Bridge(Option<Link>);
@@ -259,6 +261,7 @@ impl Bridge {
                 updated: now,
                 snapshot: None,
                 preview: None,
+                proposal: None,
             });
             return ok("waiting".into());
         }
@@ -283,6 +286,13 @@ impl Bridge {
             }
             if link.key.is_empty() {
                 return error(403);
+            }
+            if op == "decline" {
+                let Some(p) = link.proposal.as_mut().filter(|p| p.id == input) else {
+                    return invalid("stale");
+                };
+                p.status = "declined";
+                return ok("declined".into());
             }
             if op == "image" {
                 let Some(current) = &link.snapshot else {
@@ -339,8 +349,18 @@ impl Bridge {
             if link.snapshot.as_ref() != Some(&snapshot) {
                 link.preview = None
             }
+            let base = format!("{} {} {}", link.id, snapshot.seq, snapshot.revision);
             link.snapshot = Some(snapshot);
             link.updated = now;
+            if let Some(p) = &mut link.proposal {
+                if p.status == "review" {
+                    if p.base != base || !p.fresh(now) {
+                        p.status = "expired"
+                    } else {
+                        return ok(p.message());
+                    }
+                }
+            }
             return ok("active".into());
         }
         if op == "connect" && input.is_empty() && link.snapshot.is_none() {
@@ -362,8 +382,41 @@ impl Bridge {
         if snapshot.revision != revision {
             return invalid("conflict");
         }
-        if op != "state" && input != format!("{} {} {}", link.id, snapshot.seq, snapshot.revision) {
+        let current = format!("{} {} {}", link.id, snapshot.seq, snapshot.revision);
+        let (target, extra) = input.split_once('\n').unwrap_or((input, ""));
+        if op != "state" && target != current {
             return invalid("stale");
+        }
+        if op == "propose" {
+            if snapshot.save == 2 || snapshot.render == 0 {
+                return invalid("draft_pending");
+            }
+            if let Some(p) = &link.proposal {
+                if p.base == current && p.fresh(now) && p.status == "review" {
+                    return if p.fields == extra {
+                        ok(p.receipt())
+                    } else {
+                        invalid("review_pending")
+                    };
+                }
+            }
+            if patch(snapshot.settings, extra).is_none() {
+                return invalid("invalid_patch");
+            }
+            let Ok(id) = random(16) else {
+                return error(503);
+            };
+            let p = Proposal {
+                id,
+                base: current,
+                action: "edit".into(),
+                fields: extra.into(),
+                status: "review",
+                created: now,
+            };
+            let reply = ok(p.receipt());
+            link.proposal = Some(p);
+            return reply;
         }
         if op == "preview" {
             return match link.preview.take() {
@@ -426,6 +479,29 @@ mod tests {
             409
         );
         assert_eq!(b.handle(false, &c, "state", b"", 42, now + LEASE).0, 409);
+    }
+    #[test]
+    fn proposals_are_isolated() {
+        let (mut b, now, a, c, base) = setup();
+        let body = format!("{base}\n280000 - - - - - - - - - - - - - -");
+        let p = b.handle(false, &c, "propose", body.as_bytes(), 42, now);
+        assert_eq!(p.0, 200);
+        assert_eq!(
+            b.handle(false, &c, "propose", body.as_bytes(), 42, now).2,
+            p.2
+        );
+        let review = b.handle(true, &a, "sync", SNAP.as_bytes(), 42, now);
+        assert!(String::from_utf8(review.2)
+            .unwrap()
+            .contains("edit review 280000"));
+        let link = b.0.as_ref().unwrap();
+        assert_eq!(link.snapshot.as_ref().unwrap().settings[0], 254000);
+        let id = link.proposal.as_ref().unwrap().id.clone();
+        assert_eq!(b.handle(true, &a, "decline", id.as_bytes(), 42, now).0, 200);
+        assert_eq!(
+            b.handle(true, &a, "sync", SNAP.as_bytes(), 42, now).2,
+            b"active"
+        );
     }
     #[test]
     fn one_shot_preview() {

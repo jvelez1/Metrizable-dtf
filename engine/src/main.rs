@@ -1,5 +1,6 @@
 //! Small, fixed-route local endpoint. No user-controlled filesystem paths.
 //! The launch secret never travels in a URL query or a log from the application.
+mod proposal;
 mod share;
 use romy_dtf::{execute, MAX_BYTES};
 use std::fs;
