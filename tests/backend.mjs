@@ -16,7 +16,7 @@ import { pathToFileURL } from 'node:url'
 import assert from 'node:assert/strict'
 import { PNG } from 'pngjs'
 import { pack } from '../src/files.ts'
-import { base, header, headerBytes, rust, shapes } from '../src/model.ts'
+import { base, header, headerBytes, patternBytes, patternText, rust, shapes } from '../src/model.ts'
 import { insertChunk } from './png-fixture.mjs'
 
 const pass = (text) => console.log('PASS', text)
@@ -131,7 +131,7 @@ try {
     [403, 'OPTIONS', save, { headers: { Origin: 'https://example.org' } }],
     [409, 'POST', '/api/current/' + start.revision, { body: first }],
     [413, 'POST', save, { body: large }],
-    [413, 'POST', '/api/render', { headers: { ...bearer, 'Content-Length': headerBytes + 100_000_001 } }],
+    [413, 'POST', '/api/render', { headers: { ...bearer, 'Content-Length': headerBytes + 4096 + 100_000_001 } }],
     [422, 'POST', save, { body: 'not a project, but long enough' }],
     [422, 'POST', save],
     [404, 'DELETE', '/api/current'],
@@ -221,22 +221,30 @@ try {
     width = (w * 25.4) / 300
   let commands = 0,
     variant = []
+  // A ring with soft edges.
+  const pattern = patternText(
+    Uint8Array.from({ length: 4096 }, (_, i) =>
+      Math.min(255, Math.abs(Math.hypot((i % 64) - 30, (i >> 6) - 34) - 18) * 30),
+    ),
+  )
   const compare = async (settings) => {
-    const head = header({ ...base, width, ...settings }, source, w, h),
-      reply = await native(head, Buffer.from(art)),
+    const custom = settings.shape === 'custom',
+      tile = custom ? patternBytes(pattern) : new Uint8Array(0),
+      head = header({ ...base, width, ...settings, ...(custom && { pattern: '00000000' }) }, source, w, h),
+      reply = await native(head, Buffer.concat([tile, Buffer.from(art)])),
       out = art.slice()
-    rust(engine, head, out)
+    rust(engine, head, out, tile)
     assert.equal(reply.status, 200)
-    const expected = Buffer.concat([Buffer.from(head.buffer), Buffer.from(out)])
+    const expected = Buffer.concat([Buffer.from(head.buffer), tile, Buffer.from(out)])
     assert.equal(reply.body.length, expected.length)
     let ink = 0
-    for (let i = headerBytes + 3; i < expected.length; i += 4) ink += reply.body[i]
+    for (let i = headerBytes + tile.length + 3; i < expected.length; i += 4) ink += reply.body[i]
     assert.equal(reply.body.readUInt32LE(64), Math.floor((ink * 1e6) / (255 * w * h)), 'coverage')
     commands++
     if (Buffer.compare(reply.body, expected)) {
       let pixels = 0,
         most = 0
-      for (let i = headerBytes; i < expected.length; i += 4) {
+      for (let i = headerBytes + tile.length; i < expected.length; i += 4) {
         const d = Math.max(...[0, 1, 2, 3].map((c) => Math.abs(reply.body[i + c] - expected[i + c])))
         pixels += +(d > 0)
         most = Math.max(most, d)
@@ -254,7 +262,7 @@ try {
           await compare({ screen: true, reduction: 24, shape, angle, lpi, smooth })
   const tones = { shadows: 70, highlights: 5 },
     wear = { wear: 60, wearSize: 1.5, seed: 77 }
-  for (const shape of ['circle', 'lines', 'stochastic'])
+  for (const shape of ['circle', 'lines', 'stochastic', 'custom'])
     for (const ppi of [300, 221])
       for (const more of [tones, wear, { dot: 0.4 }, { edge: 35, clean: true }, { fine: true, detail: 40, detailWidth: 0.6 }, { ...tones, ...wear, clean: true, edge: 5, fine: true, glow: true, black: true }]) // prettier-ignore
         for (const smooth of [true, false])

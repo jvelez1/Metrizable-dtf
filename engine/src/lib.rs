@@ -2,7 +2,10 @@
 //! The header is 32 little-endian u32s followed by straight sRGB RGBA8.
 pub const HEADER: usize = 128;
 pub const LIMIT: usize = 25_000_000;
-pub const MAX_BYTES: usize = HEADER + LIMIT * 4;
+pub const MAX_BYTES: usize = HEADER + PATTERN + LIMIT * 4;
+// A custom pattern is one cell of 64 × 64 grey levels between the header and the pixels.
+const SIDE: usize = 64;
+pub const PATTERN: usize = SIDE * SIDE;
 const MAX_SIDE: u32 = 16384;
 const BLACK: u32 = 1;
 const WHITE: u32 = 2;
@@ -71,7 +74,8 @@ fn diamond_rank(d: f64, stretch: f64) -> f64 {
     (2. * (d * d - tips) / stretch).clamp(0., 1.)
 }
 const STOCHASTIC: u32 = 7;
-const SHAPES: u32 = 8;
+const CUSTOM: u32 = 8;
+const SHAPES: u32 = 9;
 /// Fraction of the cell that fills before this position, from -0.5 to 0.5 on each axis.
 /// Each shape covers exactly the requested area, so changing it keeps the tone.
 fn rank(shape: u32, u: f64, v: f64) -> f64 {
@@ -103,10 +107,36 @@ fn match_weight(distance: u8, alpha: u8, tolerance: u32) -> f32 {
 // Dots of one size whose number follows the tone. Every cell of the tile has its own rank, in
 // blue-noise order, so dots spread evenly. See scripts/bluenoise.mjs.
 fn scatter(x: usize, y: usize) -> f32 {
-    const SIDE: usize = 128;
+    const SIDE: usize = 128; // Larger than a custom pattern.
     static TILE: &[u8; 2 * SIDE * SIDE] = include_bytes!("bluenoise.bin");
     let i = 2 * (y % SIDE * SIDE + x % SIDE);
     (u16::from_le_bytes([TILE[i], TILE[i + 1]]) as f32 + 0.5) / (SIDE * SIDE) as f32
+}
+
+// The order in which the cells of a custom pattern fill, darkest first. Flat areas, as in a
+// one-color logo, grow from their middle: ties follow a blurred copy that wraps around the cell.
+fn pattern_ranks(tile: &[u8]) -> Vec<f32> {
+    let mut soft: Vec<u32> = tile.iter().map(|&v| v as u32).collect();
+    for step in [1, SIDE].repeat(3) {
+        let line = |i: usize, k: usize| {
+            if step == 1 {
+                i / SIDE * SIDE + (i + k) % SIDE
+            } else {
+                (i + k * SIDE) % PATTERN
+            }
+        };
+        soft = (0..PATTERN)
+            .map(|i| (SIDE - 3..=SIDE + 3).map(|k| soft[line(i, k)]).sum())
+            .collect();
+    }
+    let mut order: Vec<usize> = (0..PATTERN).collect();
+    // 32 levels, so compression noise does not scatter the fill.
+    order.sort_by_key(|&i| (tile[i] / 8, soft[i], i));
+    let mut ranks = vec![0.; PATTERN];
+    for (n, i) in order.into_iter().enumerate() {
+        ranks[i] = (n as f32 + 0.5) / PATTERN as f32
+    }
+    ranks
 }
 
 // Repeatable value noise from 0 to 1, with one random value per unit.
@@ -238,6 +268,8 @@ fn clean_edges(
 /// 20..21 reduction % of shadows and highlights. 9 is the midtones. Equal values are uniform.
 /// 22 fine-detail strength %, 23 its stroke width µm. 24 alpha % below which pixels are removed.
 /// 25 stochastic dot µm, 26 wear %, 27 wear patch µm, 28 wear seed. 29..31 are unused.
+/// The custom shape needs its pattern before the pixels. A plan-only request has neither.
+/// Smaller previews preserve physical frequency.
 pub fn execute(bytes: &mut [u8]) -> Result<(), u32> {
     if bytes.len() < HEADER || bytes.len() > MAX_BYTES {
         return Err(1);
@@ -273,6 +305,7 @@ pub fn execute(bytes: &mut [u8]) -> Result<(), u32> {
     let (detail, patch, seed) = (field(23) as f64 / 1000., field(27) as f64 / 1000., field(28));
     // Whole output pixels, never below the requested dot.
     let dot = (field(25) * ppi).div_ceil(25400);
+    let pattern = if shape == CUSTOM { PATTERN } else { 0 };
     let (w, h) = (field(10), field(11));
     for (i, v) in [target.width, target.height, target.ppm].iter().enumerate() {
         write_word(bytes, 12 + i, *v)
@@ -284,12 +317,17 @@ pub fn execute(bytes: &mut [u8]) -> Result<(), u32> {
         || h == 0
         || w > target.width
         || h > target.height
-        || bytes.len() != HEADER + 4 * w as usize * h as usize
+        || bytes.len() != HEADER + pattern + 4 * w as usize * h as usize
     {
         return Err(3);
     }
     let (w, h) = (w as usize, h as usize);
-    let data = &mut bytes[HEADER..];
+    let (tile, data) = bytes[HEADER..].split_at_mut(pattern);
+    let ranks = if shape == CUSTOM {
+        pattern_ranks(tile)
+    } else {
+        vec![]
+    };
     let channels = [(color >> 16) as u8, (color >> 8) as u8, color as u8];
     let scale = w as f64 / target.width as f64;
     let pitch = target.pitch * scale;
@@ -407,7 +445,12 @@ pub fn execute(bytes: &mut [u8]) -> Result<(), u32> {
             let (along, across) = ((dx * cos + dy * sin) / pitch, (dy * cos - dx * sin) / pitch);
             let u = along.rem_euclid(1.) - 0.5;
             let v = across.rem_euclid(1.) - 0.5;
-            let rank = rank(shape, u, v) as f32;
+            let rank = if shape == CUSTOM {
+                let at = |v: f64| (((v + 0.5) * SIDE as f64) as usize).min(SIDE - 1);
+                ranks[at(v) * SIDE + at(u)]
+            } else {
+                rank(shape, u, v) as f32
+            };
             if worn > 0. {
                 // Ragged dots. The change fades out near empty and solid areas.
                 let grain = noise(along * 3., across * 3., !seed) - 0.5;
@@ -497,6 +540,9 @@ mod tests {
         more: &[(usize, u32)],
     ) -> Vec<u8> {
         let mut b = vec![0; HEADER];
+        if shape == CUSTOM {
+            b.extend(mark());
+        }
         b.extend_from_slice(px);
         let h = px.len() / 4 / w;
         for (i, v) in [
@@ -525,7 +571,19 @@ mod tests {
             write_word(&mut b, *i, *v)
         }
         execute(&mut b).unwrap();
-        b[HEADER..].to_vec()
+        b[b.len() - px.len()..].to_vec()
+    }
+    // A black L on white, so a mirrored or turned cell is noticed. It covers 28 of 64 columns
+    // in the lower 16 rows and 12 columns above them.
+    fn mark() -> Vec<u8> {
+        (0..PATTERN)
+            .map(|i| {
+                let (x, y) = (i % SIDE, i / SIDE);
+                let ink = (16..28).contains(&x) && (12..52).contains(&y)
+                    || (16..44).contains(&x) && (36..52).contains(&y);
+                if ink { 0 } else { 255 }
+            })
+            .collect()
     }
     #[test]
     fn dimensions() {
@@ -692,6 +750,33 @@ mod tests {
         for i in (0..w * w).filter(|i| i % w > 5) {
             let first = i / w / 3 * 3 * w + i % w / 3 * 3;
             assert_eq!(out[4 * i + 3], out[4 * first + 3]);
+        }
+    }
+    #[test]
+    fn custom_pattern_draws_its_image_upright() {
+        // 64 px cells at 0 degrees show the mark pixel by pixel once its area is requested.
+        let w = 128;
+        let share = mark().iter().filter(|&&v| v == 0).count() as f64 / PATTERN as f64;
+        let alpha = (share * 255.).round() as u8;
+        let px = [9, 9, 9, alpha].repeat(w * w);
+        let out = run_shape(CUSTOM, SCREEN, 0, 0, 5, 0, &px, w, &[(3, 320), (1, 10160), (2, 10160)]);
+        let wrong = (0..w * w)
+            .filter(|i| {
+                let cell = i / w % SIDE * SIDE + i % w % SIDE;
+                (out[4 * i + 3] > 0) != (mark()[cell] == 0)
+            })
+            .count();
+        assert!(wrong < w * w / 200, "{wrong}");
+        // The tile is required, and no other shape accepts it.
+        for (shape, extra) in [(CUSTOM, 0), (0, PATTERN)] {
+            let mut b = vec![0; HEADER + extra + 4];
+            for (i, v) in [2, 85, 85, 300, 35, 0, 8].iter().enumerate() {
+                write_word(&mut b, i, *v)
+            }
+            for (i, v) in [(10, 1), (11, 1), (19, shape), (23, 220), (25, 250), (27, 3000)] {
+                write_word(&mut b, i, v)
+            }
+            assert_eq!(execute(&mut b), Err(3));
         }
     }
     #[test]

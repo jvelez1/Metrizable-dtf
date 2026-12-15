@@ -581,6 +581,56 @@ h2 button {
   opacity: 0;
   cursor: pointer;
 }
+.shapes canvas {
+  width: 20px;
+  height: 20px;
+}
+.recipes summary {
+  cursor: pointer;
+  list-style: none;
+}
+.recipes summary::-webkit-details-marker {
+  display: none;
+}
+.recipes summary h2 {
+  margin: 0;
+}
+.recipes summary h2::after {
+  content: '›';
+  margin-left: auto;
+  font-size: 18px;
+  line-height: 1;
+  color: #9da6b1;
+}
+.recipes[open] summary h2::after {
+  transform: rotate(90deg);
+}
+.recipes .list {
+  display: grid;
+  gap: 6px;
+  margin: 12px 0;
+}
+.recipes .row {
+  gap: 6px;
+  margin-top: 8px;
+}
+.recipes .list .row {
+  margin: 0;
+}
+.recipes .list .outline {
+  flex: 1;
+  justify-content: flex-start;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.recipes .row > .input,
+.recipes > .row:last-of-type .outline {
+  flex: 1;
+}
+.recipes .outline {
+  font-size: 12px;
+}
 .shapes svg {
   width: 18px;
   fill: currentColor;

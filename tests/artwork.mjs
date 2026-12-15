@@ -1,7 +1,7 @@
 // Issue #2 acceptance in a real Chromium: import, measurements, knockout and screening.
 // Opens the offline bundle from disk. Run after `npm run build`. Set CHROMIUM_PATH to use an installed browser.
 import { chromium } from 'playwright'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { resolve } from 'node:path'
 import { insertChunk as chunk } from './png-fixture.mjs'
@@ -575,6 +575,74 @@ try {
   assert.equal(Buffer.compare((await canvas(1)).data, plain.data), 0)
   assert.equal(await page.getByLabel('Shadows', { exact: true }).count(), 0)
   pass('wear repeats after undo, faint pixels go, and reset clears every new setting')
+
+  // 11. An image as pattern, and recipes.
+  await open('flat.svg', svg('width="60mm" height="30mm" viewBox="0 0 60 30"', '<path d="M0 0h50v30H0z" fill="#2a7"/>'))
+  await button('Exact preview').click()
+  await toggle('Halftone').click()
+  await ready()
+  const letter = new PNG({ width: 200, height: 160 })
+  for (let y = 0; y < 160; y++)
+    for (let x = 0; x < 200; x++) {
+      // An L in the middle square. Outside of it the image is black and must be ignored.
+      const ink = x < 20 || x >= 180 || (x >= 60 && x < 85 && y >= 30 && y < 130) || (x >= 60 && x < 140 && y >= 105 && y < 130)
+      letter.data.set(ink ? [0, 0, 0, 255] : [0, 0, 0, 0], (y * 200 + x) * 4)
+    }
+  const pattern = (name, buffer) =>
+    page.getByLabel('Pattern image').setInputFiles({ name, mimeType: 'image/png', buffer })
+  await pattern('L.png', PNG.sync.write(letter))
+  await shape('Custom').waitFor()
+  await ready()
+  assert(await shape('Custom').isChecked())
+  assert.deepEqual([await value('Frequency'), await value('Angle')], ['12', '0'])
+  // The L covers about 15.6% of its cell of 25 px.
+  await slide('Coverage reduction', 84)
+  const marks = await canvas(1)
+  assert(Math.abs(mean(marks, 50, 50, 550, 300) - 16) < 1)
+  const inked = (u, v) => marks.at(Math.floor((4 + u) * 25), Math.floor((4 + v) * 25))[3]
+  assert.deepEqual([inked(0.32, 0.5), inked(0.7, 0.73), inked(0.7, 0.4), inked(0.1, 0.5)].map((a) => a > 127), [true, true, false, false]) // prettier-ignore
+  await page.locator('.stage').screenshot({ path: 'test-results/pattern.png' })
+  await pattern('broken.png', Buffer.from('no image'))
+  await page.getByText('This image could not be read').waitFor()
+  await pattern('white.png', PNG.sync.write(new PNG({ width: 9, height: 9 })))
+  await page.getByText('too little contrast').waitFor()
+  assert.equal(Buffer.compare((await canvas(1)).data, marks.data), 0)
+  pass('an image becomes an upright screen of the requested tone, and unusable images change nothing')
+
+  await page.getByText('Recipes', { exact: true }).click()
+  await page.getByLabel('Recipe name').fill('My letters')
+  await button('Save recipe').click()
+  await button('Vintage').click()
+  await ready()
+  assert.equal(await value('Wear'), '45')
+  assert.equal(await shape('Custom').count(), 0)
+  assert.equal(await value('Width'), '60')
+  await button('My letters').click()
+  await ready()
+  assert.equal(Buffer.compare((await canvas(1)).data, marks.data), 0)
+  await button('Undo').click()
+  await ready()
+  assert.equal(await value('Wear'), '45')
+  // Recipes survive a reload, leave as a file and come back.
+  const [file] = await Promise.all([page.waitForEvent('download'), button('Export recipes').click()])
+  const saved = readFileSync(await file.path())
+  await button('Delete recipe My letters').click()
+  assert.equal(await button('My letters').count(), 0)
+  const recipes = (buffer) =>
+    page.getByLabel('Recipe file').setInputFiles({ name: 'r.json', mimeType: 'application/json', buffer })
+  await recipes(Buffer.from('[{"name":"x","settings":{"lpi":0}}]'))
+  await page.getByText('The recipes could not be read.').waitFor()
+  await recipes(saved)
+  await button('My letters').waitFor()
+  await page.screenshot({ path: 'test-results/recipes.png' })
+  page.once('dialog', (d) => d.accept())
+  await page.reload()
+  await ready()
+  await page.getByText('Recipes', { exact: true }).click()
+  await button('My letters').click()
+  await ready()
+  assert(await shape('Custom').isChecked())
+  pass('recipes keep the print size, undo in one step, survive a reload and travel as a file with their pattern')
 
   assert.deepEqual(outside, [])
   assert.deepEqual(errors, [])

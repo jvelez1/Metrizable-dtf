@@ -25,6 +25,7 @@ export const shapes = [
   'lines',
   'crosshatch',
   'stochastic',
+  'custom',
 ] as const
 export type Shape = (typeof shapes)[number]
 // Settings added after the first release, with the values that reproduce it. A default is never
@@ -39,6 +40,7 @@ export const added = {
   wear: 0,
   wearSize: 3,
   seed: 1,
+  pattern: '', // Key in the patterns of the document.
 }
 // With separate tones, reduction is the midtones. Both values are present or neither.
 type Tones = { shadows?: number; highlights?: number }
@@ -65,6 +67,35 @@ export type DocumentState = {
   snapshots: Settings[]
   cursor: number
   confirmed?: number
+  patterns?: Record<string, string>
+}
+// A pattern is one cell of 64 × 64 grey levels in base64. The project stores each one once, and
+// the undo steps refer to it by a key made from its content.
+export const patternSide = 64
+export const patternText = (grey: Uint8Array) => btoa(String.fromCharCode(...grey))
+export function patternBytes(text: unknown) {
+  if (typeof text !== 'string' || text.length > 6000) throw Error('project')
+  const grey = Uint8Array.from(atob(text), (c) => c.charCodeAt(0))
+  if (grey.length !== patternSide ** 2) throw Error('project')
+  return grey
+}
+export function patternKey(text: string) {
+  let hash = 0x811c9dc5
+  for (const c of text) hash = Math.imul(hash ^ c.charCodeAt(0), 0x01000193)
+  return (hash >>> 0).toString(16).padStart(8, '0')
+}
+// Only the patterns that some undo step uses. Up to 8 fit in the metadata of a project.
+export function usedPatterns(doc: DocumentState) {
+  const used = Object.entries(doc.patterns ?? {}).filter(([key]) =>
+    doc.snapshots.some((s) => s.pattern === key),
+  )
+  return used.length ? Object.fromEntries(used) : undefined
+}
+export function addPattern(doc: DocumentState, text: string): [DocumentState, string] {
+  const key = patternKey(text),
+    patterns = { ...usedPatterns(doc), [key]: text }
+  if (Object.keys(patterns).length > 8) throw Error('patterns')
+  return [{ ...doc, patterns }, key]
 }
 // The history drops old steps, so the imported width comes from the source.
 export const importWidth = (source: Source) =>
@@ -116,6 +147,7 @@ export function finest(s: Settings) {
         ellipse: () => [radius(ink, 1.5) / 0.75, 1 - radius(ink, 1.5) / 0.75],
         lines: () => [ink, gap],
         crosshatch: () => [1 - Math.sqrt(gap), Math.sqrt(gap)],
+        custom: () => [0, 0], // Unknown. It depends on the image.
       }[shape]()
     })
   return [0, 1].map((i) => {
@@ -162,6 +194,8 @@ export function check(s: Settings): Settings {
   if (Object.keys(given).length || 'shadows' in valid !== 'highlights' in valid) throw Error('project')
   const settings = valid as Settings
   if (!shapes.includes(settings.shape ?? 'circle')) throw Error('project')
+  if (settings.pattern ? !/^[a-f0-9]{8}$/.test(settings.pattern) : settings.shape === 'custom')
+    throw Error('project')
   for (const [key, [min, max, whole]] of Object.entries(limits)) {
     const v = valid[key] as number | undefined
     if (v !== undefined && !(v >= min && v <= max && (!whole || Number.isInteger(v)))) throw Error('range')
@@ -238,6 +272,7 @@ export type Request = {
   source: Source
   mode: 'import' | 'draft' | 'detail' | 'export'
   token: string
+  pattern?: string
 }
 export type Engine = {
   memory: WebAssembly.Memory
@@ -245,18 +280,20 @@ export type Engine = {
   process: () => number
 }
 
-export function rust(engine: Engine, head: Uint32Array, rgba?: Uint8ClampedArray) {
-  const len = headerBytes + (rgba?.length ?? 0)
+export function rust(engine: Engine, head: Uint32Array, rgba?: Uint8ClampedArray, pattern?: Uint8Array) {
+  const start = headerBytes + (pattern?.length ?? 0)
+  const len = start + (rgba?.length ?? 0)
   const ptr = engine.reserve(len)
   if (!ptr) throw Error('size')
   const view = new Uint8Array(engine.memory.buffer, ptr, len)
   view.set(new Uint8Array(head.buffer), 0)
-  if (rgba) view.set(rgba, headerBytes)
+  if (pattern) view.set(pattern, headerBytes)
+  if (rgba) view.set(rgba, start)
   const status = engine.process()
   if (status) throw Error(['', 'range', 'lpi', 'size'][status] ?? 'render')
   // An allocation during processing can grow memory and detach the input view.
   head.set(new Uint32Array(engine.memory.buffer, ptr, words))
-  if (rgba) rgba.set(new Uint8Array(engine.memory.buffer, ptr + headerBytes, rgba.length))
+  if (rgba) rgba.set(new Uint8Array(engine.memory.buffer, ptr + start, rgba.length))
 }
 export function advance(doc: DocumentState, settings: Settings, replace = false): DocumentState {
   const snapshots = doc.snapshots.slice(0, doc.cursor + (replace ? 0 : 1))

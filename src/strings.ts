@@ -34,6 +34,31 @@ const es: Record<string, string> = {
   Lines: 'Líneas',
   Crosshatch: 'Líneas cruzadas',
   Stochastic: 'Estocástico',
+  'Pattern image': 'Imagen del patrón',
+  'Use an image as pattern': 'Usar una imagen como patrón',
+  'Replace the pattern image': 'Cambiar la imagen del patrón',
+  'Dark areas fill first. Simple marks on a white background work best.':
+    'Las zonas oscuras se llenan primero. Funcionan mejor las figuras simples sobre fondo blanco.',
+  'These cells are too small to recognize the image. Lower the LPI.':
+    'Las celdas son muy pequeñas para reconocer la imagen. Baja las LPI.',
+  Recipes: 'Recetas',
+  'A recipe replaces every setting except print size and resolution. Undo brings them back.':
+    'Una receta cambia todos los ajustes menos el tamaño de impresión y la resolución. Puedes deshacerlo.',
+  'Logo on white': 'Logo sobre blanco',
+  'Soft feel': 'Tacto suave',
+  'Photo on dark shirt': 'Foto en camiseta oscura',
+  Vintage: 'Vintage',
+  'Engraved lines': 'Líneas grabadas',
+  'Recipe name': 'Nombre de la receta',
+  'Recipe file': 'Archivo de recetas',
+  'Save recipe': 'Guardar receta',
+  'Delete recipe': 'Eliminar receta',
+  'Import recipes': 'Importar recetas',
+  'Export recipes': 'Exportar recetas',
+  'Recipe saved': 'Receta guardada',
+  'Recipes imported': 'Recetas importadas',
+  'Recipes stay in this browser. Export them to keep a copy or use them elsewhere.':
+    'Las recetas se guardan en este navegador. Expórtalas para tener una copia o usarlas en otro.',
   'Dot size': 'Tamaño de punto',
   Shadows: 'Sombras',
   Midtones: 'Medios tonos',
@@ -280,6 +305,23 @@ const errors: Record<string, [string, string]> = {
   render: [
     'Could not render. Try a smaller size or a different file.',
     'No se pudo procesar. Prueba con un tamaño menor u otro archivo.',
+  ],
+  image: [
+    'This image could not be read. Use a PNG, JPEG or WebP.',
+    'No se pudo leer la imagen. Usa un PNG, JPEG o WebP.',
+  ],
+  flat: [
+    'This image has too little contrast for a pattern.',
+    'La imagen tiene muy poco contraste para un patrón.',
+  ],
+  patterns: [
+    'This project already uses 8 patterns in its history.',
+    'El proyecto ya usa 8 patrones en su historial.',
+  ],
+  recipes: ['The recipes could not be read.', 'No se pudieron leer las recetas.'],
+  storage: [
+    'The browser did not save the recipe. Export your recipes to keep them.',
+    'El navegador no guardó la receta. Exporta tus recetas para conservarlas.',
   ],
   sample: ['Choose a non-transparent pixel.', 'Selecciona un píxel no transparente.'],
 }

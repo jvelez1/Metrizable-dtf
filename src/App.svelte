@@ -32,6 +32,8 @@
     Layers,
     Ruler,
     Eraser,
+    BookMarked,
+    Trash2,
   } from '@lucide/svelte'
   import Share from './Share.svelte'
   import { checks, messages } from './share'
@@ -39,6 +41,7 @@
   import Slider from './Slider.svelte'
   import {
     added,
+    addPattern,
     base,
     advance,
     check,
@@ -48,6 +51,8 @@
     full,
     heightMM,
     importWidth,
+    patternBytes,
+    patternSide,
     shapes,
     stem,
     unconfirmed,
@@ -55,6 +60,9 @@
   } from './model'
   import type { Settings, Shape, DocumentState, Outputs } from './model'
   import { inspectSvg, isProject, load, pack, download } from './files'
+  import { applied, builtin, capture, keep, parse, stored } from './recipes'
+  import type { Recipe } from './recipes'
+  import { readPattern } from './pattern'
   import { translate, issue } from './strings'
   import {
     endpoint,
@@ -83,6 +91,7 @@
     crosshatch: 'M2 4h12v1.6H2zM2 10.4h12V12H2zM4 2h1.6v12H4zM10.4 2H12v12h-1.6z',
     stochastic:
       'M2 2h2v2H2zM8 1h2v2H8zM12 4h2v2h-2zM5 5h2v2H5zM9 7h2v2H9zM1 8h2v2H1zM5 10h2v2H5zM12 10h2v2h-2zM9 13h2v2H9zM2 13h2v2H2z',
+    custom: '', // Drawn from the pattern itself.
   }
   $: shapeName = (s: Shape = 'circle') => t(s[0].toUpperCase() + s.slice(1))
   $: message = (code: string) => issue(lang, code)
@@ -90,6 +99,8 @@
   let normalized: string | undefined
   let art: HTMLInputElement
   let file: HTMLInputElement
+  let patternFile: HTMLInputElement
+  let recipeFile: HTMLInputElement
   let stage: HTMLDivElement
   let after: HTMLCanvasElement
   let before: HTMLCanvasElement
@@ -217,6 +228,7 @@
     try {
       lang = (localStorage.getItem('romy-dtf-lang') ?? localStorage.getItem('mdtf-lang')) === 'es' ? 'es' : 'en'
     } catch {}
+    attempt(() => (recipes = stored()))
     async function init() {
       let d
       if (hosted)
@@ -338,6 +350,7 @@
         id: seq,
         source: d.source,
         settings: d.snapshots[d.cursor],
+        pattern: patternOf(d, d.snapshots[d.cursor]),
         normalized: svg,
         mode: 'import',
       })
@@ -489,10 +502,68 @@
     saveLater()
     render(0)
   }
+  // Every setting that a reset or a recipe has to replace.
+  const initialSettings = { ...added, shadows: undefined, highlights: undefined, ...base }
   function reset() {
-    if (!doc) return
-    const later = { ...added, shadows: undefined, highlights: undefined }
-    change({ ...later, ...base, width: importWidth(doc.source) })
+    if (doc) change({ ...initialSettings, width: importWidth(doc.source) })
+  }
+  const patternOf = (d: DocumentState, s: Settings) => d.patterns?.[s.pattern ?? '']
+  async function loadPattern(f?: File) {
+    if (!f || !doc || exporting || initial) return
+    const opened = doc.source
+    try {
+      const text = await readPattern(f)
+      // Another design may have been opened while the image was read.
+      if (doc.source !== opened || exporting) return
+      const [next, pattern] = addPattern(doc, text)
+      doc = next
+      // A picture needs large upright cells to be recognized.
+      change({ shape: 'custom', pattern, angle: 0, lpi: Math.min(settings.lpi, 12) })
+    } catch (e) {
+      toast(message((e as Error).message))
+    }
+  }
+  function drawPattern(canvas: HTMLCanvasElement, text: string | undefined) {
+    const update = (text: string | undefined) => {
+      if (!text) return
+      const image = new ImageData(patternSide, patternSide)
+      // Ink in the color of the other icons, paper transparent.
+      patternBytes(text).forEach((grey, i) => image.data.set([157, 166, 177, 255 - grey], 4 * i))
+      canvas.getContext('2d')!.putImageData(image, 0, 0)
+    }
+    update(text)
+    return { update }
+  }
+
+  let recipes: Recipe[] = []
+  let recipeName = ''
+  function attempt(action: () => void) {
+    try {
+      action()
+    } catch (e) {
+      toast(message((e as Error).message))
+    }
+  }
+  function applyRecipe(recipe: Recipe) {
+    if (!doc || exporting || initial) return
+    let pattern
+    if (recipe.pattern) [doc, pattern] = addPattern(doc, recipe.pattern)
+    change({ ...initialSettings, ...applied(recipe, settings), ...(pattern && { pattern }) })
+  }
+  function saveRecipe() {
+    const name = recipeName.trim()
+    if (!name || !doc) return
+    recipes = keep([capture(name, settings, doc.patterns)])
+    recipeName = ''
+    toast('Recipe saved')
+  }
+  async function importRecipes(f?: File) {
+    if (!f) return
+    const text = f.size > 2_000_000 ? '' : await f.text()
+    attempt(() => {
+      recipes = keep(parse(text))
+      toast('Recipes imported')
+    })
   }
   function useDensity() {
     if (sized === settings.width) confirmSize()
@@ -556,6 +627,7 @@
         id,
         source: doc.source,
         settings,
+        pattern: patternOf(doc, settings),
         normalized,
         mode: detail || zoomed ? 'detail' : 'draft',
       })
@@ -586,6 +658,7 @@
           id: ticket,
           source: doc!.source,
           settings,
+          pattern: patternOf(doc!, settings),
           normalized,
           mode: 'export',
           token,
@@ -679,6 +752,28 @@
   }}
 />
 <input class="hidden" bind:this={art} type="file" accept=".png,.svg" on:change={receive} />
+<input
+  class="hidden"
+  bind:this={patternFile}
+  type="file"
+  accept="image/png,image/jpeg,image/webp"
+  aria-label={t('Pattern image')}
+  on:change={(e) => {
+    loadPattern(e.currentTarget.files?.[0])
+    e.currentTarget.value = ''
+  }}
+/>
+<input
+  class="hidden"
+  bind:this={recipeFile}
+  type="file"
+  accept=".json"
+  aria-label={t('Recipe file')}
+  on:change={(e) => {
+    importRecipes(e.currentTarget.files?.[0])
+    e.currentTarget.value = ''
+  }}
+/>
 <input class="hidden" bind:this={file} type="file" accept=".mdtf,.svg,.png" on:change={receive} />
 
 <header>
@@ -1062,6 +1157,60 @@
           </div>
         </section>
         <section>
+          <details class="recipes">
+            <summary><h2><BookMarked />{t('Recipes')}</h2></summary>
+            <p>{t('A recipe replaces every setting except print size and resolution. Undo brings them back.')}</p>
+            <div class="list">
+              {#each builtin as recipe}<button
+                  class="outline"
+                  on:click={() => attempt(() => applyRecipe(recipe))}
+                >
+                  {t(recipe.name)}
+                </button>{/each}
+              {#each recipes as recipe}<div class="row">
+                  <button class="outline" on:click={() => attempt(() => applyRecipe(recipe))}>
+                    {recipe.name}
+                  </button>
+                  <button
+                    class="icon"
+                    aria-label={t('Delete recipe') + ' ' + recipe.name}
+                    title={t('Delete recipe')}
+                    on:click={() => attempt(() => (recipes = keep([], recipe.name)))}
+                  >
+                    <Trash2 />
+                  </button>
+                </div>{/each}
+            </div>
+            <form class="row" on:submit|preventDefault={() => attempt(saveRecipe)}>
+              <span class="input">
+                <input
+                  type="text"
+                  maxlength="40"
+                  placeholder={t('Recipe name')}
+                  aria-label={t('Recipe name')}
+                  bind:value={recipeName}
+                />
+              </span>
+              <button class="outline" disabled={!recipeName.trim()}>{t('Save recipe')}</button>
+            </form>
+            <div class="row">
+              <button class="outline" on:click={() => recipeFile.click()}>{t('Import recipes')}</button>
+              <button
+                class="outline"
+                disabled={!recipes.length}
+                on:click={() =>
+                  download(
+                    new Blob([JSON.stringify(recipes, null, 2)], { type: 'application/json' }),
+                    'RomyDTF-recipes.json',
+                  )}
+              >
+                {t('Export recipes')}
+              </button>
+            </div>
+            <p>{t('Recipes stay in this browser. Export them to keep a copy or use them elsewhere.')}</p>
+          </details>
+        </section>
+        <section>
           <h2><Contrast />{t('Knockout')}</h2>
           <div class="knocks">
             {#each ['Black', 'White', 'Custom'] as option}
@@ -1143,7 +1292,9 @@
             <div class="field">
               <span class="row">{t('Shape')}<b>{shapeName(settings.shape)}</b></span>
               <div class="shapes" role="radiogroup" aria-label={t('Shape')}>
-                {#each shapes as shape}<label title={shapeName(shape)}>
+                {#each shapes.filter((s) => s !== 'custom' || settings.pattern) as shape}<label
+                    title={shapeName(shape)}
+                  >
                     <input
                       type="radio"
                       name="shape"
@@ -1151,10 +1302,24 @@
                       checked={shape === (settings.shape ?? 'circle')}
                       on:change={() => change({ shape })}
                     />
-                    <svg viewBox="0 0 16 16" aria-hidden="true"><path d={icons[shape]} /></svg>
+                    {#if shape === 'custom'}<canvas
+                        width={patternSide}
+                        height={patternSide}
+                        use:drawPattern={doc && patternOf(doc, settings)}
+                      ></canvas>
+                    {:else}<svg viewBox="0 0 16 16" aria-hidden="true"><path d={icons[shape]} /></svg>{/if}
                   </label>{/each}
               </div>
             </div>
+            <button class="outline wide" on:click={() => patternFile.click()}>
+              <Picture />{t(settings.pattern ? 'Replace the pattern image' : 'Use an image as pattern')}
+            </button>
+            {#if settings.shape === 'custom'}<p>
+                {t('Dark areas fill first. Simple marks on a white background work best.')}
+              </p>
+              {#if settings.ppi / settings.lpi < 16}<div class="alert">
+                  <CircleAlert /><span>{t('These cells are too small to recognize the image. Lower the LPI.')}</span>
+                </div>{/if}{/if}
             {#if !all.shadows && !settings.reduction && !all.highlights && !all.wear}<div class="alert">
                 <CircleAlert /><span>
                   {t('Solid areas show no pattern at 0% coverage reduction.')}
@@ -1317,7 +1482,7 @@
                 {(25.4 / settings.lpi).toFixed(3)} mm · {(settings.ppi / settings.lpi).toFixed(2)} px
               </b>
             </div>{/if}
-          {#if settings.screen && (all.shadows % 100 || settings.reduction % 100 || all.highlights % 100)}
+          {#if settings.screen && settings.shape !== 'custom' && (all.shadows % 100 || settings.reduction % 100 || all.highlights % 100)}
             {#each finest(settings) as mm, i}<div class="row protect">
                 {t(i ? 'Thinnest gap' : 'Thinnest ink')}<b>
                   {mm.toFixed(2)} mm · {((mm * settings.ppi) / 25.4).toFixed(1)} px
