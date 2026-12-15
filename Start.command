@@ -35,9 +35,13 @@ fi
 if [ "${1:-}" = --build ] || ! pod image exists "$image"; then
   # The bundled export test needs about 1 GiB. Without this check, the VM can run out of
   # memory and stop unrelated containers.
-  free=$(podman machine ssh podman-machine-default cat /proc/meminfo 2>/dev/null | awk '/^MemAvailable/{print int($2/1024)}') || free=
-  if [ -n "$free" ] && [ "$free" -lt 1200 ]; then
-    fail "Building RomyDTF needs 1200 MiB of available memory in the Podman machine. It has $free MiB. Stop containers you do not need, or give the machine more memory. This stops every container in it: podman machine stop && podman machine set --memory 4096 podman-machine-default && podman machine start"
+  memory=$(podman machine ssh podman-machine-default cat /proc/meminfo </dev/null 2>/dev/null | \
+    awk '/^MemTotal:/{t=$2} /^MemAvailable:/{a=$2} END{if (t && a) print int(a/1024), (int(t/1048576)+3)*1024}') || memory=
+  [ -n "$memory" ] || fail 'Could not read the available memory of the Podman machine, so nothing was built. Check that this works, then try again: podman machine ssh podman-machine-default cat /proc/meminfo'
+  free=${memory% *}
+  if [ "$free" -lt 1200 ]; then
+    # Suggest about 2 GiB more than the machine has now, never less.
+    fail "Building RomyDTF needs 1200 MiB of available memory in the Podman machine. It has $free MiB. Stop containers you do not need, or give the machine more memory. This stops every container in it: podman machine stop && podman machine set --memory ${memory#* } podman-machine-default && podman machine start"
   fi
   pod build --tag "$image" . || fail 'The image build failed. See the message above. The first build needs internet access. Exit status 137 means the Podman machine ran out of memory. Any existing RomyDTF container and saved project were not changed.'
 fi
@@ -74,9 +78,9 @@ bad_key='The saved launch key does not match RomyDTF. To create a new one and ke
 case "$key" in *[!0-9a-f]*) fail "$bad_key" ;; esac
 for attempt in $(seq 1 30); do
   if pod exec "$app" /app/romy-dtf health >/dev/null 2>&1 && \
-      curl -fsS --noproxy '*' --max-time 2 http://127.0.0.1:3847/health >/dev/null 2>&1; then
+      curl -q -fsS --noproxy '*' --max-time 2 http://127.0.0.1:3847/health >/dev/null 2>&1; then
     # Health alone does not prove that the key and the stored project work. The key goes through stdin.
-    code=$(printf 'header = "Authorization: Bearer %s"\n' "$key" | curl -sS -K - -o /dev/null -w '%{http_code}' \
+    code=$(printf 'header = "Authorization: Bearer %s"\n' "$key" | curl -q -sS -K - -o /dev/null -w '%{http_code}' \
       --noproxy '*' --max-time 15 http://127.0.0.1:3847/api/current) || code=none
     case "$code" in
       200) ;;
