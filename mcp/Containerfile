@@ -1,0 +1,14 @@
+FROM docker.io/library/rust:1.85.0-bookworm AS build
+WORKDIR /build
+COPY Cargo.toml Cargo.lock ./
+COPY engine/src/lib.rs engine/src/lib.rs
+COPY mcp/Cargo.toml mcp/Cargo.lock mcp/
+COPY mcp/src/main.rs mcp/src/main.rs
+WORKDIR /build/mcp
+RUN cargo fetch --locked && cargo build --offline --locked --release
+
+FROM docker.io/library/debian:bookworm-slim
+COPY --from=build /build/mcp/target/release/romy-dtf-mcp-probe /usr/local/bin/romy-dtf-mcp-probe
+COPY mcp/tinyjson-LICENSE.txt /usr/share/doc/romy-dtf-mcp-probe/tinyjson-LICENSE.txt
+USER 10001:10001
+ENTRYPOINT ["/usr/local/bin/romy-dtf-mcp-probe"]

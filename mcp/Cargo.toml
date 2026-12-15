@@ -1,0 +1,9 @@
+[package]
+name = "romy-dtf-mcp-probe"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+romy-dtf = { path = ".." }
+tinyjson = { git = "https://github.com/rhysd/tinyjson", rev = "8f0ed1e06965797359c948cca71f16dba26622ac" }

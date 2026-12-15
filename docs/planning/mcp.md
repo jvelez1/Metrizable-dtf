@@ -2,7 +2,7 @@
 
 [Plan general](../../PLAN.md) · [Punto de partida](next.md) · [Arquitectura](architecture.md) · [Pruebas del MVP](../../CHECKPOINTS.md) · [Estilos](effects.md)
 
-**15 de diciembre de 2026 · Propuesta para revisión sobre `ef49258`.** Se ha elegido planificar MCP. Queda por aprobar el primer incremento de desarrollo. Este documento concreta la fase 7 y conserva el resto del roadmap. Cada hito termina con una demostración y una pausa. En la sesión de planificación no se detectaron herramientas MCP de RomyDTF.
+**15 de diciembre de 2026 · Propuesta para revisión sobre `ef49258`.** Se inició únicamente la [prueba MCP 01](../acceptance/mcp-01.md) con datos ficticios. Falta la aceptación en Podman. Este documento concreta la fase 7 y conserva el resto del roadmap. Cada hito termina con una demostración y una pausa. En la sesión de planificación no se detectaron herramientas MCP de RomyDTF.
 
 ## Objetivo y límites
 

@@ -2,7 +2,7 @@
 
 [Plan](../../PLAN.md) · [Acceptance evidence](../../CHECKPOINTS.md) · [Architecture](architecture.md) · [Effects Studio](effects.md) · [Full roadmap](roadmap.md)
 
-**Decision record · 15 December 2026.** The reduced software MVP is complete at [25e6d2a](https://github.com/jvelez1/romy-dtf/commit/25e6d2a). Local MCP was selected for [detailed planning](mcp.md). Implementation, redesign and supplier actions still require separate approval. Keep one reviewable increment at a time. This is the place to resume the discussion.
+**Decision record · 15 December 2026.** The reduced software MVP is complete at [25e6d2a](https://github.com/jvelez1/romy-dtf/commit/25e6d2a). Local MCP was selected for [detailed planning](mcp.md). Work is limited to the [synthetic MCP 01 probe](../acceptance/mcp-01.md). Editor access, redesign and supplier actions still require separate approval. Keep one reviewable increment at a time. This is the place to resume the discussion.
 
 The working constraints remain local processing on Apple Silicon, rootless Podman, an offline editor, portable projects and outsourced printing. A designer should be able to prepare and inspect a transparent PNG without an AI model or printer. Frequent AI-assisted work makes automation a primary design consideration for the next release.
 
