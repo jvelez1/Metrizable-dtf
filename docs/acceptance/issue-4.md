@@ -90,4 +90,4 @@ Full builds used between 860 and 1030 MiB at their peak, sampled five times per 
 - `/data` has mode 755 in the running container, although the Containerfile sets 700. Only the app's user can write to it.
 - The base image tags can move. Pinning them is existing planned work.
 - Export parity is covered by #5. Conflicts between tabs and recovery from a backup are covered by #6. Neither is claimed here.
-- `CHECKPOINTS.md` still shows step 7 as pending. It was left for the review.
+- The combined checkpoint 7 review is in [the checkpoint record](../../CHECKPOINTS.md).

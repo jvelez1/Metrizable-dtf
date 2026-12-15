@@ -1,6 +1,6 @@
 # RomyDTF · 0.1.0
 
-A local editor for preparing one artwork file at a time for an external DTF supplier. The first target is Apple Silicon macOS. The editor supports English and Spanish. See [the step-by-step checklist](CHECKPOINTS.md) for what was tested and where work paused.
+A local editor for preparing one artwork file at a time for an external DTF supplier. The first target is Apple Silicon macOS. The editor supports English and Spanish. See [the step-by-step checklist](CHECKPOINTS.md) for MVP acceptance results and remaining limitations.
 
 ## Project plan
 
@@ -21,7 +21,7 @@ Shortcuts include ⌘O, ⌘S, ⌘Z, ⇧⌘Z and ⌘E. Use F to fit, 1 for actual
 
 ## Podman on the Mac
 
-**Upgrading from an earlier name.** Save the current project as a portable `.mdtf` file before switching. Stop the previous container to free port 3847. RomyDTF uses a separate volume and launch key. Open the saved copy in RomyDTF and verify it before retiring any older data. The v1 project format is unchanged.
+**Upgrading from an earlier name.** Save the current project as a portable `.mdtf` file before switching. Stop the previous container to free port 3847. RomyDTF uses a separate volume and launch key. Open the saved copy in RomyDTF and verify it before retiring any older data. Earlier v1 files open in this version. The editor keeps the size confirmation as a boolean for older readers and stores its undo position separately.
 
 The launcher is prepared for the local rootless connection named `podman-machine-default`. See the [acceptance record](docs/acceptance/issue-4.md) for what was tested on a real Mac.
 
@@ -29,6 +29,7 @@ The launcher is prepared for the local rootless connection named `podman-machine
 - The script opens a private link to the editor on 127.0.0.1 port 3847. Reopen through the launcher to connect a new tab. Keep the link private. The key is stored under `~/Library/Application Support/RomyDTF/launch-key` and as a Podman secret. The page consumes the fragment, saves it in session storage and clears it from the address bar.
 - One non-root container serves the UI, saves the current project in the named volume `romy-dtf-data` and runs the native image processing command for exports. Preview rendering runs in the browser. No home folder or Podman socket is mounted.
 - Wait for **Saved locally** before closing. Autosave holds only one active project. Download a project copy before switching designs, updating, or deleting a Podman machine or volume. In case of a revision conflict, save a copy and reopen the latest version. There is no live collaboration.
+- Autosave retries after a temporary outage. If the key expires, download your edits before reopening through the launcher. If the stored project is damaged, use **Recover**, download the original and verify the download before choosing **Start again**. Pending changes can replace the stored file immediately.
 - Stop with `podman --connection podman-machine-default stop romy-dtf`. Reopen with the launcher. After source changes, `./Start.command --build` rebuilds and replaces the labelled app container, preserves the volume and rotates the key. Close old tabs first. The launcher requires a free port 3847 and a VM capable of the 1 GiB and two CPU container limits.
 - If launch fails, check `podman --connection podman-machine-default info` and `podman --connection podman-machine-default logs romy-dtf`. Do not share the launch key. No installation of Docker or a separate database is needed.
 
@@ -49,3 +50,5 @@ The Containerfile builds the Rust library for native and wasm32 targets, runs un
 The optional command `npm run test:browser` needs Playwright Chromium installed or a compatible executable specified by `CHROMIUM_PATH`. It opens the offline bundle and runs the startup check, the [artwork acceptance script](tests/artwork.mjs) and the [project and export acceptance script](tests/project.mjs). The DOM harness exercises the bundled code using simulated browser APIs. It does not establish real browser layout, download permissions or container connectivity.
 
 See [component notices](THIRD_PARTY.md).
+
+For hosted checks with synthetic data, see [service and export tests](docs/acceptance/issue-5.md) and [autosave and recovery tests](docs/acceptance/issue-6.md). Use disposable test data. Keep your active project and volume separate.

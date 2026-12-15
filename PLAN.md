@@ -1,6 +1,6 @@
 # RomyDTF · product and engineering plan
 
-**Resume at [checkpoint 6](CHECKPOINTS.md) only after approval.** Development paused after checkpoint 5. The first signed implementation is [e982020](https://github.com/jvelez1/romy-dtf/commit/e982020b28a98aab67a66c3590800a7bf190e613). This planning record consolidates the original brief, research and later scope decisions. It summarizes decisions and requirements in project form. The conversation itself is outside this record. Where the original proposal and the smaller release differ, the smaller release governs current work.
+**The reduced P0 software MVP is complete through [checkpoint 7](CHECKPOINTS.md).** Supplier proof is optional and requires separate approval. Review the evidence and limitations before choosing a P1 feature. The first signed implementation is [e982020](https://github.com/jvelez1/romy-dtf/commit/e982020b28a98aab67a66c3590800a7bf190e613). This planning record consolidates the original brief, research and later scope decisions. It summarizes decisions and requirements in project form. The conversation itself is outside this record. Where the original proposal and the smaller release differ, the smaller release governs current work.
 
 | For this question | Read |
 |---|---|

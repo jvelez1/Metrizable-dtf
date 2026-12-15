@@ -1,6 +1,6 @@
 # Issue #6 · autosave, conflicts and recovery
 
-**Status: ready for review, pending the merge of #4 and #5.** Every check in #6 passed with this branch combined with #28 and #29. Repeat the run once they are on main.
+**Reviewed for checkpoint 7.** Every check in #6 passed with this branch combined with #28 and #29. The integration checks below distinguish the subsequent changes from the earlier container run.
 
 Tested on 15 December 2026 on an Apple M5 Pro with macOS 26.6.2, Node 22.23.3, Rust 1.85 and headless Chromium 148. Podman client 6.1.0, server 6.0.2. The base was main at 69ec1ab plus this branch. The container runs also included the branches of #28 and #29. Only synthetic artwork and disposable data were used.
 
@@ -31,7 +31,7 @@ Every row passed on macOS and in containers, except the launcher, which only run
 | Forced stop | Ten forced stops during 24 MB saves always left a complete project. On macOS about half had finished the new save. In containers all ten kept the previous one, so that run did not show a stop after the write. |
 | Replacement | The project remains. The old key is refused for reading, saving and rendering. The new link opens the project. The old tab keeps its edits for download and cannot store the sample over the project. |
 | Update | A project autosaved by the first release, e982020, opens with the same artwork, settings and history. Opening does not rewrite it, and it saves without loss. |
-| Damaged stored project | The sample appears and is never saved over the damaged file. The file downloads intact. Only then can the user start again. |
+| Damaged stored project | The sample appears and is never saved over the damaged file. The file downloads intact. The user must request a download before starting again. The browser cannot confirm that the file reached disk. |
 | Project that cannot be read | Nothing replaces it, and a reload recovers it. |
 | Offline | The launcher, import, edit, save and export work without internet. The page made no outside request. |
 | Launcher | The project survived stop, relaunch and `--build`. `--build` changed the key. The old key got 401 and the new link opened the project. Neither key appeared in the container log. |
@@ -53,7 +53,7 @@ None of these lost a stored project. The changes are in `src/service.ts`, `src/A
 | A damaged stored project showed a message about autosave. There was no way to get the file or to save again. | **Recover** downloads the stored file and then allows starting again. |
 | A tab with an expired key said only that autosave failed. | It says that access expired and to download a copy before reopening. |
 
-The project format, the service requests and the stored file are unchanged. `tests/service.test.ts` used to count a new revision with identical content as a conflict. It now uses different content.
+The original persistence changes kept the service requests and stored file format intact. `tests/service.test.ts` used to count a new revision with identical content as a conflict. It now uses different content.
 
 ## Open findings
 
@@ -74,8 +74,10 @@ It needs `cargo` and Playwright Chromium. `ONLY=tabs,restart` limits the steps. 
 
 The fixture `tests/fixtures/v1-e982020.mdtf` was autosaved by the editor built from e982020 with synthetic artwork. SHA-256 `728100c5ea2bd50c227c6c44cc3afe9a8caea1eecb28944776ce76cd1f3a1dc3`. Do not regenerate it with newer code.
 
-## Remaining steps
+## Integration review
 
-1. Merge #28 and #29, update this branch and repeat `npm run verify` and the container command above.
-2. Optional: with Wi-Fi off, open the app from Finder, edit, save and export.
-3. Review checkpoint 7.
+Revision 7831517 includes main through 7f9f489. It fingerprints all stored bytes when reconciling a revision conflict. A damaged payload can retain its original trailing digest. The client now resolves an interrupted write before sending subsequent edits. The recovery dialog warns that pending edits may replace the stored file immediately.
+
+`npm run verify` passed. A temporary harness connected two instances of the actual client to the Rust request handler via pipes and a disposable data folder. It checked the e982020 fixture, stale writes, a changed revision after restart, a missing reply, five failed saves, reconnection, damaged bytes with an unchanged trailing digest, recovery and key rotation. The previous reader at 6d6fa1d opened both confirmed and undone projects. The current reader also preserved the exact undo position.
+
+This run simulated revision changes and key rotation and used no network sockets. Podman and Playwright were unavailable during this final review. To repeat the full browser and container checks, use the commands above with an image rebuilt from the reviewed revision. A Finder run with Wi-Fi off is optional.
