@@ -32,15 +32,18 @@ Optimized exports need Inkscape opened as an app, for example with `open -n -W -
 
 ## Affinity
 
-Affinity 3.3.3 (5004) on macOS. Added because the project owner works with it. The design in `svg-exports/affinity/source` is original, 100 × 100 mm, and was exported by hand from the app with the default SVG preset, as reported by the operator.
+Affinity 3.3.3 (5004) on macOS. Added because the project owner works with it. The design in `svg-exports/affinity/source` is original and 100 × 100 mm. The owner exported it by hand with the preset "SVG (para exportar)": 3 decimal places, line breaks on, and relative coordinates, hexadecimal colors, flattened transforms and tile patterns off. The top of the options panel was not recorded.
 
-| File in `svg-exports/affinity` | Result | Refused because of |
-| --- | --- | --- |
-| `01-default-live-text.svg` | Unsafe | `DOCTYPE`, `<text>` |
+| File in `svg-exports/affinity` | Text as curves | Set viewBox | Size in the file | Result | Refused because of |
+| --- | --- | --- | --- | --- | --- |
+| `01-default-live-text.svg` | Off | On | `100%`, viewBox 284 × 284 | Unsafe | `DOCTYPE`, `<text>` |
+| `02-outlined.svg` | On | On | `100%`, viewBox 284 × 284 | Unsafe | `DOCTYPE` |
+| `03-outlined-no-viewbox.svg` | On | Off | `284px` | Unsafe | `DOCTYPE` |
 
-- The file has no editor-only elements, clones or linked gradients. Colors are written as `rgb()` in `style` attributes, which the importer already accepts.
-- **The physical size is lost.** The file says `width="100%"` with a `284 × 284` viewBox, which is 100 mm at 72 px per inch, rounded up. Without the two refused constructs, the current importer would open it at 280 mm, 2.8 times too large, with the scale warning.
-- An outlined export and one with the viewBox option turned off are pending.
+- With text as curves, `DOCTYPE` is the only refusal, so group A should open these files. The renderer matched Inkscape on both outlined files with no clearly different pixels.
+- **Neither viewBox setting keeps the physical size.** With only the `DOCTYPE` removed, the current importer reads 280 mm with the viewBox and 75.14 mm without it. Both show the scale warning.
+- The coordinates use 72 px per inch. Read that way the artwork is exact and the page is 100.19 mm, because Affinity rounds it up to whole pixels.
+- Every file declares the namespace `https://www.affinity.studio/` on its root element, so the importer could recognize Affinity files.
 
 ## Illustrator
 
@@ -77,7 +80,7 @@ Counts are derived from the listed causes. They have not been tested with a chan
 
 ## Pending
 
-- How to size Affinity files. Reading the viewBox at 72 px per inch would give 100.19 mm here, but nothing in a bare viewBox states that density. Group A does not change sizing, so this needs a decision.
+- How to size Affinity files. A possible rule is to read files that declare the Affinity namespace at 72 px per inch and still ask the operator to confirm. First check an export from a 300 ppi document, because its coordinates may use another density. Group A does not change sizing, so this needs a decision.
 - Controlled exports from a current Illustrator, with both **Save As** and **Export As**, and each styling option.
 - Illustrator's physical size. A pixel width may mean 72 px per inch instead of the 96 px the importer assumes, which would make the artwork 25% too small. This needs a measured artboard.
 - Files saved by Inkscape on Windows. A stored export path with backslashes is refused as unsafe.
