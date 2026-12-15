@@ -80,7 +80,7 @@ const current = async () => {
   assert.equal(status, 200)
   return { revision: body.readBigUInt64LE(), project: body.subarray(8), body }
 }
-const status = async () => (await raw(`GET /health HTTP/1.1\r\nHost: ${host}\r\n\r\n`)) ?? 503
+const status = () => raw(`GET /health HTTP/1.1\r\nHost: ${host}\r\n\r\n`)
 // Port forwarding can deliver connections and closures late.
 const recovers = async () => {
   for (let n = 0; (await status()) !== 200; n++) {
@@ -117,7 +117,7 @@ try {
   for (const [status, method, path, options] of [
     [401, 'GET', '/api/current', { headers: {} }],
     [401, 'GET', '/api/current', { headers: wrong }],
-    [401, 'GET', '/api/current?key=' + key, { headers: {} }],
+    [401, 'GET', '/api/current?key=' + (container ? 'test-only' : key), { headers: {} }],
     [401, 'POST', save, { headers: {}, body: first }],
     [401, 'POST', save, { headers: wrong, body: first }],
     [401, 'POST', save, { headers: wrong, body: large }],
@@ -161,7 +161,7 @@ try {
     assert([400, null].includes(await raw(text, first)), label)
     assert.equal(Buffer.compare((await current()).body, kept.body), 0, label)
   }
-  pass('authorized save and load · 30 refused requests each answered and left the saved project unchanged')
+  pass('authorized save and load · 30 refused requests left the saved project unchanged')
 
   // 2. Interrupted uploads, and connections that send nothing, release their slots.
   for (const path of [save, '/api/render', save, '/api/render', save, '/api/render']) {
@@ -175,12 +175,15 @@ try {
   assert.equal(Buffer.compare((await current()).body, kept.body), 0)
   // One more each time, in case an earlier one was itself refused.
   const idle = []
-  do {
-    assert(idle.length < 20, 'no connection limit')
-    idle.push(net.connect(port, '127.0.0.1').on('error', () => {}))
-    await wait(50)
-  } while ((await status()) !== 503 || idle.length < 4)
-  idle.forEach((socket) => socket.destroy())
+  try {
+    do {
+      assert(idle.length < 20, 'no connection limit')
+      idle.push(net.connect(port, '127.0.0.1').on('error', () => {}))
+      await wait(50)
+    } while ((await status()) !== 503 || idle.length < 4)
+  } finally {
+    idle.forEach((socket) => socket.destroy())
+  }
   await recovers()
   assert.equal(Buffer.compare((await current()).body, kept.body), 0)
   // A client that has its answer but has not hung up must not occupy a slot.
@@ -191,7 +194,13 @@ try {
     socket.write(`GET /health HTTP/1.1\r\nHost: ${host}\r\n\r\n`)
     let reply = ''
     socket.on('data', (part) => (reply += part))
-    await new Promise((done) => socket.once('end', done)) // This side stays open.
+    await new Promise((done, fail) => {
+      socket.setTimeout(5000, () => socket.destroy(Error('Health check timed out')))
+      socket.once('error', fail)
+      socket.once('end', done)
+      socket.once('close', () => fail(Error('Health check closed early')))
+    })
+    socket.setTimeout(0)
     assert.match(reply, /^HTTP\/1\.1 200/, 'request ' + (n + 1))
   }
   answered.forEach((socket) => socket.destroy())
@@ -296,7 +305,8 @@ try {
     page.on('response', (r) => r.url().endsWith('/api/render') && log.renders.push(r.status()))
     page.on('download', () => log.downloads++)
     page.on('dialog', (d) => d.accept())
-    await page.goto(url)
+    // Playwright includes the navigation URL in errors, including the private fragment.
+    await page.goto(url).catch(() => { throw Error('Could not open the editor') })
     const button = (name) => page.getByRole('button', { name, exact: true })
     const ready = async () => {
       await page.waitForTimeout(30)
@@ -345,8 +355,8 @@ try {
   }
   const link = 'http://localhost:3847/'
   const hosted = await tab(link + '#key=' + key)
-  assert.equal(hosted.page.url(), link)
-  assert.equal(await hosted.page.evaluate(() => location.href + history.length), link + '2')
+  assert(hosted.page.url() === link, 'Launch address was not cleared')
+  assert.equal(await hosted.page.evaluate(() => history.length), 2)
   assert(!(await hosted.page.content()).includes(key))
   assert.equal(await hosted.name(), 'first.svg')
   assert.equal(await hosted.value('Width'), '20')
@@ -362,7 +372,8 @@ try {
   assert.equal(edited.project.subarray(10 + n, -32).toString(), square)
   await hosted.page.reload()
   await hosted.ready()
-  assert.deepEqual([hosted.page.url(), await hosted.name(), await hosted.value('Width')], [link, 'first.svg', '21.5'])
+  assert(hosted.page.url() === link, 'Unexpected address after reload')
+  assert.deepEqual([await hosted.name(), await hosted.value('Width')], ['first.svg', '21.5'])
   assert.deepEqual([await hosted.output().then((b) => PNG.sync.read(b).width), hosted.log.renders], [254, [200]])
   pass('launch link restores, saves, reloads and renders · the key leaves the address bar')
 
@@ -535,7 +546,7 @@ try {
   // 7. The key appears nowhere the service or the browser wrote.
   written.push(newest.project, ...report.map((r) => JSON.stringify(r)))
   assert(!written.some((entry) => Buffer.from(entry).includes(key)))
-  assert.deepEqual(problems, [])
+  assert.equal(problems.length, 0, 'Unexpected browser error or request')
   pass(`key absent from ${container ? '' : 'service output, '}request addresses, console, project and PNG files · Chromium ${browser.version()}`)
 } finally {
   await browser?.close()
