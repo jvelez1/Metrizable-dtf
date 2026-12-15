@@ -41,6 +41,7 @@ const es: Record<string, string> = {
   Ink: 'Tinta',
   Transparent: 'Transparente',
   Background: 'Fondo',
+  'Custom background': 'Fondo personalizado',
   'Choose color': 'Elegir color',
   'Local session': 'Sesión local',
   'Local file': 'Archivo local',

@@ -79,6 +79,7 @@
   let preview: Worker | undefined, output: Worker | undefined
   let view = 'Processed',
     bg = 'Ink',
+    custom = '#b3262e',
     split = 50,
     tab = 'Prepare'
   let zoom = 1,
@@ -714,6 +715,7 @@
         class="sheet"
         class:checker={bg === 'Transparent'}
         class:paper={bg === 'Paper'}
+        style:background-color={bg === 'Custom' ? custom : null}
         class:pixel={pxScale > 1.5}
         style:left={left + 'px'}
         style:top={top + 'px'}
@@ -726,6 +728,7 @@
           class="back"
           class:checker={bg === 'Transparent'}
           class:paper={bg === 'Paper'}
+          style:background-color={bg === 'Custom' ? custom : null}
           style:clip-path={'inset(0 0 0 ' +
             (picking || view === 'Original' ? 100 : view === 'Split' ? split : 0) +
             '%)'}
@@ -804,6 +807,17 @@
             <span class:checker={b === 'Transparent'} class:paper={b === 'Paper'}></span>
           </button>
         {/each}
+        <label class="swatch" class:active={bg === 'Custom'} title={t('Custom background')}>
+          <input
+            type="color"
+            aria-label={t('Custom background')}
+            aria-current={bg === 'Custom'}
+            bind:value={custom}
+            on:click={() => (bg = 'Custom')}
+            on:input={() => (bg = 'Custom')}
+          />
+          <span class="custom" style:--custom={custom}></span>
+        </label>
       </div>
     </div>
 

@@ -414,6 +414,15 @@ try {
       assert.equal(Buffer.compare((await canvas(0)).data, source.data), 0)
       await page.locator('.stage').screenshot({ path: `test-results/issue-2-${swatch}-${view}.png` })
     }
+  await page.getByLabel('Custom background').fill('#1e5aa8')
+  for (const layer of ['.sheet', '.back'])
+    assert.equal(
+      await page.locator(layer).evaluate((el) => getComputedStyle(el).backgroundColor),
+      'rgb(30, 90, 168)',
+    )
+  assert.equal(Buffer.compare((await canvas(1)).data, kept.data), 0)
+  await page.locator('.stage').screenshot({ path: 'test-results/issue-2-Custom.png' })
+  await button('Ink').click()
   pass('original, split and processed views on all swatches leave both canvases unchanged')
 
   // 8. A burst of edits ends on the last value.
