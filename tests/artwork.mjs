@@ -252,6 +252,45 @@ try {
   assert.deepEqual((await canvas(0)).at(50, 50), [0, 170, 0, 255])
   pass('rotated PNG keeps its proportions and a namespace-prefixed SVG renders')
 
+  // Constructs written by Inkscape, Illustrator and Affinity: editor data, DOCTYPE, linked gradient, class colors.
+  const dtd = '<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">'
+  await open(
+    'editor.svg',
+    dtd +
+      svg(
+        'width="10mm" height="10mm" viewBox="0 0 10 10" xmlns:xlink="http://www.w3.org/1999/xlink" ' +
+          'xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd" sodipodi:docname="C:\\a.svg"',
+        '<sodipodi:namedview/><style>.st0, .st1{fill:#1e90ff;}.st1{fill:#f00010;}</style>' +
+          '<linearGradient id="a"><stop stop-color="#0a0"/></linearGradient><linearGradient id="b" xlink:href="#a"/>' +
+          '<rect class="st0" width="5" height="5"/><rect class="st1" x="5" width="5" height="5"/>' +
+          '<rect y="5" width="5" height="5" style="fill:url(#b)"/>',
+      ),
+  )
+  image = await canvas(0)
+  assert.deepEqual(
+    [image.at(20, 20), image.at(90, 20), image.at(20, 90), image.at(90, 90)],
+    [[30, 144, 255, 255], [240, 0, 16, 255], [0, 170, 0, 255], [0, 0, 0, 0]], // prettier-ignore
+  )
+  assert.equal(await value('Width'), '10')
+  await choose('entity.svg', '<!DOCTYPE svg [<!ENTITY a "b">]>' + svg('width="1mm" height="1mm"', '<path/>'))
+  await page.locator('.toast', { hasText: 'plain SVG' }).waitFor()
+  assert.equal(await artwork(), 'editor.svg')
+  await button('Dismiss').click()
+  // A color the renderer would paint black never replaces the design.
+  const refuse = async (css, text, close) => {
+    await choose('paint.svg', svg('width="1mm" height="1mm"', `<rect width="1" height="1" style="${css}"/>`))
+    await page.locator('.toast', { hasText: text }).waitFor()
+    assert.equal(await artwork(), 'editor.svg')
+    await button(close).click()
+  }
+  for (const css of ['fill:var(--brand,red)', 'fill:color(display-p3 1 0 0)', 'opacity:calc(0.5)'])
+    await refuse(css, 'cannot be shown exactly', 'Dismiss')
+  await button('EN').click()
+  await refuse('fill:red!important', 'no se pueden mostrar con exactitud', 'Cerrar')
+  await button('ES').click()
+  assert.deepEqual(outside, [])
+  pass('editor data, DOCTYPE, linked gradients and class colors render correctly and fetch nothing')
+
   // 4. Knockout. One column per color, the lower half at partial opacity.
   const palette = [[0, 0, 0], [8, 8, 8], [255, 255, 255], [247, 247, 247], [240, 0, 16], [244, 4, 20], [255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 0], [128, 128, 128], [0, 0, 0]] // prettier-ignore
   const alpha = (x, y) => (x === 11 ? 0 : y < 10 ? 255 : [200, 128, 60, 20, 7, 1][y % 6])

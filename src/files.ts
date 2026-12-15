@@ -1,5 +1,6 @@
 import { base, check, importWidth, MAX_INPUT } from './model'
 import type { Source, DocumentState, Settings } from './model'
+import { flat, inspectAttribute, inspectStylesheet, unsafe } from './css'
 const encoder = new TextEncoder()
 const decoder = new TextDecoder('utf-8', { fatal: true })
 const signature = encoder.encode('MDTF1\n')
@@ -18,10 +19,14 @@ function dimension(raw: string | null): number {
   return Number(m[1]) * unit[m[2]?.toLowerCase() || 'px']
 }
 const supported = new Set(
-  'svg g defs path rect circle ellipse line polyline polygon linearGradient radialGradient stop clipPath title desc metadata'.split(
+  'svg g defs path rect circle ellipse line polyline polygon linearGradient radialGradient stop clipPath style title desc'.split(
     ' ',
   ),
 )
+// Namespaces of data that only Inkscape, Illustrator or Affinity read back.
+const editor =
+  /^https?:\/\/(www\.inkscape\.org|(inkscape|sodipodi)\.sourceforge\.net|ns\.adobe\.com|www\.serif\.com|www\.affinity\.studio)\//
+const doctype = /<!DOCTYPE\s+svg(\s+(PUBLIC\s+("[^"]*"|'[^']*')|SYSTEM)\s+("[^"]*"|'[^']*'))?\s*>/i
 function utf8(bytes: Uint8Array) {
   try {
     return decoder.decode(bytes)
@@ -45,8 +50,10 @@ function sideways(exif: DataView) {
 }
 export function inspectSvg(bytes: Uint8Array) {
   if (bytes.length > 4_000_000) throw Error('size')
-  const text = utf8(bytes)
-  if (/<!DOCTYPE|<!ENTITY|<\?xml-stylesheet|<script\b/i.test(text)) throw Error('unsafe')
+  // The parser never sees the DOCTYPE, so it cannot load a DTD.
+  const text = utf8(bytes).replace(doctype, '')
+  if (/<\?xml-stylesheet|<script\b/i.test(text)) throw Error('unsafe')
+  if (/<!DOCTYPE|<!ENTITY/i.test(text)) throw Error('entity')
   const doc = new DOMParser().parseFromString(text, 'image/svg+xml')
   const svg = doc.documentElement
   if (
@@ -55,9 +62,14 @@ export function inspectSvg(bytes: Uint8Array) {
     doc.querySelector('parsererror')
   )
     throw Error('svg')
-  const nodes = svg.querySelectorAll('*')
-  if (nodes.length > 12000) throw Error('size')
-  for (const node of [svg, ...nodes]) {
+  if (svg.querySelectorAll('*').length > 12000) throw Error('size')
+  for (const node of svg.querySelectorAll('*'))
+    if (
+      editor.test(node.namespaceURI ?? '') ||
+      (node.localName === 'metadata' && node.namespaceURI === svg.namespaceURI)
+    )
+      node.remove()
+  for (const node of [svg, ...svg.querySelectorAll('*')]) {
     if (node.localName === 'text' || node.localName === 'tspan') throw Error('text')
     if (
       !supported.has(node.localName) ||
@@ -67,19 +79,20 @@ export function inspectSvg(bytes: Uint8Array) {
       throw Error('unsupported')
     let depth = 0
     for (let p = node.parentElement; p; p = p.parentElement) if (++depth > 64) throw Error('size')
-    for (const attr of node.attributes) {
-      const v = attr.value
-      if (
-        /^on|^href$|^src$|^base$/i.test(attr.localName) ||
-        /javascript:|data:|file:|@import|image-set\(|src\(|\\|\/\*/i.test(v)
-      )
-        throw Error('unsafe')
-      if (/url\s*\(/i.test(v.replace(/url\(\s*['"]?#[\w.-]+['"]?\s*\)/gi, ''))) throw Error('unsafe')
-      if (
-        /^(mask|filter|vector-effect|marker.*)$/i.test(attr.localName) ||
-        /\b(mask|filter|vector-effect|marker[^:]*):/i.test(v)
-      )
-        throw Error('unsupported')
+    if (node.localName === 'style') {
+      inspectStylesheet(node)
+      node.textContent = flat(node.textContent!)
+    }
+    for (const attr of [...node.attributes]) {
+      // The renderer drops lengths with outer spaces and splits class names only at a space.
+      const v = attr.localName === 'id' ? attr.value : (attr.value = flat(attr.value))
+      if (editor.test(attr.namespaceURI ?? '')) {
+        node.removeAttributeNode(attr)
+        continue
+      }
+      const link = attr.localName === 'href' && /Gradient$/.test(node.localName) && /^#[\w.-]+$/.test(v)
+      if ((/^on|^href$|^src$|^base$/i.test(attr.localName) && !link) || unsafe(v)) throw Error('unsafe')
+      inspectAttribute(attr.localName, v)
     }
   }
   const b = svg
@@ -90,24 +103,35 @@ export function inspectSvg(bytes: Uint8Array) {
   if (b && (b.length !== 4 || !b.every(Number.isFinite) || b[2] <= 0 || b[3] <= 0)) throw Error('svg')
   let mw = dimension(svg.getAttribute('width')),
     mh = dimension(svg.getAttribute('height'))
-  const physical = /(mm|cm|in|pt|pc)\s*$/i.test(svg.getAttribute(mw ? 'width' : 'height') ?? '')
+  // A real unit on either axis fixes the print size. Pixels on the other axis are 1/96 in, as in CSS.
+  const physical = ['width', 'height'].some((axis) => {
+    const v = svg.getAttribute(axis)
+    return dimension(v) && /(mm|cm|in|pt|pc)\s*$/i.test(v!)
+  })
   if (b && mw && !mh) mh = (mw * b[3]) / b[2]
   if (b && mh && !mw) mw = (mh * b[2]) / b[3]
   if (!b && !(mw && mh)) throw Error('svg')
   const notes: string[] = []
-  if (!mw || !physical) notes.push('scale')
+  if (!physical) notes.push('scale')
   if (!b) svg.setAttribute('viewBox', '0 0 ' + (mw * 96) / 25.4 + ' ' + (mh * 96) / 25.4)
   const width = mw || b![2],
     height = mh || b![3]
   svg.removeAttribute('width')
   svg.removeAttribute('height')
-  return { width, height, mm: mw || 280, notes, normalized: new XMLSerializer().serializeToString(svg) }
+  return {
+    width,
+    height,
+    mm: mw || 280,
+    notes,
+    ...(!physical && { px: mw ? (mw * 96) / 25.4 : b![2] }),
+    normalized: new XMLSerializer().serializeToString(svg),
+  }
 }
 
 export function inspect(name: string, bytes: Uint8Array<ArrayBuffer>): Source {
   if (!bytes.length || bytes.length > MAX_INPUT || typeof name !== 'string' || name.length > 255)
     throw Error('size')
-  let data: { width: number; height: number; mm: number; notes: string[] }
+  let data: Omit<Source, 'name' | 'type' | 'bytes'>
   const png = [137, 80, 78, 71, 13, 10, 26, 10].every((v, i) => bytes[i] === v)
   if (png) {
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
@@ -148,8 +172,8 @@ export function inspect(name: string, bytes: Uint8Array<ArrayBuffer>): Source {
     const mm = ppm ? (width * 1000) / ppm : (width * 25.4) / 300
     data = { width, height, mm, notes: [...(!ppm ? ['scale'] : []), ...(icc ? ['icc'] : [])] }
   } else {
-    const { width, height, mm, notes } = inspectSvg(bytes)
-    data = { width, height, mm, notes }
+    const { normalized, ...source } = inspectSvg(bytes)
+    data = source
   }
   const ratio = data.width / data.height
   if (!Number.isFinite(ratio) || ratio < 0.01 || ratio > 100 || data.width <= 0 || data.height <= 0)
@@ -190,7 +214,7 @@ export async function load(name: string, bytes: Uint8Array<ArrayBuffer>): Promis
   if (!digest.every((x, i) => bytes[bytes.length - 32 + i] === x)) throw Error('damaged')
   const n = new DataView(bytes.buffer, bytes.byteOffset).getUint32(6)
   if (n > 128000 || n + 42 >= bytes.length) throw Error('project')
-  let meta: { name: string; snapshots: Settings[]; cursor: number; confirmed?: boolean }
+  let meta: { name: string; snapshots: Settings[]; cursor: number; confirmed?: number | boolean }
   try {
     meta = JSON.parse(decoder.decode(bytes.subarray(10, 10 + n)))
     meta.snapshots = meta.snapshots.map(check)
@@ -198,6 +222,8 @@ export async function load(name: string, bytes: Uint8Array<ArrayBuffer>): Promis
     throw Error('project')
   }
   const { snapshots } = meta
+  // Projects saved before the confirmation became an undo step only say whether it exists.
+  const confirmed = typeof meta.confirmed === 'boolean' ? (meta.confirmed ? 0 : undefined) : meta.confirmed
   if (
     typeof meta.name !== 'string' ||
     !Array.isArray(snapshots) ||
@@ -205,14 +231,15 @@ export async function load(name: string, bytes: Uint8Array<ArrayBuffer>): Promis
     !Number.isInteger(meta.cursor) ||
     meta.cursor < 0 ||
     meta.cursor >= snapshots.length ||
-    ![undefined, true, false].includes(meta.confirmed)
+    (confirmed !== undefined &&
+      (!Number.isInteger(confirmed) || confirmed < 0 || confirmed >= snapshots.length))
   )
     throw Error('project')
   return {
     source: inspect(meta.name, bytes.slice(10 + n, -32)),
     snapshots,
     cursor: meta.cursor,
-    ...(meta.confirmed && { confirmed: true }),
+    ...(confirmed !== undefined && { confirmed }),
   }
 }
 

@@ -24,13 +24,14 @@ export type Source = {
   height: number
   mm: number
   notes: string[]
+  px?: number // Page width in document pixels, for an SVG without a physical unit.
 }
-// confirmed accepts an inferred print size. It is not an undo step.
+// confirmed is the undo step that accepted an inferred print size.
 export type DocumentState = {
   source: Source
   snapshots: Settings[]
   cursor: number
-  confirmed?: boolean
+  confirmed?: number
 }
 // The history drops old steps, so the imported width comes from the source.
 export const importWidth = (source: Source) =>
@@ -38,8 +39,9 @@ export const importWidth = (source: Source) =>
 // Entering a different width also settles an inferred size. Undoing it asks again.
 export const unconfirmed = (doc: DocumentState) =>
   doc.source.notes.includes('scale') &&
-  !doc.confirmed &&
+  !(doc.cursor >= doc.confirmed!) && // Also true without a confirmation.
   doc.snapshots[doc.cursor].width === importWidth(doc.source)
+export const widthAt = (px: number, ppi: number) => Math.round((px * 25400) / ppi) / 1000
 export const heightMM = (s: Settings, source: Source) =>
   Math.round(((s.width * source.height) / source.width) * 1000) / 1000
 export const stem = (name: string) =>
@@ -145,6 +147,20 @@ export function rust(engine: Engine, head: Uint32Array, rgba?: Uint8ClampedArray
 export function advance(doc: DocumentState, settings: Settings, replace = false): DocumentState {
   const snapshots = doc.snapshots.slice(0, doc.cursor + (replace ? 0 : 1))
   snapshots.push(check(settings))
-  if (snapshots.length > 100) snapshots.shift()
-  return { ...doc, snapshots, cursor: snapshots.length - 1 }
+  let { confirmed, ...rest } = doc
+  if (confirmed! > doc.cursor) confirmed = undefined // It was undone, and this edit replaces it.
+  if (snapshots.length > 100) {
+    snapshots.shift()
+    if (confirmed) confirmed--
+  }
+  return {
+    ...rest,
+    snapshots,
+    cursor: snapshots.length - 1,
+    ...(confirmed !== undefined && { confirmed }),
+  }
+}
+export function confirm(doc: DocumentState): DocumentState {
+  const next = advance(doc, doc.snapshots[doc.cursor])
+  return { ...next, confirmed: next.cursor }
 }
