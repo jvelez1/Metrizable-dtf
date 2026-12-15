@@ -68,7 +68,8 @@ fn fetch(state: &State, method: &str, url: &str, body: Vec<u8>) -> Reply {
     }
 }
 
-// Sets unread to the body bytes still on the connection, or leaves it when the length is unknown.
+// Sets unread to the body bytes a refused editor request still owes. Malformed and foreign
+// requests leave it at zero, so another site cannot hold a slot with a large upload.
 fn route<T: Read>(input: T, state: &State, unread: &mut usize) -> Reply {
     let mut reader = BufReader::new(input);
     let mut total = 0;
@@ -121,8 +122,6 @@ fn route<T: Read>(input: T, state: &State, unread: &mut usize) -> Reply {
         }
         total += n;
     }
-    let n: usize = len.unwrap_or(0);
-    *unread = n.saturating_sub(reader.buffer().len());
     let h = host.unwrap_or_default();
     if h != "127.0.0.1:3847" && h != "localhost:3847" && h != "127.0.0.1:8080" {
         return error(403);
@@ -141,6 +140,8 @@ fn route<T: Read>(input: T, state: &State, unread: &mut usize) -> Reply {
             };
         }
     }
+    let n: usize = len.unwrap_or(0);
+    *unread = n.saturating_sub(reader.buffer().len());
     if auth != Some(format!("Bearer {}", state.token)) {
         return error(401);
     }
@@ -168,7 +169,7 @@ fn respond(mut stream: &TcpStream, reply: Reply) {
 
 // A request can be refused before its body is read. Closing with unread input resets the
 // connection and can discard the reply, so the editor never learns that its key expired.
-// Stops at the end of the body, so an answered client never holds its slot.
+// Stops at the end of the body, so an answered client does not keep its slot.
 fn discard(mut stream: &TcpStream, mut unread: usize) {
     if unread == 0 {
         return;
@@ -227,7 +228,7 @@ fn serve(listener: TcpListener, state: Arc<State>) {
         let count = count.clone();
         let state = state.clone();
         std::thread::spawn(move || {
-            let mut unread = usize::MAX;
+            let mut unread = 0;
             let reply = route(&socket, &state, &mut unread);
             respond(&socket, reply);
             discard(&socket, unread);
