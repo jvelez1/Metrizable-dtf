@@ -71,8 +71,11 @@ class OffscreenCanvas {
   }
 }
 class Worker {
-  constructor(url) {
+  constructor(url, options) {
+    assert.notEqual(options?.type, 'module', 'The offline worker must load from file URLs')
     const self = {
+      URL: w.URL,
+      location: { href: url },
       postMessage: (msg) => {
         if (!this.closed) this.onmessage({ data: msg })
       },
@@ -80,7 +83,7 @@ class Worker {
     this.ready = (blobs.get(url) ?? new Blob([decodeURIComponent(url.slice(url.indexOf(',') + 1))]))
       .text()
       .then((code) => {
-        runInNewContext(code.replaceAll('import.meta.url', '"blob:unit"'), {
+        runInNewContext(code, {
           self,
           OffscreenCanvas,
           createImageBitmap,

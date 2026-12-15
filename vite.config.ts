@@ -29,5 +29,6 @@ export default defineConfig({
     viteSingleFile(),
   ],
   build: { target: 'es2022', assetsInlineLimit: 16000000 },
-  worker: { format: 'es' },
+  // Classic inline workers can run from a file URL with an opaque origin in Chromium.
+  worker: { format: 'iife' },
 })
