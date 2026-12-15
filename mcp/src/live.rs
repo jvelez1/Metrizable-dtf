@@ -19,6 +19,7 @@ const TOOLS:&[(&str,&str,&str)]=&[
     ("session_pair","connect","After the operator opens MCP in RomyDTF, show them the comparison code. They must approve this tab in the editor."),
     ("document_state","state","Read current shared settings, save and render status. Never infer artwork or production readiness."),
     ("geometry_measure","measure","Measure the shared canvas including transparent margins. Use the identifiers returned by document_state."),
+    ("preview_render","preview","Consume one PNG thumbnail of this revision, at most 1024 px per side. The operator must first share it in the editor."),
     ("preflight_run","preflight","Inspect DTF reference warnings, including whether exact pixel checks are pending. The supplier is unverified."),
 ];
 
@@ -74,9 +75,9 @@ fn exchange(key: &str, op: &str, body: &str) -> std::io::Result<(u16, Vec<u8>)> 
     io.set_write_timeout(Some(timeout))?;
     write!(io,"POST /api/share/{op} HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nAuthorization: MCP {key}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",body.len())?;
     let mut response = Vec::new();
-    io.take(16385).read_to_end(&mut response)?;
+    io.take(1_402_001).read_to_end(&mut response)?;
     let bad = || std::io::Error::other("Invalid local reply");
-    if response.len() > 16384 {
+    if response.len() > 1_402_000 {
         return Err(bad());
     }
     let at = response
@@ -149,11 +150,25 @@ impl ServerHandler for Live {
         if status != 200 {
             let code = std::str::from_utf8(&bytes).unwrap_or("");
             return Ok(failure(match code {
-                "not_shared" | "in_use" | "approval_required" | "stale" | "conflict" => code,
+                "share_preview_in_editor"
+                | "not_shared"
+                | "in_use"
+                | "approval_required"
+                | "stale"
+                | "conflict" => code,
                 "403" | "401" => "not_authorized",
                 "503" => "busy",
                 _ => "request_rejected",
             }));
+        }
+        if op == "preview" {
+            let Ok(data) = String::from_utf8(bytes) else {
+                return Ok(failure("invalid_reply"));
+            };
+            if !data.starts_with("iVBOR") || data.len() > 1_398_100 {
+                return Ok(failure("invalid_reply"));
+            }
+            return Ok(CallToolResult::success(vec![ContentBlock::image(data, "image/png")]).into());
         }
         Ok(match serde_json::from_slice::<Value>(&bytes) {
             Ok(value) if value.is_object() => success(value),

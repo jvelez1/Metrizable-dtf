@@ -162,7 +162,12 @@ fn route<T: Read>(input: T, state: &State, unread: &mut usize) -> Reply {
         if !share::hex(key, 64) {
             return error(401);
         }
-        if n > share::LIMIT {
+        let limit = if !adapter && path == "/api/share/image" {
+            share::PREVIEW + share::LIMIT
+        } else {
+            share::LIMIT
+        };
+        if n > limit {
             return error(413);
         }
         let mut data = vec![0; n];

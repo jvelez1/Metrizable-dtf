@@ -1,7 +1,22 @@
 <script lang="ts">
   import { onDestroy } from 'svelte'
   import { PlugZap } from '@lucide/svelte'
-  import { exchange, nonce, snapshot, type Shared } from './share'
+  import { exchange, nonce, snapshot, thumbnail, type Shared } from './share'
+  export let canvas: HTMLCanvasElement
+  let imageStatus = ''
+  async function shareImage() {
+    const session = key
+    try {
+      imageStatus = 'sending'
+      const version = snapshot(state)
+      await exchange(session, 'sync', version)
+      if (session !== key || version !== snapshot(state) || state.busy) throw Error('stale')
+      await exchange(session, 'image', version + '\n' + thumbnail(canvas))
+      if (key === session) imageStatus = 'sent'
+    } catch {
+      if (key === session) imageStatus = 'failed'
+    }
+  }
   export let state: Shared
   export let lang: string
   export let blocked: boolean
@@ -19,7 +34,7 @@
   function stop(reason = '') {
     const old = key
     clearTimeout(timer)
-    key = code = ''
+    key = code = imageStatus = ''
     waiting = active = false
     problem = reason
     if (old) void exchange(old, 'stop').catch(() => {})
@@ -85,8 +100,8 @@
   </p>
   <p>
     {tr(
-      'No file names, artwork or history. Opening another design ends the session.',
-      'Se excluyen los nombres, el diseño y el historial. Abrir otro diseño cierra la sesión.',
+      'No file names, originals or history. Opening another design ends the session.',
+      'Se excluyen los nombres, el original y el historial. Abrir otro diseño cierra la sesión.',
     )}
   </p>
   <div class="summary" role="status">
@@ -95,6 +110,27 @@
         {tr('Connected until', 'Conectado hasta')}
         {new Date(until).toLocaleTimeString()} · {code}
       </strong>
+      <p>
+        {tr(
+          'The client may send this processed thumbnail to its provider. One retrieval within 60 seconds.',
+          'El cliente podría enviar esta miniatura procesada a su proveedor. Una sola consulta en 60 segundos.',
+        )}
+      </p>
+      <button
+        class="outline"
+        disabled={state.busy || !!state.error || !state.result || state.pending || imageStatus === 'sending'}
+        on:click={shareImage}
+      >
+        {tr('Share thumbnail once', 'Compartir miniatura una vez')}
+      </button>
+      {#if imageStatus === 'sent'}{tr(
+          'Sent for one retrieval. Ask for preview_render.',
+          'Enviada para una consulta. Pide preview_render.',
+        )}
+      {:else if imageStatus === 'failed'}{tr(
+          'Check the current revision and try again.',
+          'Revisa la versión actual y vuelve a intentarlo.',
+        )}{/if}
     {:else if problem || blocked}
       {problem === 'in_use'
         ? tr('Another tab or client is pairing. Stop it first.', 'Hay otra conexión. Ciérrala primero.')

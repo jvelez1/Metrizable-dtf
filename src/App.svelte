@@ -638,7 +638,7 @@
   <div class="bar">
     {#if hosted && doc && !initial}
       {#key doc.source}
-        <Share {lang} blocked={!!problem} state={{doc, sample: sampleActive, result, busy: busy || loading, error, pending: status === 'Saving…' || status === 'Unsaved changes', seq: saveSeq+1}}/>
+        <Share canvas={after} {lang} blocked={!!problem} state={{doc, sample: sampleActive, result, busy: busy || loading, error, pending: status === 'Saving…' || status === 'Unsaved changes', seq: saveSeq+1}}/>
       {/key}
     {/if}
     <button class="language" on:click={language} title={t('Language')}>

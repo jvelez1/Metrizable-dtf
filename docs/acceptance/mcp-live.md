@@ -9,3 +9,7 @@ El editor servido por Podman ofrece MCP en la barra superior. Abre la vinculaci�
 Una sola pestaña y cliente a la vez. La ventana de vinculación dura dos minutos. El permiso dura quince minutos y caduca tras quince segundos sin publicaciones. Cambiar de diseño o cerrar la pestaña invalida el permiso. Cada consulta trae antigüedad y revisión. `geometry_measure` y `preflight_run` requieren los tres identificadores de `document_state`. Una revisión distinta del archivo local bloquea la consulta.
 
 Pruebas locales de Rust y TypeScript con datos sintéticos, incluyendo actualizaciones, revocación, expiración, otra pestaña, conflictos y reducción de datos. Verificación de Svelte sin errores. La ejecución de la nueva imagen con rmcp y clientes reales sigue pendiente en Podman.
+
+## 03 · Miniatura de un solo uso
+
+Desde MCP, pulsa «Compartir miniatura una vez». El cliente tiene 60 segundos para ejecutar `preview_render` con los mismos identificadores. Se comparte el lienzo procesado con transparencia, sin el fondo de simulación. Se limita a 1024 px por lado y menos de 1 MiB de PNG. El editor vuelve a codificar la miniatura y reduce sus dimensiones si hace falta. Se descarta al cambiar la instantánea, revocar o consumir. El proveedor del cliente podría conservar lo recibido. La prueba Rust verifica denegación sin permiso, un solo uso e invalidación.

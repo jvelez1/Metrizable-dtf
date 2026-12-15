@@ -7,6 +7,36 @@ const PAIR: Duration = Duration::from_secs(120);
 const SESSION: Duration = Duration::from_secs(900);
 const LEASE: Duration = Duration::from_secs(15);
 pub const LIMIT: usize = 2048;
+pub const PREVIEW: usize = 1_398_100;
+
+fn bounded_png(s: &str) -> bool {
+    // Only the trusted editor may publish a PNG. Bound encoded length and IHDR dimensions.
+    if s.len() < 44 || s.len() > PREVIEW || s.len() % 4 != 0 || !s.is_ascii() {
+        return false;
+    }
+    let alphabet = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    if !s
+        .bytes()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'+' | b'/' | b'='))
+    {
+        return false;
+    }
+    let mut header = Vec::new();
+    for group in s.as_bytes()[..32].chunks_exact(4) {
+        let mut v = 0u32;
+        for c in group {
+            let Some(i) = alphabet.iter().position(|k| k == c) else {
+                return false;
+            };
+            v = v * 64 + i as u32;
+        }
+        header.extend_from_slice(&v.to_be_bytes()[1..]);
+    }
+    header.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR")
+        && header[16..]
+            .chunks_exact(4)
+            .all(|d| (1..=1024).contains(&u32::from_be_bytes(d.try_into().unwrap())))
+}
 
 pub fn hex(s: &str, len: usize) -> bool {
     s.len() == len && s.bytes().all(|b| b.is_ascii_hexdigit())
@@ -185,6 +215,7 @@ struct Link {
     expires: Instant,
     updated: Instant,
     snapshot: Option<Snapshot>,
+    preview: Option<(Instant, String)>,
 }
 #[derive(Default)]
 pub struct Bridge(Option<Link>);
@@ -227,6 +258,7 @@ impl Bridge {
                 expires: now + PAIR,
                 updated: now,
                 snapshot: None,
+                preview: None,
             });
             return ok("waiting".into());
         }
@@ -251,6 +283,30 @@ impl Bridge {
             }
             if link.key.is_empty() {
                 return error(403);
+            }
+            if op == "image" {
+                let Some(current) = &link.snapshot else {
+                    return error(403);
+                };
+                let Some((version, png)) = input.split_once('\n') else {
+                    return error(422);
+                };
+                if current.revision != revision
+                    || !matches!(current.render, 1 | 2)
+                    || current.save == 2
+                    || parse(version).as_ref() != Some(current)
+                {
+                    return invalid("stale");
+                }
+                if !bounded_png(png) {
+                    return error(422);
+                }
+                link.preview = Some((now, png.into()));
+                return ok("shared".into());
+            }
+            if op == "hide" {
+                link.preview = None;
+                return ok("hidden".into());
             }
             let data = match op {
                 "grant" if link.snapshot.is_none() => {
@@ -280,6 +336,9 @@ impl Bridge {
             } else {
                 link.expires = now + SESSION;
             }
+            if link.snapshot.as_ref() != Some(&snapshot) {
+                link.preview = None
+            }
             link.snapshot = Some(snapshot);
             link.updated = now;
             return ok("active".into());
@@ -305,6 +364,12 @@ impl Bridge {
         }
         if op != "state" && input != format!("{} {} {}", link.id, snapshot.seq, snapshot.revision) {
             return invalid("stale");
+        }
+        if op == "preview" {
+            return match link.preview.take() {
+                Some((time, png)) if now.duration_since(time) < Duration::from_secs(60) => ok(png),
+                _ => invalid("share_preview_in_editor"),
+            };
         }
         if !matches!(op, "state" | "measure" | "preflight") {
             return error(404);
@@ -361,6 +426,49 @@ mod tests {
             409
         );
         assert_eq!(b.handle(false, &c, "state", b"", 42, now + LEASE).0, 409);
+    }
+    #[test]
+    fn one_shot_preview() {
+        let (mut b, now, a, c, base) = setup();
+        let image=format!("{SNAP}\niVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFAAH/VscvDQAAAABJRU5ErkJggg==");
+        assert_eq!(
+            b.handle(false, &c, "preview", base.as_bytes(), 42, now).0,
+            409
+        );
+        assert_eq!(
+            b.handle(false, &c, "image", image.as_bytes(), 42, now).0,
+            409
+        );
+        assert_eq!(
+            b.handle(true, &a, "image", image.as_bytes(), 42, now).0,
+            200
+        );
+        assert_eq!(
+            b.handle(false, &c, "preview", base.as_bytes(), 42, now).0,
+            200
+        );
+        assert_eq!(
+            b.handle(false, &c, "preview", base.as_bytes(), 42, now).0,
+            409
+        );
+        assert_eq!(
+            b.handle(true, &a, "image", image.as_bytes(), 42, now).0,
+            200
+        );
+        assert_eq!(
+            b.handle(
+                true,
+                &a,
+                "sync",
+                SNAP.replacen("1 42", "2 42", 1).as_bytes(),
+                42,
+                now
+            )
+            .0,
+            200
+        );
+        assert!(b.0.unwrap().preview.is_none());
+        assert!(!bounded_png(&"a".repeat(48)));
     }
     #[test]
     fn update_and_revoke() {

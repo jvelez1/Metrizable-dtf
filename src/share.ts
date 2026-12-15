@@ -79,3 +79,22 @@ export async function exchange(key: string, op: string, body: BodyInit = '') {
   if (!res.ok) throw Error(res.status === 409 ? text : 'unavailable')
   return text
 }
+
+// Re-encode just the processed canvas. Never forward the source or its metadata.
+export function thumbnail(canvas: HTMLCanvasElement): string {
+  let limit = 1024
+  while (limit >= 128) {
+    const scale = Math.min(1, limit / Math.max(canvas.width, canvas.height))
+    const copy = document.createElement('canvas')
+    copy.width = Math.max(1, Math.round(canvas.width * scale))
+    copy.height = Math.max(1, Math.round(canvas.height * scale))
+    const ctx = copy.getContext('2d')
+    if (!ctx || !canvas.width || !canvas.height) throw Error('render')
+    ctx.imageSmoothingQuality = 'high'
+    ctx.drawImage(canvas, 0, 0, copy.width, copy.height)
+    const raw = copy.toDataURL('image/png').split(',')[1]
+    if (raw && raw.length <= 1398100) return raw
+    limit /= 2
+  }
+  throw Error('size')
+}
