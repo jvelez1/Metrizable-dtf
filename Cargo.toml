@@ -1,5 +1,5 @@
 [package]
-name = "metrizable-dtf"
+name = "romy-dtf"
 edition = "2021"
 version = "0.1.0"
 publish = false
@@ -9,7 +9,7 @@ path = "engine/src/lib.rs"
 crate-type = ["cdylib", "rlib"]
 
 [[bin]]
-name = "metrizable"
+name = "romy-dtf"
 path = "engine/src/main.rs"
 
 [profile.release]

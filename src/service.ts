@@ -8,10 +8,10 @@ export let token = ''
 if (hosted) {
   const launch = new URLSearchParams(location.hash.slice(1)).get('key')
   if (launch) {
-    sessionStorage.setItem('mdtf-session', launch)
+    sessionStorage.setItem('romy-dtf-session', launch)
     history.replaceState(null, '', location.pathname)
   }
-  token = sessionStorage.getItem('mdtf-session') || ''
+  token = sessionStorage.getItem('romy-dtf-session') || ''
 }
 export async function restore() {
   const res = await fetch('/api/current', { headers: { Authorization: 'Bearer ' + token } })

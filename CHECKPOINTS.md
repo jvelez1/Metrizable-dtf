@@ -1,4 +1,4 @@
-# Metrizable-dtf · checkpoints
+# RomyDTF · checkpoints
 
 **Paused after step 5.** No new feature has started. The next suggested step is to verify the existing build in a real browser. Each row is a stopping point. Proceed one agreed step at a time and report the evidence and any limitations before opening another feature.
 

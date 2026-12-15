@@ -10,7 +10,7 @@ import { setTimeout as wait } from 'node:timers/promises'
 
 const html = readFileSync('dist/index.html', 'utf8')
 const dom = new JSDOM(html, {
-  url: 'file:///tmp/Metrizable.html',
+  url: 'file:///tmp/RomyDTF.html',
   runScripts: 'outside-only',
   pretendToBeVisual: true,
 })
@@ -154,6 +154,8 @@ async function until(fn) {
   throw Error(document.body.textContent.slice(0, 2000))
 }
 await until(() => canvases.size === 2)
+assert.equal(document.title, 'RomyDTF')
+assert.equal(document.querySelector('header .brand').textContent.trim(), 'RomyDTF')
 assert(document.body.textContent.includes('Summit Trail Club.svg'))
 const canvas = [...document.querySelectorAll('canvas')]
 assert.notDeepEqual(

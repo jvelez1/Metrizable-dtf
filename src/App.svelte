@@ -151,7 +151,7 @@
   onMount(() => {
     let stop = false
     try {
-      lang = localStorage.getItem('mdtf-lang') === 'es' ? 'es' : 'en'
+      lang = (localStorage.getItem('romy-dtf-lang') ?? localStorage.getItem('mdtf-lang')) === 'es' ? 'es' : 'en'
     } catch {}
     async function init() {
       let d
@@ -187,7 +187,7 @@
   function language() {
     lang = lang === 'en' ? 'es' : 'en'
     try {
-      localStorage.setItem('mdtf-lang', lang)
+      localStorage.setItem('romy-dtf-lang', lang)
     } catch {}
   }
   function openDocument(d: DocumentState, svg: string | undefined, isSample = false) {
@@ -528,7 +528,7 @@
     <svg width="28" height="27" viewBox="0 0 32 30" aria-hidden="true">
       <path fill="currentColor" d="M1 26 7 4h6L7 26zm9 0L16 4h6l-6 22zm9 0 6-22h6l-6 22z" />
     </svg>
-    Metrizable<span>DTF</span>
+    RomyDTF
   </div>
   <div class="bar sep">
     <button
@@ -590,7 +590,7 @@
   <article>
     <div class="tools">
       <div class="filename">
-        <FileImage /><strong>{doc?.source.name ?? 'Metrizable'}</strong>{#if sampleActive}<small>
+        <FileImage /><strong>{doc?.source.name ?? 'RomyDTF'}</strong>{#if sampleActive}<small>
             {t('Sample')}
           </small>{/if}
       </div>

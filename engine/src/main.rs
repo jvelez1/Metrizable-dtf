@@ -1,6 +1,6 @@
 //! Small, fixed-route local endpoint. No user-controlled filesystem paths.
 //! The launch secret never travels in a URL query or a log from the application.
-use metrizable_dtf::{execute, MAX_BYTES};
+use romy_dtf::{execute, MAX_BYTES};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -170,7 +170,7 @@ fn main() -> std::io::Result<()> {
             Err(std::io::Error::other("health"))
         };
     }
-    let token = fs::read_to_string("/run/secrets/mdtf")?.trim().to_owned();
+    let token = fs::read_to_string("/run/secrets/romy-dtf")?.trim().to_owned();
     if token.len() != 64 || !token.bytes().all(|c| c.is_ascii_hexdigit()) {
         return Err(std::io::Error::other("Missing launch secret"));
     }
@@ -247,7 +247,7 @@ mod tests {
 
     #[test]
     fn persistence_conflict_and_scope() {
-        let dir = std::env::temp_dir().join(format!("mdtf-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("romy-dtf-{}", std::process::id()));
         fs::create_dir(&dir).unwrap();
         let state = State {
             directory: dir.to_string_lossy().to_string(),
