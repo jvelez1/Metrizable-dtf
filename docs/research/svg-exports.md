@@ -1,6 +1,6 @@
 # Inkscape, Affinity and Illustrator SVG exports
 
-Research for [issue #17](https://github.com/jvelez1/Metrizable-dtf/issues/17), 15 December 2026. The importer is the unchanged version in 457859d. Nothing here is implemented. Group A below was approved as the scope of issue #17 on 15 December 2026.
+Research for [issue #17](https://github.com/jvelez1/romy-dtf/issues/17), 15 December 2026. The results below describe the importer in 457859d, before any change. Group A was approved on 15 December 2026 and is implemented in [#26](https://github.com/jvelez1/romy-dtf/pull/26). With it, 6 of 11 Inkscape, 3 of 4 Affinity and 6 of 12 third-party files open.
 
 ## Findings
 
@@ -77,11 +77,11 @@ None of these files gives a physical size in mm or inches. The three that open a
 | B, not approved, separate decision | Same-file clones, masks, patterns and blur. Each needs limits, because nested clones and large blurs can exhaust memory. | Inkscape 6 → 10 of 11 |
 | C, keep refusing | Live text, linked or embedded images, scripts, event handlers, `@import`, remote fonts, `ENTITY`, `<foreignObject>` and `<switch>`. Explain how to export again. | |
 
-Counts are derived from the listed causes. They have not been tested with a changed importer. The saved project would still contain the original bytes.
+The group A counts were confirmed in the built app with #26. The group B count is derived from the listed causes. The saved project would still contain the original bytes.
 
 ## Pending
 
-- How to size Affinity files. No fixed density is safe, because 72 and 300 ppi documents look alike. Until this is decided, the operator has to enter the real width after the scale warning. A later change could ask for the document resolution. Group A does not change sizing.
+- How to size Affinity files. No fixed density is safe, because 72 and 300 ppi documents look alike. Until this is decided, the operator has to enter the real width after the scale warning. Asking for the document resolution is [#25](https://github.com/jvelez1/romy-dtf/issues/25). Group A does not change sizing.
 - Controlled exports from a current Illustrator, with both **Save As** and **Export As**, and each styling option.
 - Illustrator's physical size. A pixel width may mean 72 px per inch instead of the 96 px the importer assumes, which would make the artwork 25% too small. This needs a measured artboard.
 - Files saved by Inkscape on Windows. A stored export path with backslashes is refused as unsafe.
