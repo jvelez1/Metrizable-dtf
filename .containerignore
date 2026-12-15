@@ -8,15 +8,11 @@
 !vite.config.ts
 !THIRD_PARTY.md
 !index.html
-!engine
-!engine/src
 !engine/src/*.rs
-!src
 !src/*.svelte
 !src/*.svg
 !src/*.ts
 !src/*.css
-!tests
 !tests/*.mjs
 !tests/*.ts
 src/engine.wasm

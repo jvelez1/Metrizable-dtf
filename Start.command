@@ -2,33 +2,47 @@
 # Apple Silicon launcher. Only use the default local, rootless Podman machine.
 set -eu
 umask 077
-export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+export PATH="/opt/homebrew/bin:/opt/podman/bin:/usr/local/bin:$PATH"
 cd "$(dirname "$0")"
 app=romy-dtf
 image=localhost/romy-dtf:0.1.0
 keys="$HOME/Library/Application Support/RomyDTF"
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 pod() { podman --connection podman-machine-default "$@"; }
+# Show Podman's own message, then what to do about it.
+not_started() {
+  printf '%s\n' "$1" >&2
+  case "$1" in *"address already in use"*)
+    fail 'Port 3847 is already used by another program on this Mac. Close it and open Start.command again. To identify it, run: lsof -nP -iTCP:3847 -sTCP:LISTEN' ;;
+  esac
+  fail 'Podman could not start RomyDTF. See the message above, then run: podman --connection podman-machine-default logs romy-dtf'
+}
 case "${1:-}" in
   ""|--build) ;;
   *) fail 'Usage  ./Start.command [--build]' ;;
 esac
-command -v podman >/dev/null || fail 'Install Podman for macOS first.'
+command -v podman >/dev/null || fail 'Podman is not installed. Install it from https://podman.io and open Start.command again. Docker is not needed.'
 unset CONTAINER_HOST CONTAINER_CONNECTION
-uri=$(podman system connection list --format '{{.Name}} {{.URI}}' | awk '$1=="podman-machine-default"{print $2}')
+uri=$(podman system connection list --format '{{.Name}} {{.URI}}' 2>/dev/null | awk '$1=="podman-machine-default"{print $2}')
 case "$uri" in
   ssh://*@127.0.0.1:*/run/user/*/podman/podman.sock) ;;
-  *) fail 'A local rootless podman-machine-default connection is required. Check Podman Desktop.' ;;
+  *) fail 'No local rootless machine named podman-machine-default was found. To create one, run: podman machine init && podman machine start' ;;
 esac
 if ! pod info >/dev/null 2>&1; then
-  podman machine start podman-machine-default || fail 'Could not reach the local Podman machine. Check Podman Desktop.'
+  podman machine start podman-machine-default || fail 'The Podman machine did not start. See the message above, or start it from Podman Desktop, then open Start.command again.'
 fi
-[ "$(pod info --format '{{.Host.Security.Rootless}}')" = true ] || fail 'This launcher requires rootless Podman.'
+[ "$(pod info --format '{{.Host.Security.Rootless}}')" = true ] || fail 'This Podman machine runs as root. RomyDTF requires rootless mode. Changing it restarts the machine and hides containers created as root.'
 if [ "${1:-}" = --build ] || ! pod image exists "$image"; then
-  pod build --tag "$image" .
+  # The bundled export test needs about 1 GiB. Without this check, the VM can run out of
+  # memory and stop unrelated containers.
+  free=$(podman machine ssh podman-machine-default cat /proc/meminfo 2>/dev/null | awk '/^MemAvailable/{print int($2/1024)}') || free=
+  if [ -n "$free" ] && [ "$free" -lt 1200 ]; then
+    fail "Building RomyDTF needs 1200 MiB of available memory in the Podman machine. It has $free MiB. Stop containers you do not need, or give the machine more memory. This stops every container in it: podman machine stop && podman machine set --memory 4096 podman-machine-default && podman machine start"
+  fi
+  pod build --tag "$image" . || fail 'The image build failed. See the message above. The first build needs internet access. Exit status 137 means the Podman machine ran out of memory. Any existing RomyDTF container and saved project were not changed.'
 fi
 if pod container exists "$app"; then
-  [ "$(pod inspect --type container --format '{{index .Config.Labels "io.romy-dtf.app"}}' "$app")" = dtf-v1 ] || fail 'The container name is already in use.'
+  [ "$(pod inspect --type container --format '{{index .Config.Labels "io.romy-dtf.app"}}' "$app")" = dtf-v1 ] || fail 'Another container is named romy-dtf and was not created by this launcher. Rename or remove it yourself, then open Start.command again.'
   if [ "${1:-}" = --build ]; then
     pod stop --time 15 "$app" >/dev/null
     pod rm "$app" >/dev/null
@@ -40,28 +54,39 @@ if ! pod container exists "$app"; then
   printf '%s' "$key" > "$keys/launch-key"
   chmod 600 "$keys/launch-key"
   printf '%s' "$key" | pod secret create --replace "$app-key" - >/dev/null
-  pod run --detach --name "$app" --label io.romy-dtf.app=dtf-v1 \
+  # --init forwards the stop signal. The health check lives here because OCI images cannot store one.
+  err=$(pod run --detach --init --name "$app" --label io.romy-dtf.app=dtf-v1 \
+    --health-cmd '["/app/romy-dtf","health"]' --health-interval=30s --health-timeout=5s --health-retries=3 \
     --pull=never --read-only --cap-drop=ALL --security-opt=no-new-privileges \
     --pids-limit=64 --memory=1g --cpus=2 \
     --secret "$app-key,target=/run/secrets/romy-dtf,uid=10001,gid=10001,mode=0400" \
     --volume "$app-data:/data:U" --publish 127.0.0.1:3847:8080 \
-    "$image" >/dev/null
+    "$image" 2>&1 >/dev/null) || not_started "$err"
 else
-  [ -r "$keys/launch-key" ] || fail 'Missing launch key. Recreate the container using ./Start.command --build.'
+  [ -r "$keys/launch-key" ] || fail 'The launch key is missing. To create a new one and keep the saved project, run this and open Start.command again: podman --connection podman-machine-default rm --force romy-dtf'
   key=$(cat "$keys/launch-key")
   if [ "$(pod inspect --type container --format '{{.State.Running}}' "$app")" != true ]; then
-    pod start "$app" >/dev/null
+    err=$(pod start "$app" 2>&1 >/dev/null) || not_started "$err"
   fi
 fi
-[ "${#key}" = 64 ] || fail 'Invalid launch key.'
-case "$key" in *[!0-9a-f]*) fail 'Invalid launch key.' ;; esac
+bad_key='The saved launch key does not match RomyDTF. To create a new one and keep the saved project, run this and open Start.command again: podman --connection podman-machine-default rm --force romy-dtf'
+[ "${#key}" = 64 ] || fail "$bad_key"
+case "$key" in *[!0-9a-f]*) fail "$bad_key" ;; esac
 for attempt in $(seq 1 30); do
   if pod exec "$app" /app/romy-dtf health >/dev/null 2>&1 && \
       curl -fsS --noproxy '*' --max-time 2 http://127.0.0.1:3847/health >/dev/null 2>&1; then
+    # Health alone does not prove that the key and the stored project work. The key goes through stdin.
+    code=$(printf 'header = "Authorization: Bearer %s"\n' "$key" | curl -sS -K - -o /dev/null -w '%{http_code}' \
+      --noproxy '*' --max-time 15 http://127.0.0.1:3847/api/current) || code=none
+    case "$code" in
+      200) ;;
+      401) fail "$bad_key" ;;
+      *) fail "RomyDTF started but could not read its saved project (response $code). Do not delete the romy-dtf-data volume. Run: podman --connection podman-machine-default logs romy-dtf" ;;
+    esac
     printf '%s\n' 'RomyDTF is running on this Mac at 127.0.0.1 on port 3847.'
-    open "http://127.0.0.1:3847/#key=$key"
+    open "http://127.0.0.1:3847/#key=$key" || fail 'RomyDTF is running but no browser opened. Choose a default browser in System Settings, then open Start.command again.'
     exit 0
   fi
   sleep 1
 done
-fail 'The local editor failed its health check. Inspect podman logs romy-dtf.'
+fail 'RomyDTF started but did not answer within 30 seconds. Run: podman --connection podman-machine-default logs romy-dtf'

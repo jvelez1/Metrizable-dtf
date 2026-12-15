@@ -24,5 +24,5 @@ COPY --from=editor /build/dist/index.html dist/index.html
 COPY --from=engine /build/target/release/romy-dtf ./romy-dtf
 USER 10001:10001
 EXPOSE 8080
-HEALTHCHECK --interval=30s --timeout=5s --retries=3 CMD ["/app/romy-dtf","health"]
+# OCI images cannot store a health check. Start.command sets it.
 ENTRYPOINT ["/app/romy-dtf"]
