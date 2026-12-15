@@ -7,7 +7,7 @@
     "build": "vite build",
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "test": "node --import tsx --test tests/*.test.ts && node tests/editor.mjs",
-    "test:browser": "node tests/browser.mjs",
+    "test:browser": "node tests/browser.mjs && node tests/artwork.mjs",
     "verify": "sh scripts/build.sh"
   },
   "dependencies": {
