@@ -137,12 +137,16 @@ export function inspectSvg(bytes: Uint8Array) {
   if (b && (b.length !== 4 || !b.every(Number.isFinite) || b[2] <= 0 || b[3] <= 0)) throw Error('svg')
   let mw = dimension(svg.getAttribute('width')),
     mh = dimension(svg.getAttribute('height'))
-  const physical = /(mm|cm|in|pt|pc)\s*$/i.test(svg.getAttribute(mw ? 'width' : 'height') ?? '')
+  // A real unit on either axis fixes the print size. Pixels on the other axis are 1/96 in, as in CSS.
+  const physical = ['width', 'height'].some((axis) => {
+    const v = svg.getAttribute(axis)
+    return dimension(v) && /(mm|cm|in|pt|pc)\s*$/i.test(v!)
+  })
   if (b && mw && !mh) mh = (mw * b[3]) / b[2]
   if (b && mh && !mw) mw = (mh * b[2]) / b[3]
   if (!b && !(mw && mh)) throw Error('svg')
   const notes: string[] = []
-  if (!mw || !physical) notes.push('scale')
+  if (!physical) notes.push('scale')
   if (!b) svg.setAttribute('viewBox', '0 0 ' + (mw * 96) / 25.4 + ' ' + (mh * 96) / 25.4)
   const width = mw || b![2],
     height = mh || b![3]
@@ -244,7 +248,7 @@ export async function load(name: string, bytes: Uint8Array<ArrayBuffer>): Promis
   if (!digest.every((x, i) => bytes[bytes.length - 32 + i] === x)) throw Error('damaged')
   const n = new DataView(bytes.buffer, bytes.byteOffset).getUint32(6)
   if (n > 128000 || n + 42 >= bytes.length) throw Error('project')
-  let meta: { name: string; snapshots: Settings[]; cursor: number; confirmed?: boolean }
+  let meta: { name: string; snapshots: Settings[]; cursor: number; confirmed?: number | boolean }
   try {
     meta = JSON.parse(decoder.decode(bytes.subarray(10, 10 + n)))
     meta.snapshots = meta.snapshots.map(check)
@@ -252,6 +256,8 @@ export async function load(name: string, bytes: Uint8Array<ArrayBuffer>): Promis
     throw Error('project')
   }
   const { snapshots } = meta
+  // Projects saved before the confirmation became an undo step only say whether it exists.
+  const confirmed = typeof meta.confirmed === 'boolean' ? (meta.confirmed ? 0 : undefined) : meta.confirmed
   if (
     typeof meta.name !== 'string' ||
     !Array.isArray(snapshots) ||
@@ -259,14 +265,15 @@ export async function load(name: string, bytes: Uint8Array<ArrayBuffer>): Promis
     !Number.isInteger(meta.cursor) ||
     meta.cursor < 0 ||
     meta.cursor >= snapshots.length ||
-    ![undefined, true, false].includes(meta.confirmed)
+    (confirmed !== undefined &&
+      (!Number.isInteger(confirmed) || confirmed < 0 || confirmed >= snapshots.length))
   )
     throw Error('project')
   return {
     source: inspect(meta.name, bytes.slice(10 + n, -32)),
     snapshots,
     cursor: meta.cursor,
-    ...(meta.confirmed && { confirmed: true }),
+    ...(confirmed !== undefined && { confirmed }),
   }
 }
 

@@ -34,7 +34,7 @@
   } from '@lucide/svelte'
   import Field from './Field.svelte'
   import Slider from './Slider.svelte'
-  import { base, advance, heightMM, importWidth, stem, unconfirmed, widthAt } from './model'
+  import { base, advance, confirm, heightMM, importWidth, stem, unconfirmed, widthAt } from './model'
   import type { Settings, DocumentState, Outputs } from './model'
   import { inspectSvg, isProject, load, pack, download } from './files'
   import { translate, issue } from './strings'
@@ -392,7 +392,7 @@
   }
   function confirmSize() {
     if (!doc || exporting) return
-    doc = { ...doc, confirmed: true }
+    doc = confirm(doc)
     saveLater()
   }
   function paint(r: Outputs) {
