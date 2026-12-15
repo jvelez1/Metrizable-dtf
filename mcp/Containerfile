@@ -7,7 +7,7 @@ COPY mcp/src/ mcp/src/
 WORKDIR /build/mcp
 RUN cargo fetch --locked
 RUN cargo tree --locked --offline --target all --prefix none --format '{p} | {l}' > /build/dependencies.txt
-RUN cargo build --offline --locked --release -j 2
+RUN cargo test --offline --locked --release -j 2 && cargo build --offline --locked --release -j 2
 
 FROM docker.io/library/debian:bookworm-slim
 COPY --from=build /build/mcp/target/release/romy-dtf-mcp-probe /usr/local/bin/romy-dtf-mcp-probe

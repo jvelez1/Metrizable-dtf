@@ -243,6 +243,16 @@ fn discard(mut stream: &TcpStream, mut unread: usize) {
 }
 
 fn main() -> std::io::Result<()> {
+    if std::env::args().nth(1).as_deref() == Some("batch-render") {
+        let mut frame = Vec::new();
+        std::io::stdin()
+            .take(MAX_BYTES as u64 + 1)
+            .read_to_end(&mut frame)?;
+        if let Err(code) = execute(&mut frame) {
+            std::process::exit(10 + code as i32);
+        }
+        return std::io::stdout().write_all(&frame);
+    }
     if std::env::args().nth(1).as_deref() == Some("health") {
         let mut s = TcpStream::connect("127.0.0.1:8080")?;
         s.write_all(b"GET /health HTTP/1.1\r\nHost: 127.0.0.1:8080\r\n\r\n")?;

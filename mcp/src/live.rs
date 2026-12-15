@@ -13,9 +13,27 @@ use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::time::Duration;
 
-pub struct Live(pub String);
+pub enum Live {
+    Editor(String),
+    Batch(std::sync::Mutex<crate::batch::Job>),
+}
+type Catalog = &'static [(&'static str, &'static str, &'static str)];
+const BATCH: Catalog = &[
+    ("batch_inspect","inspect","Check the isolated batch session. The operator supplies a fixed manifest and files. No editor access."),
+    ("batch_run","run","Run the single operator-authorized manifest. Repeating returns the existing status. No paths or settings accepted."),
+    ("batch_status","progress","Get aggregate progress. Zero total means validation has not completed."),
+    ("batch_cancel","cancel","Request cancellation at the next item or render boundary. Completed outputs remain on disk."),
+];
+impl Live {
+    fn catalog(&self) -> Catalog {
+        match self {
+            Self::Editor(_) => TOOLS,
+            Self::Batch(_) => BATCH,
+        }
+    }
+}
 type Args = Map<String, Value>;
-const TOOLS:&[(&str,&str,&str)]=&[
+const TOOLS: Catalog = &[
     ("session_pair","connect","After the operator opens MCP in RomyDTF, show them the comparison code. They must approve this tab in the editor."),
     ("document_state","state","Read current shared settings, save and render status. Never infer artwork or production readiness."),
     ("geometry_measure","measure","Measure the shared canvas including transparent margins. Use the identifiers returned by document_state."),
@@ -111,7 +129,10 @@ fn changes(v: &Value) -> Option<String> {
 
 fn schema(op: &str) -> Value {
     let mut fields = json!({});
-    if !matches!(op, "connect" | "state" | "status") {
+    if !matches!(
+        op,
+        "connect" | "state" | "status" | "inspect" | "run" | "progress" | "cancel"
+    ) {
         fields = json!({"documentId":{"type":"string","pattern":"^[a-f0-9]{32}$"},"sequence":{"type":"string","pattern":"^[0-9]{1,20}$"},"revision":{"type":"string","pattern":"^[0-9]{1,20}$"}});
     }
     if op == "propose" {
@@ -126,7 +147,10 @@ fn schema(op: &str) -> Value {
 fn tool((name, op, desc): &(&'static str, &'static str, &'static str)) -> Tool {
     Tool::new(*name, *desc, schema(op).as_object().unwrap().clone()).with_annotations(
         ToolAnnotations::new()
-            .read_only(matches!(*op, "state" | "measure" | "preflight"))
+            .read_only(matches!(
+                *op,
+                "state" | "measure" | "preflight" | "status" | "inspect" | "progress"
+            ))
             .destructive(false)
             .open_world(false),
     )
@@ -154,7 +178,7 @@ fn payload(op: &str, args: &Args) -> Option<String> {
     }
     let number = |k: &str| {
         let v = args.get(k)?.as_str()?;
-        if v.len() > 20 || !v.bytes().all(|c| c.is_ascii_digit()) {
+        if v.is_empty() || v.len() > 20 || !v.bytes().all(|c| c.is_ascii_digit()) {
             return None;
         }
         v.parse::<u64>().ok()
@@ -217,7 +241,7 @@ impl ServerHandler for Live {
             .with_server_info(Implementation::new("romy-dtf", env!("CARGO_PKG_VERSION")))
     }
     fn get_tool(&self, name: &str) -> Option<Tool> {
-        TOOLS.iter().find(|t| t.0 == name).map(tool)
+        self.catalog().iter().find(|t| t.0 == name).map(tool)
     }
     async fn list_tools(
         &self,
@@ -228,7 +252,7 @@ impl ServerHandler for Live {
             return Err(ErrorData::invalid_params("No further pages", None));
         }
         Ok(ListToolsResult::with_all_items(
-            TOOLS.iter().map(tool).collect(),
+            self.catalog().iter().map(tool).collect(),
         ))
     }
     async fn call_tool(
@@ -236,14 +260,28 @@ impl ServerHandler for Live {
         request: CallToolRequestParams,
         _: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
-        let op = TOOLS
+        let op = self
+            .catalog()
             .iter()
             .find(|t| t.0 == request.name.as_ref())
             .ok_or_else(|| ErrorData::invalid_params("Unknown tool", None))?
             .1;
         let body = payload(op, &request.arguments.unwrap_or_default())
             .ok_or_else(|| ErrorData::invalid_params("Check arguments and document_state", None))?;
-        let key = self.0.clone();
+        let key = match self {
+            Self::Editor(key) => key.clone(),
+            Self::Batch(job) => {
+                let Ok(mut job) = job.lock() else {
+                    return Ok(failure("batch_unavailable"));
+                };
+                return Ok(match job.call(op) {
+                    Ok(r) => success(
+                        json!({"status":r.state,"total":r.total,"processed":r.processed,"failed":r.failed}),
+                    ),
+                    Err(_) => failure("batch_unavailable"),
+                });
+            }
+        };
         let Ok(Ok((status, bytes))) =
             tokio::task::spawn_blocking(move || exchange(&key, op, &body)).await
         else {
@@ -283,5 +321,32 @@ impl ServerHandler for Live {
             Ok(value) if value.is_object() => success(value),
             _ => failure("invalid_reply"),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn separate_catalogs_and_closed_schemas() {
+        let editor = Live::Editor("a".repeat(64));
+        let batch = Live::Batch(Default::default());
+        assert_eq!(editor.catalog().len(), 11);
+        assert_eq!(batch.catalog().len(), 4);
+        for entry in batch.catalog() {
+            assert!(editor.get_tool(entry.0).is_none());
+            assert!(payload(entry.1, &Args::new()).is_some());
+            assert!(payload(entry.1, json!({"path":"x"}).as_object().unwrap()).is_none());
+        }
+        let id = "b".repeat(32);
+        let mut args = json!({"documentId":id,"sequence":"2","revision":"9007199254740993","changes":{"width":25.4,"black":true}});
+        let encoded = payload("propose", args.as_object().unwrap()).unwrap();
+        assert_eq!(
+            encoded,
+            format!("{id} 2 9007199254740993\n25400 - - - - - - - 1 - - - - - -")
+        );
+        args["changes"]["script"] = json!("foo");
+        assert!(payload("propose", args.as_object().unwrap()).is_none());
+        assert!(batch.get_tool("document_state").is_none());
     }
 }

@@ -52,7 +52,18 @@
   import type { Settings, Shape, DocumentState, Outputs } from './model'
   import { inspectSvg, isProject, load, pack, download } from './files'
   import { translate, issue } from './strings'
-  import { endpoint, hosted, token, restore, persist, commitReviewed, currentRevision, refreshReviewed, unreadable, startAgain } from './service'
+  import {
+    endpoint,
+    hosted,
+    token,
+    restore,
+    persist,
+    commitReviewed,
+    currentRevision,
+    refreshReviewed,
+    unreadable,
+    startAgain,
+  } from './service'
   import Worker from './render.worker?worker&inline'
   import sample from './summit.svg?raw'
 
@@ -168,17 +179,28 @@
   let channel: BroadcastChannel | undefined
   onMount(() => {
     let stop = false
-    if(hosted && typeof BroadcastChannel !== 'undefined') {
-      channel=new BroadcastChannel('romy-dtf-revisions')
-      channel.onmessage=async({data})=>{
-        const prior=doc, seq=saveSeq
-        const clean=()=>!stop && !initial && prior===doc && seq===saveSeq && !problem && !exporting && !loading && !pending && !document.querySelector('dialog[open]') && (status==='Saved locally'||(sampleActive&&!status))
-        if(!prior || typeof data!=='string' || !clean()) return
-        const next=await refreshReviewed(data,prior,clean).catch(()=>undefined)
-        if(next && clean()){
+    if (hosted && typeof BroadcastChannel !== 'undefined') {
+      channel = new BroadcastChannel('romy-dtf-revisions')
+      channel.onmessage = async ({ data }) => {
+        const prior = doc,
+          seq = saveSeq
+        const clean = () =>
+          !stop &&
+          !initial &&
+          prior === doc &&
+          seq === saveSeq &&
+          !problem &&
+          !exporting &&
+          !loading &&
+          !pending &&
+          !document.querySelector('dialog[open]') &&
+          (status === 'Saved locally' || (sampleActive && !status))
+        if (!prior || typeof data !== 'string' || !clean()) return
+        const next = await refreshReviewed(data, prior, clean).catch(() => undefined)
+        if (next && clean()) {
           ++saveSeq
-          openDocument(next,normalize(next))
-          status='Saved locally'
+          openDocument(next, normalize(next))
+          status = 'Saved locally'
           render(0)
         }
       }
@@ -379,23 +401,36 @@
       panY = e.clientY - startY
     }
   }
-  async function commitReview(candidate:DocumentState,key:string,id:string,version:string){
-    if(!doc || candidate.source!==doc.source || exporting||loading||problem||busy||initial || status==='Saving…'||status==='Unsaved changes') throw Error('conflict')
-    exporting=true
-    status='Saving…'
+  async function commitReview(candidate: DocumentState, key: string, id: string, version: string) {
+    if (
+      !doc ||
+      candidate.source !== doc.source ||
+      exporting ||
+      loading ||
+      problem ||
+      busy ||
+      initial ||
+      status === 'Saving…' ||
+      status === 'Unsaved changes'
+    )
+      throw Error('conflict')
+    exporting = true
+    status = 'Saving…'
     try {
-      await commitReviewed(candidate,key,id,version)
+      await commitReviewed(candidate, key, id, version)
       channel?.postMessage(currentRevision())
-      doc=candidate
-      settings=doc.snapshots[doc.cursor]
+      doc = candidate
+      settings = doc.snapshots[doc.cursor]
       saveSeq++
-      status='Saved locally'
+      status = 'Saved locally'
       render(0)
-    } catch(e) {
-      status='Unsaved changes'
-      problem='conflict'
+    } catch (e) {
+      status = 'Unsaved changes'
+      problem = 'conflict'
       throw e
-    } finally {exporting=false}
+    } finally {
+      exporting = false
+    }
   }
   function saveLater(wait = 350) {
     const n = ++saveSeq
@@ -522,44 +557,52 @@
     modalKind = 'export'
     modal.showModal()
   }
-  let cancelOutput: (()=>void)|undefined
-  async function generate(signal:AbortSignal){
+  let cancelOutput: (() => void) | undefined
+  async function generate(signal: AbortSignal) {
     if (!doc || exporting || busy || loading || signal.aborted) throw Error('render')
     const worker = (output = new Worker())
     exporting = true
     const name = stem(doc.source.name) + '_' + settings.width + 'mm_' + settings.ppi + 'ppi.png'
     try {
-      const file = await new Promise<Blob>((resolve,reject)=>{
-        cancelOutput=()=>reject(Error('cancelled'))
-        signal.addEventListener('abort',cancelOutput,{once:true})
+      const file = await new Promise<Blob>((resolve, reject) => {
+        cancelOutput = () => reject(Error('cancelled'))
+        signal.addEventListener('abort', cancelOutput, { once: true })
         worker.onmessage = ({ data: r }: { data: Outputs }) => {
           if (r.png && r.id === ticket) resolve(new Blob([r.png], { type: 'image/png' }))
           else reject(Error(r.error || 'render'))
         }
         worker.onerror = () => reject(Error('render'))
-        worker.postMessage({id: ticket,source: doc!.source,settings,normalized,mode:'export',token,endpoint})
+        worker.postMessage({
+          id: ticket,
+          source: doc!.source,
+          settings,
+          normalized,
+          mode: 'export',
+          token,
+          endpoint,
+        })
       })
-      return ()=>{
-        if(signal.aborted) return
-        download(file,name)
+      return () => {
+        if (signal.aborted) return
+        download(file, name)
         toast('PNG download requested')
       }
     } finally {
-      if(cancelOutput) signal.removeEventListener('abort',cancelOutput)
-      cancelOutput=undefined
+      if (cancelOutput) signal.removeEventListener('abort', cancelOutput)
+      cancelOutput = undefined
       worker.terminate()
-      output=undefined
-      exporting=false
+      output = undefined
+      exporting = false
     }
   }
   async function exportPNG() {
     if (!doc || exporting || busy || revisionAtReview !== ticket) return
     try {
-      const savePNG=await generate(new AbortController().signal)
+      const savePNG = await generate(new AbortController().signal)
       savePNG()
     } catch (e) {
-      const code=(e as Error).message
-      if(code!=='cancelled')toast(message(code))
+      const code = (e as Error).message
+      if (code !== 'cancelled') toast(message(code))
     }
     modal.close()
   }
@@ -686,7 +729,22 @@
   <div class="bar">
     {#if hosted && doc && !initial}
       {#key documentEpoch}
-        <Share {generate} commit={commitReview} canvas={after} {lang} blocked={!!problem} state={{doc, sample: sampleActive, result, busy: busy || loading || exporting, error, pending: status === 'Saving…' || status === 'Unsaved changes', seq: saveSeq+1}}/>
+        <Share
+          {generate}
+          commit={commitReview}
+          canvas={after}
+          {lang}
+          blocked={!!problem}
+          state={{
+            doc,
+            sample: sampleActive,
+            result,
+            busy: busy || loading || exporting,
+            error,
+            pending: status === 'Saving…' || status === 'Unsaved changes',
+            seq: saveSeq + 1,
+          }}
+        />
       {/key}
     {/if}
     <button class="language" on:click={language} title={t('Language')}>

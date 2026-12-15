@@ -1,4 +1,5 @@
-import { initWasm, Resvg } from '@resvg/resvg-wasm'
+import { svgPixels } from './svgPixels'
+import { initWasm } from '@resvg/resvg-wasm'
 import resvg from '@resvg/resvg-wasm/index_bg.wasm?url&inline'
 import core from './engine.wasm?url&inline'
 import { draftScale, header, rust } from './model'
@@ -16,24 +17,7 @@ type Task = Request & { normalized?: string; endpoint?: string }
 async function pixels(task: Task, w: number, h: number) {
   if (task.source.type === 'svg') {
     await (ready ??= initWasm(binary(resvg)))
-    const svg = task.normalized!.replace(/^<[^\s/>]+/, '$& width="' + w + '" height="' + h + '"')
-    const r = new Resvg(svg, { font: { loadSystemFonts: false } })
-    try {
-      if (r.width !== w || r.height !== h) throw Error('svg')
-      const img = r.render()
-      try {
-        const data = new Uint8ClampedArray(img.pixels)
-        for (let i = 3; i < data.length; i += 4) {
-          const a = data[i]
-          if (a > 0 && a < 255) for (let k = i - 3; k < i; k++) data[k] = (data[k] * 255) / a
-        }
-        return data
-      } finally {
-        img.free()
-      }
-    } finally {
-      r.free()
-    }
+    return svgPixels(task.normalized!,w,h)
   }
   const bitmap = await createImageBitmap(new Blob([task.source.bytes], { type: 'image/png' }), {
     imageOrientation: 'from-image',

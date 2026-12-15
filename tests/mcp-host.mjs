@@ -67,7 +67,7 @@ export async function fixture() {
       host.stdin.write(req)
       const header = await take(6)
       const data = await take(header.readUInt32LE(2))
-      if(process.env.DEBUG_MCP)console.log(path,body.length,header.readUInt16LE(),data.length)
+      if (process.env.DEBUG_MCP) console.log(path, body.length, header.readUInt16LE(), data.length)
       return new Response(data, { status: header.readUInt16LE() })
     })
     queue = task.catch(() => {})
@@ -97,6 +97,14 @@ export async function exercise({ w, host, button, click, files, until }) {
   assert(w.document.body.textContent.includes(code))
   click('Share measurements')
   await until(() => button('MCP · ON'))
+  async function settled() {
+    for (let i = 0; i < 35; i++) {
+      const state = await op('state')
+      if (state.render !== 'pending' && state.save !== 'pending') return state
+      await wait(150)
+    }
+    throw Error('editor did not settle')
+  }
   const target = (s) => [s.documentId, s.sequence, s.revision].join(' ')
   const first = await op('state')
   assert.equal(first.settings.width, 280)
@@ -130,11 +138,28 @@ export async function exercise({ w, host, button, click, files, until }) {
   click('Download PNG')
   await until(() => files.has(name))
   assert.deepEqual(Buffer.from(await files.get(name).arrayBuffer()), Buffer.from(await blob.arrayBuffer()))
+  for (const [action, width, revision] of [
+    ['undo', 280, '1002'],
+    ['redo', 25.4, '1003'],
+  ]) {
+    const state = await settled()
+    const request = await op(action, target(state))
+    await until(() => button('MCP · 1'))
+    click('MCP · 1')
+    await until(() => button('Apply and save') && !button('Apply and save').disabled)
+    click('Apply and save')
+    await until(() => button('MCP · ON') && !w.document.querySelector('dialog[open]'))
+    assert.equal((await op('status', request.proposalId)).status, 'applied')
+    await wait(400)
+    const changed = await settled()
+    assert.equal(changed.revision, revision)
+    assert.equal(changed.settings.width, width)
+  }
   click('MCP · ON')
   click('Stop sharing')
   await wait(50)
   await assert.rejects(op('state'), /not_shared/)
   console.log(
-    'PASS editor pairing, edit approval, revision, native render, identical manual and requested PNG, revocation',
+    'PASS editor pairing, edit approval, revision, native render, identical manual and requested PNG, undo, redo, revocation',
   )
 }

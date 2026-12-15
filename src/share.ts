@@ -1,33 +1,9 @@
-import { header, heightMM, unconfirmed } from './model'
-import type { DocumentState, Outputs, Settings } from './model'
+import { header } from './model'
+import type { DocumentState, Outputs } from './model'
 import { token, currentRevision } from './service'
 
-// Stable order shared with engine/src/share.rs. No editor strings cross the bridge.
-export const messages = [
-  'Confirm print width. Source size was inferred.',
-  'Embedded profile detected. Browser conversion to sRGB is unverified.',
-  'Export resolution is below the 300 ppi reference.',
-  'Source resolution below 300 ppi. Enlarging cannot recover detail.',
-  'Larger than a 560 × 1,000 mm sheet in this orientation.',
-  'No ink left',
-  'No clear pixels detected. Check the background.',
-  'Check partial opacity and screened gaps with your supplier.',
-  'This shape shifts tones at 0° and 90° with this frequency. Try 22°.',
-]
-export function checks(d: DocumentState | undefined, s: Settings, r?: Outputs) {
-  const shape = s.shape && s.shape !== 'circle'
-  return [
-    d && unconfirmed(d),
-    d?.source.notes.includes('icc'),
-    s.ppi < 300,
-    d?.source.type === 'png' && (d.source.width * 25.4) / s.width < 299.95,
-    s.width > 560 || (d && heightMM(s, d.source) > 1000),
-    r?.visible === 0,
-    r && r.visible === r.w * r.h,
-    r && (r.partial > 0 || s.screen),
-    s.screen && shape && s.angle % 90 === 0 && s.ppi / s.lpi <= 6,
-  ].flatMap((active, i) => (active ? [i] : []))
-}
+import { checks } from './checks'
+export { checks, messages } from './checks'
 export type Shared = {
   doc: DocumentState
   sample: boolean
