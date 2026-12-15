@@ -1,7 +1,7 @@
 import { initWasm, Resvg } from '@resvg/resvg-wasm'
 import resvg from '@resvg/resvg-wasm/index_bg.wasm?url&inline'
 import core from './engine.wasm?url&inline'
-import { header, rust } from './model'
+import { draftScale, header, rust } from './model'
 import type { Request, Outputs, Engine } from './model'
 import { png } from './png'
 
@@ -70,7 +70,7 @@ async function process(task: Task) {
   }
   const [tw, th] = head.subarray(12, 14)
   const draft = mode === 'draft' || mode === 'import'
-  const scale = draft ? Math.min(1, 1800 / Math.max(tw, th)) : 1
+  const scale = draft ? draftScale(tw, th) : 1
   const w = Math.max(1, Math.round(tw * scale)),
     h = Math.max(1, Math.round(th * scale))
   head[10] = w

@@ -34,8 +34,19 @@
   } from '@lucide/svelte'
   import Field from './Field.svelte'
   import Slider from './Slider.svelte'
-  import { base, advance, confirm, heightMM, importWidth, stem, unconfirmed, widthAt } from './model'
-  import type { Settings, DocumentState, Outputs } from './model'
+  import {
+    base,
+    advance,
+    confirm,
+    draftScale,
+    heightMM,
+    importWidth,
+    shapes,
+    stem,
+    unconfirmed,
+    widthAt,
+  } from './model'
+  import type { Settings, Shape, DocumentState, Outputs } from './model'
   import { inspectSvg, isProject, load, pack, download } from './files'
   import { translate, issue } from './strings'
   import { endpoint, hosted, token, restore, persist, unreadable, startAgain } from './service'
@@ -44,6 +55,7 @@
 
   let lang = 'en'
   $: t = (s: string) => translate(lang, s)
+  $: shapeName = (s: Shape = 'circle') => t(s[0].toUpperCase() + s.slice(1))
   $: message = (code: string) => issue(lang, code)
   let doc: DocumentState | undefined
   let normalized: string | undefined
@@ -64,7 +76,7 @@
   let loading = false
   let modalKind: 'export' | 'replace' | 'recover' = 'export'
   let rescued = false
-  let settings = base
+  let settings: Settings = base
   let result: Outputs | undefined
   let busy = false,
     exporting = false,
@@ -119,6 +131,12 @@
   $: controls = doc && !loading && !busy && !error && result && !exporting
   $: edited = doc && doc.cursor > 0
   $: exact = result && result.w === result.tw && result.h === result.th
+  // An enlarged draft turns dots into blocks. Up close, render the screen at full resolution.
+  $: zoomed =
+    settings.screen &&
+    result &&
+    width * devicePixelRatio > 1.5 * result.tw * draftScale(result.tw, result.th)
+  $: if (zoomed && !exact && !busy && !error && !exporting) render()
   $: markers = Array.from({ length: 11 }, (_, i) => i / 10)
   $: if (lang) document.documentElement.lang = lang
 
@@ -142,6 +160,9 @@
     if (r && r.visible === r.w * r.h) warnings.push('No clear pixels detected. Check the background.')
     if (r && (r.partial > 0 || s.screen))
       warnings.push('Check partial opacity and screened gaps with your supplier.')
+    // With up to 6 samples per cell, aligned cells miss the requested tone by 5 to 24 points.
+    if (s.screen && s.shape && s.angle % 90 === 0 && s.ppi / s.lpi <= 6)
+      warnings.push('This shape shifts tones at 0° and 90° with this frequency. Try 22°.')
     return warnings
   }
   function toast(text: string) {
@@ -467,7 +488,7 @@
         source: doc.source,
         settings,
         normalized,
-        mode: detail ? 'detail' : 'draft',
+        mode: detail || zoomed ? 'detail' : 'draft',
       })
     }, wait)
   }
@@ -993,6 +1014,28 @@
             ></button>
           </h2>
           {#if settings.screen}
+            <label class="field">
+              <span>{t('Shape')}</span>
+              <span class="input">
+                <select
+                  aria-label={t('Shape')}
+                  value={settings.shape ?? 'circle'}
+                  on:change={(e) => {
+                    const shape = shapes[e.currentTarget.selectedIndex]
+                    change({ shape: shape === 'circle' ? undefined : shape })
+                  }}
+                >
+                  {#each shapes as shape}<option value={shape}>{shapeName(shape)}</option>{/each}
+                </select>
+              </span>
+            </label>
+            {#if settings.reduction === 0}<div class="alert">
+                <CircleAlert /><span>
+                  {t('Solid areas show no pattern at 0% coverage reduction.')}
+                </span><button class="outline" on:click={() => change({ reduction: 24 })}>
+                  {t('Use 24%')}
+                </button>
+              </div>{/if}
             <div class="fields gap">
               <Field
                 label={t('Frequency')}
@@ -1025,9 +1068,6 @@
                 on:change={(e) => change({ smooth: e.currentTarget.checked })}
               />{t('Smooth edges')}
             </label>
-            {#if settings.reduction === 0}<p>
-                {t('Dot screen only affects partial opacity. Reduce coverage to screen solid areas.')}
-              </p>{/if}
           {:else if settings.reduction > 0}<p>{t('Unscreened opacity is reduced continuously.')}</p>{/if}
         </section>
         <section>
@@ -1152,7 +1192,9 @@
       <div class="row">{t('Orientation')}<b>{t('Normal · unmirrored')}</b></div>
       <div class="row">
         {t('Halftone')}<b>
-          {settings.screen ? settings.lpi + ' LPI · ' + settings.angle + '°' : t('Off')}
+          {settings.screen
+            ? shapeName(settings.shape) + ' · ' + settings.lpi + ' LPI · ' + settings.angle + '°'
+            : t('Off')}
         </b>
       </div>
     </div>

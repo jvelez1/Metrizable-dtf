@@ -557,6 +557,11 @@ h2 button {
 .gap {
   gap: 14px;
 }
+.field + .gap,
+.field + .alert,
+.alert + .gap {
+  margin-top: 13px;
+}
 .field {
   display: flex;
   flex-direction: column;

@@ -16,7 +16,7 @@ import { pathToFileURL } from 'node:url'
 import assert from 'node:assert/strict'
 import { PNG } from 'pngjs'
 import { pack } from '../src/files.ts'
-import { base, header, rust } from '../src/model.ts'
+import { base, header, rust, shapes } from '../src/model.ts'
 import { insertChunk } from './png-fixture.mjs'
 
 const pass = (text) => console.log('PASS', text)
@@ -247,6 +247,11 @@ try {
   for (let angle = 0; angle <= 180; angle++)
     for (const lpi of [35, 60, 100])
       for (const smooth of [true, false]) await compare({ screen: true, reduction: 24, angle, lpi, smooth })
+  for (const shape of shapes.slice(1))
+    for (const angle of [0, 22, 45, 90, 137])
+      for (const lpi of [35, 60, 100])
+        for (const smooth of [true, false])
+          await compare({ screen: true, reduction: 24, shape, angle, lpi, smooth })
   for (let bits = 0; bits < 128; bits++)
     for (const tolerance of [0, 18]) {
       const [black, white, custom, screen, fine, glow, smooth] = [1, 2, 4, 8, 16, 32, 64].map((b) => !!(bits & b))
@@ -263,6 +268,7 @@ try {
     ['tolerance', (d) => (d[7] = 101)],
     ['color', (d) => (d[8] = 0x1000000)],
     ['reduction', (d) => (d[9] = 101)],
+    ['shape', (d) => (d[19] = shapes.length)],
     ['resolution', (d) => (d[3] = 71)],
     ['samples per cell', (d) => ((d[4] = 101), (d[6] |= 8))],
     ['output size', (d) => (d[1] = 2 ** 32 - 1)],

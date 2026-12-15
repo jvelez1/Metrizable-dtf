@@ -2,7 +2,17 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { JSDOM } from 'jsdom'
 import { load, pack, inspectSvg, inspect } from '../src/files'
-import { advance, confirm, header, heightMM, importWidth, unconfirmed, base, rust } from '../src/model'
+import {
+  advance,
+  confirm,
+  header,
+  heightMM,
+  importWidth,
+  unconfirmed,
+  base,
+  rust,
+  shapes,
+} from '../src/model'
 import type { Engine } from '../src/model'
 import { readFileSync } from 'node:fs'
 import { png } from '../src/png'
@@ -62,6 +72,22 @@ test('portable project round trips original bytes, undo cursor and redo branch, 
   const invalid = { ...again, snapshots: [{ ...base, lpi: 999 }], cursor: 0 }
   const sealed = new Uint8Array(await (await pack(invalid)).arrayBuffer())
   await assert.rejects(load('sample.mdtf', sealed), /project/)
+})
+test('a screen shape is stored only when it is not the circle', async () => {
+  const doc = await load('a.svg', source)
+  const reopen = async (shape: unknown) => {
+    const snapshots = [{ ...base, shape } as typeof base]
+    const bytes = new Uint8Array(await (await pack({ ...doc, snapshots })).arrayBuffer())
+    return (await load('a.mdtf', bytes)).snapshots[0]
+  }
+  for (const [i, shape] of shapes.entries()) {
+    const [saved] = advance(doc, { ...base, shape }, true).snapshots
+    assert.equal('shape' in saved, i > 0)
+    assert.deepEqual(await reopen(shape), saved)
+    assert.equal(header(saved, doc.source)[19], i)
+  }
+  assert.deepEqual(await reopen(undefined), base) // As written by earlier versions.
+  for (const bad of ['star', '', 1, null]) await assert.rejects(reopen(bad), /project/)
 })
 test('imported width outlives the history and an inferred size can be confirmed', async () => {
   let doc = await load('pixels.svg', sample('width="960" height="480"'))

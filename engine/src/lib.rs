@@ -50,15 +50,34 @@ fn smooth(t: f32) -> f32 {
     let v = t.clamp(0., 1.);
     v * v * (3. - 2. * v)
 }
-// Each cell is ranked by distance from its center. For radii > 0.5
-// the circle intersects the square and four segments must be excluded.
-fn area_rank(r2: f64) -> f64 {
-    let mut area = std::f64::consts::PI * r2;
-    if r2 > 0.25 {
-        let edge = (r2 - 0.25).sqrt();
-        area -= 4. * (r2 * (2. * edge).atan() - 0.5 * edge);
+// Fraction of the unit cell inside the ellipse u² + (stretch · v)² = r2. Segments beyond
+// the cell sides are excluded. A stretch of 1 is the circle.
+fn area_rank(r2: f64, stretch: f64) -> f64 {
+    let segment = |side: f64| {
+        if r2 > side * side {
+            let edge = (r2 - side * side).sqrt();
+            r2 * (edge / side).atan() - side * edge
+        } else {
+            0.
+        }
+    };
+    let outside = segment(0.5) + segment(0.5 * stretch);
+    ((std::f64::consts::PI * r2 - 2. * outside) / stretch).clamp(0., 1.)
+}
+const SHAPES: u32 = 6;
+/// Fraction of the cell that fills before this position, from -0.5 to 0.5 on each axis.
+/// Each shape covers exactly the requested area, so changing it keeps the tone.
+fn rank(shape: u32, u: f64, v: f64) -> f64 {
+    let (a, b) = (u.abs(), v.abs());
+    match shape {
+        1 => 4. * a.max(b).powi(2), // Square
+        2 if a + b <= 0.5 => 2. * (a + b).powi(2), // Diamond
+        2 => 1. - 2. * (1. - a - b).powi(2),
+        3 => area_rank(u * u + 2.25 * v * v, 1.5), // Ellipse
+        4 => 2. * b,                               // Line
+        5 => 1. - (1. - 2. * a.min(b)).powi(2),    // Crosshatch
+        _ => area_rank(u * u + v * v, 1.),
     }
-    area.clamp(0., 1.)
 }
 
 // Browser canvases and the SVG renderer store premultiplied 8-bit color, so a translucent
@@ -84,6 +103,7 @@ fn write_word(bytes: &mut [u8], i: usize, v: u32) {
 /// 0 version, 1..2 size µm, 3 ppi, 4 lpi, 5 angle, 6 flags,
 /// 7 tolerance %, 8 custom RGB, 9 reduction %, 10..11 actual render size.
 /// 12..14 output width/height/ppm, 15..18 before/after alpha ppm & visible counts.
+/// 19 screen shape, 0 is the circle. See `rank`.
 /// A plan-only request has no pixels. Smaller previews preserve physical frequency.
 pub fn execute(bytes: &mut [u8]) -> Result<(), u32> {
     if bytes.len() < HEADER || bytes.len() > MAX_BYTES {
@@ -105,9 +125,11 @@ pub fn execute(bytes: &mut [u8]) -> Result<(), u32> {
         || tolerance > 100
         || color > 0xffffff
         || reduction > 100
+        || field(19) >= SHAPES
     {
         return Err(1);
     }
+    let shape = field(19);
     let has = |mask| flags & mask != 0;
     let target = plan(field(1), field(2), ppi, lpi, has(SCREEN))?;
     let (w, h) = (field(10), field(11));
@@ -197,7 +219,7 @@ pub fn execute(bytes: &mut [u8]) -> Result<(), u32> {
             let (dx, dy) = (x as f64 + 0.875, y as f64 + 0.625);
             let u = ((dx * cos + dy * sin) / pitch).rem_euclid(1.) - 0.5;
             let v = ((dy * cos - dx * sin) / pitch).rem_euclid(1.) - 0.5;
-            let rank = area_rank(u * u + v * v) as f32;
+            let rank = rank(shape, u, v) as f32;
             if has(SMOOTH) {
                 // Shrink the transition near 0 and 1 so it stays centered on c. Otherwise faint
                 // glows gain specks and near-solid areas gain pinholes.
@@ -266,6 +288,19 @@ mod tests {
         px: &[u8],
         w: usize,
     ) -> Vec<u8> {
+        run_shape(0, flags, amount, tolerance, lpi, angle, px, w)
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn run_shape(
+        shape: u32,
+        flags: u32,
+        amount: u32,
+        tolerance: u32,
+        lpi: u32,
+        angle: u32,
+        px: &[u8],
+        w: usize,
+    ) -> Vec<u8> {
         let mut b = vec![0; HEADER];
         b.extend_from_slice(px);
         let h = px.len() / 4 / w;
@@ -288,6 +323,7 @@ mod tests {
         {
             write_word(&mut b, i, *v)
         }
+        write_word(&mut b, 19, shape);
         execute(&mut b).unwrap();
         b[HEADER..].to_vec()
     }
@@ -327,8 +363,12 @@ mod tests {
     }
     // Worst absolute difference between requested and mean output alpha, in points.
     fn tone_error(flags: u32, lpi: u32, angle: u32) -> f64 {
+        shape_error(0, flags, lpi, angle)
+    }
+    fn shape_error(shape: u32, flags: u32, lpi: u32, angle: u32) -> f64 {
         (1..255).step_by(12).fold(0f64, |worst, a| {
-            let out = run_with(
+            let out = run_shape(
+                shape,
                 flags,
                 0,
                 0,
@@ -361,6 +401,30 @@ mod tests {
                     "{lpi} LPI: {hard}"
                 );
                 assert!(soft < 3.5, "{lpi} LPI smooth: {soft}");
+            }
+        }
+    }
+    #[test]
+    fn every_shape_keeps_tone_and_differs() {
+        let grey = [9, 9, 9, 128].repeat(210 * 210);
+        let mut seen = vec![];
+        for shape in 0..SHAPES {
+            for lpi in [35, 60, 100] {
+                for angle in [22, 45] {
+                    for flags in [SCREEN, SCREEN | SMOOTH] {
+                        let e = shape_error(shape, flags, lpi, angle);
+                        assert!(e < 1., "shape {shape}, {lpi} LPI, {angle}°: {e}");
+                    }
+                }
+            }
+            let out = run_shape(shape, SCREEN, 0, 0, 35, 22, &grey, 210);
+            assert!(!seen.contains(&out), "shape {shape} repeats another one");
+            seen.push(out);
+        }
+        for px in [[9, 9, 9, 0], [9, 9, 9, 255]] {
+            for shape in 0..SHAPES {
+                let out = run_shape(shape, SCREEN | SMOOTH, 0, 0, 35, 22, &px.repeat(400), 20);
+                assert_eq!(out, px.repeat(400));
             }
         }
     }
