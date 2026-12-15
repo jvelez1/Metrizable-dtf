@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="80mm" height="60mm" viewBox="0 0 80 60">
+<defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1e90ff"/><stop offset="1" stop-color="#ff2bd6" stop-opacity=".4"/></linearGradient>
+<clipPath id="c"><circle cx="40" cy="28" r="20"/></clipPath></defs>
+<g id="layer"><g clip-path="url(#c)"><rect x="20" y="8" width="40" height="40" fill="url(#sky)"/><path d="M20 48l14-22 8 10 6-8 12 20z" fill="#203040"/></g>
+<circle cx="40" cy="28" r="20" fill="none" stroke="#f00010" stroke-width="1.2"/>
+<g transform="rotate(-8 40 54)"><text x="40" y="57" text-anchor="middle" font-family="STIX Two Text" font-size="7" font-weight="bold" fill="#f0a000">RIDGE</text></g></g></svg>

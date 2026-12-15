@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<svg
+   width="60mm"
+   height="30mm"
+   viewBox="0 0 60 30"
+   version="1.1"
+   id="svg2"
+   xmlns:xlink="http://www.w3.org/1999/xlink"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <defs
+     id="defs2">
+    <linearGradient
+       id="a">
+      <stop
+         offset="0"
+         stop-color="#ffb000"
+         id="stop1" />
+      <stop
+         offset="1"
+         stop-color="#d0103a"
+         id="stop2" />
+    </linearGradient>
+    <linearGradient
+       xlink:href="#a"
+       id="linearGradient2"
+       gradientTransform="matrix(0.96076892,0,0,1.040833,2.3561627,-16.637537)"
+       x1="35.388322"
+       y1="1.9215378"
+       x2="60.368314"
+       y2="1.9215378"
+       gradientUnits="userSpaceOnUse" />
+  </defs>
+  <rect
+     id="r1"
+     x="2"
+     y="2"
+     width="24"
+     height="26"
+     fill="url(#a)" />
+  <rect
+     id="r2"
+     x="36.356163"
+     y="-14.637537"
+     width="24"
+     height="26"
+     fill="url(#a)"
+     style="fill:url(#linearGradient2)"
+     transform="rotate(20)" />
+</svg>
