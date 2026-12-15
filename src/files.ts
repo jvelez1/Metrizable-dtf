@@ -1,5 +1,6 @@
 import { base, check, importWidth, MAX_INPUT } from './model'
 import type { Source, DocumentState, Settings } from './model'
+import { inspectAttribute, inspectStylesheet, unsafe } from './css'
 const encoder = new TextEncoder()
 const decoder = new TextDecoder('utf-8', { fatal: true })
 const signature = encoder.encode('MDTF1\n')
@@ -26,41 +27,6 @@ const supported = new Set(
 const editor =
   /^https?:\/\/(www\.inkscape\.org|(inkscape|sodipodi)\.sourceforge\.net|ns\.adobe\.com|www\.serif\.com|www\.affinity\.studio)\//
 const doctype = /<!DOCTYPE\s+svg(\s+(PUBLIC\s+("[^"]*"|'[^']*')|SYSTEM)\s+("[^"]*"|'[^']*'))?\s*>/i
-const unsafe = (v: string) =>
-  /javascript:|data:|file:|@import|image-set\(|src\(|\\|\/\*/i.test(v) ||
-  /url\s*\(/i.test(v.replace(/url\(\s*['"]?#[\w.-]+['"]?\s*\)/gi, ''))
-// Class rules with paint properties only. The renderer ignores !important, so it is refused.
-function inspectCss(style: Element) {
-  const css = style.textContent ?? ''
-  if (css.includes('@') || unsafe(css)) throw Error('unsafe')
-  const rules = css.split('}')
-  if (rules.length > 2001) throw Error('size')
-  if (
-    style.childElementCount ||
-    [...style.attributes].some((a) => !/^(id|type|space)$/.test(a.localName)) ||
-    !/^(text\/css)?$/.test(style.getAttribute('type') ?? '') ||
-    rules.pop()!.trim()
-  )
-    throw Error('unsupported')
-  for (const rule of rules) {
-    const [classes, body, extra] = rule.split('{')
-    if (
-      body === undefined ||
-      extra !== undefined ||
-      !classes.split(',').every((c) => /^\.[\w-]+$/.test(c.trim())) ||
-      !body
-        .split(';')
-        .every(
-          (d) =>
-            !d.trim() ||
-            /^(fill|stroke|stop|clip)(-[a-z]+)*\s*:[^:!]+$|^(opacity|color|display|visibility)\s*:[^:!]+$/.test(
-              d.trim(),
-            ),
-        )
-    )
-      throw Error('unsupported')
-  }
-}
 function utf8(bytes: Uint8Array) {
   try {
     return decoder.decode(bytes)
@@ -113,7 +79,7 @@ export function inspectSvg(bytes: Uint8Array) {
       throw Error('unsupported')
     let depth = 0
     for (let p = node.parentElement; p; p = p.parentElement) if (++depth > 64) throw Error('size')
-    if (node.localName === 'style') inspectCss(node)
+    if (node.localName === 'style') inspectStylesheet(node)
     for (const attr of [...node.attributes]) {
       const v = attr.value
       if (editor.test(attr.namespaceURI ?? '')) {
@@ -122,11 +88,7 @@ export function inspectSvg(bytes: Uint8Array) {
       }
       const link = attr.localName === 'href' && /Gradient$/.test(node.localName) && /^#[\w.-]+$/.test(v)
       if ((/^on|^href$|^src$|^base$/i.test(attr.localName) && !link) || unsafe(v)) throw Error('unsafe')
-      if (
-        (/^(mask|filter|vector-effect|marker.*)$/i.test(attr.localName) && v.trim() !== 'none') ||
-        /\b(mask|filter|vector-effect|marker[^:]*):(?!\s*none\s*(;|$))/i.test(v)
-      )
-        throw Error('unsupported')
+      inspectAttribute(attr.localName, v)
     }
   }
   const b = svg

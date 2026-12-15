@@ -164,6 +164,10 @@ const errors: Record<string, [string, string]> = {
     'This SVG keeps editing data from its program. Export it again without it, for example as plain SVG.',
     'Este SVG conserva datos de edición de su programa. Expórtalo de nuevo sin ellos, por ejemplo como SVG simple.',
   ],
+  paint: [
+    'This SVG uses colors or styles that cannot be shown exactly. Export it again with plain hex or RGB colors, without variables, calc() or !important.',
+    'Este SVG usa colores o estilos que no se pueden mostrar con exactitud. Expórtalo de nuevo con colores hex o RGB simples, sin variables, calc() ni !important.',
+  ],
   unsupported: [
     'Unsupported feature. Convert clones, masks, patterns and effects to paths and export again, or use a transparent PNG.',
     'Función no compatible. Convierte clones, máscaras, patrones y efectos en trazados y exporta de nuevo, o usa un PNG transparente.',
