@@ -4,6 +4,7 @@
 
 | For this question | Read |
 |---|---|
+| How would Codex and Claude Code work with the editor? | [Local MCP plan in Spanish, demos and acceptance gates](docs/planning/mcp.md) |
 | Where can I resume without choosing a feature today? | [Post-MVP options, AI workflows and proposed sequence](docs/planning/next.md) |
 | What can I try, and how do I rebuild it? | [README](README.md) |
 | What passed, what remains, where do we stop? | [Acceptance checkpoints](CHECKPOINTS.md) |
