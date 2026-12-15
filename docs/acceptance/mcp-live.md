@@ -17,3 +17,11 @@ Desde MCP, pulsa «Compartir miniatura una vez». El cliente tiene 60 segundos p
 ## 04 · Propuesta y comparación
 
 `commands_propose` recibe identificadores y un objeto parcial `changes`. El servidor valida una lista cerrada de ajustes y conserva una sola propuesta durante dos minutos. El editor usa su renderizador para la comparación y vuelve a calcular el alto con la proporción original. Descartar no genera un paso de historial. Rust y TypeScript verifican la propuesta de 254 × 127 a 280 × 140 mm, conservación del original y rechazo de valores inválidos.
+
+## 05 · Confirmación, historial y recuperación
+
+Tras comparar, el cliente debe solicitar `commands_apply` con los identificadores y el `proposalId`. También puede solicitar `history_undo` o `history_redo`. Cada acción exige otro clic en la pestaña vinculada. `request_status` solo conoce la última petición de la sesión. Consultar `document_state` tras la siguiente sincronización para conocer la nueva revisión.
+
+El editor autenticado compone y reabre v1 con el mismo lector que la recuperación. Rust comprueba permiso, caducidad, revisión, envoltorio y conservación del original antes de la escritura atómica. No se migran datos. El host confía en el editor para validar los ajustes y el historial de v1. El adaptador nunca recibe ni envía el proyecto. Una pestaña limpia del mismo origen con BroadcastChannel puede adoptar la siguiente revisión si coincide el original. Una pestaña con edición pendiente conserva su borrador y aplica la protección habitual ante conflicto.
+
+Pruebas con síntesis de respuesta perdida, revisión ajena, intento de confirmar desde el adaptador, solicitud caducada, repetición, historial y borrador concurrente. Sigue pendiente verificar dos pestañas reales y la recuperación en Podman.

@@ -68,6 +68,8 @@ struct Snapshot {
     save: u32,
     render: u32,
     warnings: u32,
+    cursor: u32,
+    count: u32,
     // micrometres, ppi, lpi, angle, flags, tolerance, RGB, reduction, shape
     settings: [u32; 10],
 }
@@ -91,12 +93,15 @@ fn parse(text: &str) -> Option<Snapshot> {
     let seq = parts.next()?.parse().ok()?;
     let revision = parts.next()?.parse().ok()?;
     let values: Vec<u32> = parts.map(str::parse).collect::<Result<_, _>>().ok()?;
-    let [sample, source, save, render, warnings, rest @ ..] = values.as_slice() else {
+    let [sample, source, save, render, warnings, cursor, count, rest @ ..] = values.as_slice()
+    else {
         return None;
     };
     let settings: [u32; 10] = rest.try_into().ok()?;
     let [w, h, ppi, lpi, angle, flags, tolerance, rgb, reduction, shape] = settings;
     if seq == 0
+        || *count > 100
+        || cursor >= count
         || *sample > 1
         || *source > 16384
         || *save > 2
@@ -124,6 +129,8 @@ fn parse(text: &str) -> Option<Snapshot> {
         save: *save,
         render: *render,
         warnings: *warnings,
+        cursor: *cursor,
+        count: *count,
         settings,
     })
 }
@@ -291,6 +298,9 @@ impl Bridge {
                 let Some(p) = link.proposal.as_mut().filter(|p| p.id == input) else {
                     return invalid("stale");
                 };
+                if !matches!(p.status, "review" | "requested") {
+                    return invalid("stale");
+                }
                 p.status = "declined";
                 return ok("declined".into());
             }
@@ -353,7 +363,7 @@ impl Bridge {
             link.snapshot = Some(snapshot);
             link.updated = now;
             if let Some(p) = &mut link.proposal {
-                if p.status == "review" {
+                if matches!(p.status, "review" | "requested") {
                     if p.base != base || !p.fresh(now) {
                         p.status = "expired"
                     } else {
@@ -379,6 +389,17 @@ impl Bridge {
         let Some(snapshot) = &link.snapshot else {
             return invalid("approval_required");
         };
+        if op == "status" {
+            let Some(p) = link.proposal.as_mut().filter(|p| p.id == input) else {
+                return invalid("stale");
+            };
+            if matches!(p.status, "review" | "requested")
+                && (!p.fresh(now) || snapshot.revision != revision)
+            {
+                p.status = "expired"
+            }
+            return ok(p.receipt());
+        }
         if snapshot.revision != revision {
             return invalid("conflict");
         }
@@ -387,20 +408,40 @@ impl Bridge {
         if op != "state" && target != current {
             return invalid("stale");
         }
-        if op == "propose" {
+        if op == "apply" {
+            let Some(p) = link.proposal.as_mut().filter(|p| {
+                p.id == extra && p.action == "edit" && p.base == current && p.fresh(now)
+            }) else {
+                return invalid("stale");
+            };
+            if p.status == "review" {
+                p.status = "requested"
+            }
+            return ok(p.receipt());
+        }
+        if matches!(op, "propose" | "undo" | "redo") {
+            let action = if op == "propose" { "edit" } else { op };
+            if action != "edit" && !extra.is_empty() {
+                return error(422);
+            }
+            if (op == "undo" && snapshot.cursor == 0)
+                || (op == "redo" && snapshot.cursor + 1 == snapshot.count)
+            {
+                return invalid("history_unavailable");
+            }
             if snapshot.save == 2 || snapshot.render == 0 {
                 return invalid("draft_pending");
             }
             if let Some(p) = &link.proposal {
-                if p.base == current && p.fresh(now) && p.status == "review" {
-                    return if p.fields == extra {
+                if p.base == current && p.fresh(now) && matches!(p.status, "review" | "requested") {
+                    return if p.fields == extra && p.action == action {
                         ok(p.receipt())
                     } else {
                         invalid("review_pending")
                     };
                 }
             }
-            if patch(snapshot.settings, extra).is_none() {
+            if action == "edit" && patch(snapshot.settings, extra).is_none() {
                 return invalid("invalid_patch");
             }
             let Ok(id) = random(16) else {
@@ -409,9 +450,13 @@ impl Bridge {
             let p = Proposal {
                 id,
                 base: current,
-                action: "edit".into(),
+                action: action.into(),
                 fields: extra.into(),
-                status: "review",
+                status: if action == "edit" {
+                    "review"
+                } else {
+                    "requested"
+                },
                 created: now,
             };
             let reply = ok(p.receipt());
@@ -427,14 +472,24 @@ impl Bridge {
         if !matches!(op, "state" | "measure" | "preflight") {
             return error(404);
         }
-        ok(snapshot.json(&link.id, now.duration_since(link.updated).as_millis(), op))
+        let mut response =
+            snapshot.json(&link.id, now.duration_since(link.updated).as_millis(), op);
+        if op == "state" {
+            response.pop();
+            response.push_str(&format!(
+                r#","canUndo":{},"canRedo":{}}}"#,
+                snapshot.cursor > 0,
+                snapshot.cursor + 1 < snapshot.count
+            ));
+        }
+        ok(response)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    const SNAP: &str = "1 42 1 0 0 1 0 254000 127000 300 35 22 8 18 123456 35 0";
+    const SNAP: &str = "1 42 1 0 0 1 0 0 1 254000 127000 300 35 22 8 18 123456 35 0";
     fn setup() -> (Bridge, Instant, String, String, String) {
         let mut b = Bridge::default();
         let now = Instant::now();
@@ -547,6 +602,45 @@ mod tests {
         assert!(!bounded_png(&"a".repeat(48)));
     }
     #[test]
+    fn editor_commit_requires_exact_request_and_is_once_only() {
+        let (mut b, now, a, c, base) = setup();
+        let dir = std::env::temp_dir().join(random(16).unwrap());
+        std::fs::create_dir(&dir).unwrap();
+        let req = format!("{base}\n280000 - - - - - - - - - - - - - -");
+        assert_eq!(b.handle(false, &c, "undo", base.as_bytes(), 42, now).0, 409);
+        assert_eq!(
+            b.handle(false, &c, "propose", req.as_bytes(), 42, now).0,
+            200
+        );
+        let id = b.0.as_ref().unwrap().proposal.as_ref().unwrap().id.clone();
+        let mut data = id.as_bytes().to_vec();
+        data.extend_from_slice(b"MDTF1\n\0\0\0\x02{}art");
+        data.extend_from_slice(&[0; 32]);
+        let mut rev = 42;
+        assert_eq!(b.commit(&a, &data, &mut rev, &dir, now).0, 409);
+        let apply = format!("{base}\n{id}");
+        assert_eq!(
+            b.handle(false, &c, "apply", apply.as_bytes(), 42, now).0,
+            200
+        );
+        assert_eq!(b.commit(&c, &data, &mut rev, &dir, now).0, 403);
+        assert_eq!(b.commit(&a, &data, &mut 43, &dir, now).0, 409);
+        assert_eq!(b.commit(&a, &data, &mut rev, &dir, now + LEASE).0, 403);
+        assert_eq!(b.commit(&a, &data, &mut rev, &dir, now).0, 200);
+        assert_eq!(b.commit(&a, &data, &mut rev, &dir, now).0, 200);
+        assert_eq!(rev, 43);
+        assert_eq!(
+            std::fs::read(dir.join("current.mdtf")).unwrap(),
+            &data[32..]
+        );
+        assert!(
+            String::from_utf8(b.handle(false, &c, "status", id.as_bytes(), 43, now).2)
+                .unwrap()
+                .contains("applied")
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
     fn update_and_revoke() {
         let (mut b, now, a, c, base) = setup();
         let next = SNAP.replacen("1 42 1 0", "2 43 0 2000", 1);
@@ -557,5 +651,84 @@ mod tests {
         );
         assert_eq!(b.handle(true, &a, "stop", b"", 43, now).0, 200);
         assert_eq!(b.handle(false, &c, "state", b"", 43, now).0, 409);
+    }
+}
+
+// A commit is only accepted from the editor, inside the same lock as /api/current.
+// The editor validates the full v1 round trip. Check the framing and immutable source here.
+fn artwork(bytes: &[u8]) -> Option<&[u8]> {
+    if !bytes.starts_with(b"MDTF1\n") || bytes.len() > super::MAX_PROJECT {
+        return None;
+    }
+    let n = u32::from_be_bytes(bytes.get(6..10)?.try_into().ok()?) as usize;
+    if !(2..=128000).contains(&n) || bytes.len() <= 10 + n + 32 {
+        return None;
+    }
+    let json = std::str::from_utf8(&bytes[10..10 + n]).ok()?;
+    if !json.starts_with('{') || !json.ends_with('}') {
+        return None;
+    }
+    Some(&bytes[10 + n..bytes.len() - 32])
+}
+impl Bridge {
+    pub fn commit(
+        &mut self,
+        key: &str,
+        data: &[u8],
+        revision: &mut u64,
+        dir: &std::path::Path,
+        now: Instant,
+    ) -> Reply {
+        let Some(link) = self
+            .0
+            .as_mut()
+            .filter(|l| l.owner == key && now < l.expires && now.duration_since(l.updated) < LEASE)
+        else {
+            return error(403);
+        };
+        let Some((id, body)) = data.split_at_checked(32) else {
+            return error(422);
+        };
+        let Some(p) = link.proposal.as_mut().filter(|p| {
+            p.id.as_bytes() == id && matches!(p.action.as_str(), "edit" | "undo" | "redo")
+        }) else {
+            return invalid("stale");
+        };
+        if p.status == "applied" {
+            return if std::fs::read(dir.join("current.mdtf")).is_ok_and(|stored| stored == body) {
+                (
+                    200,
+                    "application/octet-stream",
+                    revision.to_le_bytes().to_vec(),
+                )
+            } else {
+                invalid("conflict")
+            };
+        }
+        let Some(s) = &link.snapshot else {
+            return error(403);
+        };
+        if p.status != "requested"
+            || !p.fresh(now)
+            || s.save == 2
+            || s.revision != *revision
+            || p.base != format!("{} {} {}", link.id, s.seq, revision)
+        {
+            return invalid("stale");
+        }
+        let Some(source) = artwork(body) else {
+            return error(422);
+        };
+        match std::fs::read(dir.join("current.mdtf")) {
+            Ok(previous) if artwork(&previous) == Some(source) => (),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && s.sample && s.save == 0 => (),
+            _ => return invalid("conflict"),
+        }
+        let result = super::write_project(dir, revision, body);
+        if result.0 == 200 {
+            p.status = "applied";
+            link.preview = None;
+        }
+        result
     }
 }

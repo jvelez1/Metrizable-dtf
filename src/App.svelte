@@ -52,7 +52,7 @@
   import type { Settings, Shape, DocumentState, Outputs } from './model'
   import { inspectSvg, isProject, load, pack, download } from './files'
   import { translate, issue } from './strings'
-  import { endpoint, hosted, token, restore, persist, unreadable, startAgain } from './service'
+  import { endpoint, hosted, token, restore, persist, commitReviewed, currentRevision, refreshReviewed, unreadable, startAgain } from './service'
   import Worker from './render.worker?worker&inline'
   import sample from './summit.svg?raw'
 
@@ -164,8 +164,24 @@
       snapshots: [{ ...base, width: 280, screen: true, reduction: 24, angle: 22, fine: true }],
     }
   }
+  let channel: BroadcastChannel | undefined
   onMount(() => {
     let stop = false
+    if(hosted && typeof BroadcastChannel !== 'undefined') {
+      channel=new BroadcastChannel('romy-dtf-revisions')
+      channel.onmessage=async({data})=>{
+        const prior=doc, seq=saveSeq
+        const clean=()=>!stop && !initial && prior===doc && seq===saveSeq && !problem && !exporting && !loading && !pending && !document.querySelector('dialog[open]') && (status==='Saved locally'||(sampleActive&&!status))
+        if(!prior || typeof data!=='string' || !clean()) return
+        const next=await refreshReviewed(data,prior,clean).catch(()=>undefined)
+        if(next && clean()){
+          ++saveSeq
+          openDocument(next,normalize(next))
+          status='Saved locally'
+          render(0)
+        }
+      }
+    }
     try {
       lang = (localStorage.getItem('romy-dtf-lang') ?? localStorage.getItem('mdtf-lang')) === 'es' ? 'es' : 'en'
     } catch {}
@@ -192,6 +208,7 @@
     })
     return () => {
       stop = true
+      channel?.close()
       ++loadingSeq
       importing?.terminate()
       preview?.terminate()
@@ -244,7 +261,7 @@
   }
 
   async function upload(f?: File) {
-    if (!f || exporting || initial || modal.open) return
+    if (!f || exporting || initial || document.querySelector('dialog[open]')) return
     const seq = ++loadingSeq
     importing?.terminate()
     importing = undefined
@@ -359,6 +376,24 @@
       panX = e.clientX - startX
       panY = e.clientY - startY
     }
+  }
+  async function commitReview(candidate:DocumentState,key:string,id:string,version:string){
+    if(!doc || candidate.source!==doc.source || exporting||loading||problem||busy||initial || status==='Saving…'||status==='Unsaved changes') throw Error('conflict')
+    exporting=true
+    status='Saving…'
+    try {
+      await commitReviewed(candidate,key,id,version)
+      channel?.postMessage(currentRevision())
+      doc=candidate
+      settings=doc.snapshots[doc.cursor]
+      saveSeq++
+      status='Saved locally'
+      render(0)
+    } catch(e) {
+      status='Unsaved changes'
+      problem='conflict'
+      throw e
+    } finally {exporting=false}
   }
   function saveLater(wait = 350) {
     const n = ++saveSeq
@@ -638,7 +673,7 @@
   <div class="bar">
     {#if hosted && doc && !initial}
       {#key doc.source}
-        <Share canvas={after} {lang} blocked={!!problem} state={{doc, sample: sampleActive, result, busy: busy || loading, error, pending: status === 'Saving…' || status === 'Unsaved changes', seq: saveSeq+1}}/>
+        <Share commit={commitReview} canvas={after} {lang} blocked={!!problem} state={{doc, sample: sampleActive, result, busy: busy || loading || exporting, error, pending: status === 'Saving…' || status === 'Unsaved changes', seq: saveSeq+1}}/>
       {/key}
     {/if}
     <button class="language" on:click={language} title={t('Language')}>

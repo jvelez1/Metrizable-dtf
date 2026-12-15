@@ -53,22 +53,29 @@ fn fetch(state: &State, method: &str, url: &str, body: Vec<u8>) -> Reply {
             if body.len() < 20 || !body.starts_with(b"MDTF1\n") {
                 return error(422);
             }
-            let tmp = dir.join("saving.tmp");
-            let saved = (|| -> std::io::Result<()> {
-                let mut file = fs::File::create(&tmp)?;
-                file.write_all(&body)?;
-                file.sync_all()?;
-                fs::rename(&tmp, project)?;
-                fs::File::open(dir)?.sync_all()
-            })();
-            if saved.is_err() {
-                return error(500);
-            }
-            *revision += 1;
-            (200, mime, revision.to_le_bytes().to_vec())
+            write_project(dir, &mut revision, &body)
         }
         _ => error(404),
     }
+}
+
+// All writers serialize against the same revision, including older editor tabs.
+fn write_project(dir: &Path, revision: &mut u64, body: &[u8]) -> Reply {
+    let project = dir.join("current.mdtf");
+    let mime = "application/octet-stream";
+    let tmp = dir.join("saving.tmp");
+    let saved = (|| -> std::io::Result<()> {
+        let mut file = fs::File::create(&tmp)?;
+        file.write_all(body)?;
+        file.sync_all()?;
+        fs::rename(&tmp, project)?;
+        fs::File::open(dir)?.sync_all()
+    })();
+    if saved.is_err() {
+        return error(500);
+    }
+    *revision += 1;
+    (200, mime, revision.to_le_bytes().to_vec())
 }
 
 // Sets unread to the body bytes a refused editor request still owes. Malformed and foreign
@@ -163,7 +170,9 @@ fn route<T: Read>(input: T, state: &State, unread: &mut usize) -> Reply {
         if !share::hex(key, 64) {
             return error(401);
         }
-        let limit = if !adapter && path == "/api/share/image" {
+        let limit = if !adapter && path == "/api/share/commit" {
+            MAX_PROJECT + share::LIMIT
+        } else if !adapter && path == "/api/share/image" {
             share::PREVIEW + share::LIMIT
         } else {
             share::LIMIT
@@ -176,15 +185,18 @@ fn route<T: Read>(input: T, state: &State, unread: &mut usize) -> Reply {
             return error(400);
         }
         *unread = 0;
-        let revision = state.revision.lock().unwrap();
-        return state.bridge.lock().unwrap().handle(
-            !adapter,
-            key,
-            &path[11..],
-            &data,
-            *revision,
-            Instant::now(),
-        );
+        let mut revision = state.revision.lock().unwrap();
+        let mut bridge = state.bridge.lock().unwrap();
+        if path == "/api/share/commit" && !adapter {
+            return bridge.commit(
+                key,
+                &data,
+                &mut revision,
+                Path::new(&state.directory),
+                Instant::now(),
+            );
+        }
+        return bridge.handle(!adapter, key, &path[11..], &data, *revision, Instant::now());
     }
     if auth != Some(format!("Bearer {}", state.token)) {
         return error(401);

@@ -57,6 +57,8 @@ export function snapshot(
     pending ? 2 : sample && doc.snapshots.length === 1 ? 0 : 1,
     render,
     bits,
+    doc.cursor,
+    doc.snapshots.length,
     ...head.slice(1, 10),
     head[19],
   ].join(' ')

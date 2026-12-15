@@ -19,10 +19,15 @@ const fields = [
 ] as const
 export function candidate(doc: DocumentState, proposal: string) {
   const [id, action, status, ...values] = proposal.split(' ')
+  if (action === 'undo' || action === 'redo') {
+    const cursor = doc.cursor + (action === 'undo' ? -1 : 1)
+    if (!doc.snapshots[cursor] || status !== 'requested' || !/^[a-f0-9]{32}$/.test(id)) throw Error('project')
+    return { ...doc, cursor }
+  }
   if (
     !/^[a-f0-9]{32}$/.test(id) ||
     action !== 'edit' ||
-    status !== 'review' ||
+    !['review', 'requested'].includes(status) ||
     values.length !== fields.length
   )
     throw Error('project')

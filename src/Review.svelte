@@ -10,6 +10,8 @@
   export let proposal: string
   export let lang: string
   export let original: HTMLCanvasElement
+  export let working: boolean
+  export let apply: (doc: DocumentState, proposal: string) => void
   export let decline: () => void
   const proposed = candidate(doc, proposal)
   const before = doc.snapshots[doc.cursor]
@@ -104,10 +106,26 @@
   {:else}{t('Rendering…')}{/if}
 </div>
 <div class="actions">
-  <button class="outline" on:click={decline}>{tr('Discard proposal', 'Descartar propuesta')}</button>
+  <button class="outline" disabled={working} on:click={decline}>
+    {tr('Discard proposal', 'Descartar propuesta')}
+  </button>
+  {#if proposal.split(' ')[2] === 'requested'}
+    <button
+      class="primary"
+      disabled={working || !result || !result.visible || !!error}
+      on:click={() => apply(proposed, proposal)}
+    >
+      {working ? tr('Saving…', 'Guardando…') : tr('Apply and save', 'Aplicar y guardar')}
+    </button>
+  {:else}
+    <span>{tr('Awaiting commands_apply', 'Esperando commands_apply')}</span>
+  {/if}
 </div>
 
 <style>
+  .actions {
+    flex-wrap: wrap;
+  }
   .comparison {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));

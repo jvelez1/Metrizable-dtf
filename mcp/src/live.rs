@@ -20,6 +20,10 @@ const TOOLS:&[(&str,&str,&str)]=&[
     ("document_state","state","Read current shared settings, save and render status. Never infer artwork or production readiness."),
     ("geometry_measure","measure","Measure the shared canvas including transparent margins. Use the identifiers returned by document_state."),
     ("preview_render","preview","Consume one PNG thumbnail of this revision, at most 1024 px per side. The operator must first share it in the editor."),
+    ("commands_apply","apply","Request approval of a proposal in the editor. The operator must click Apply. Query request_status to confirm."),
+    ("request_status","status","Look up the last request by proposalId. Only applied means the edit was saved."),
+    ("history_undo","undo","Ask the operator to undo one history step. Requires approval in the editor."),
+    ("history_redo","redo","Ask the operator to redo one history step. Requires approval in the editor."),
     ("commands_propose","propose","Propose a single reversible set of edits for operator review. Only specify requested fields. Width is in mm. Never confirms or saves."),
     ("preflight_run","preflight","Inspect DTF reference warnings, including whether exact pixel checks are pending. The supplier is unverified."),
 ];
@@ -106,11 +110,14 @@ fn changes(v: &Value) -> Option<String> {
 
 fn schema(op: &str) -> Value {
     let mut fields = json!({});
-    if !matches!(op, "connect" | "state") {
+    if !matches!(op, "connect" | "state" | "status") {
         fields = json!({"documentId":{"type":"string","pattern":"^[a-f0-9]{32}$"},"sequence":{"type":"string","pattern":"^[0-9]{1,20}$"},"revision":{"type":"string","pattern":"^[0-9]{1,20}$"}});
     }
     if op == "propose" {
         fields["changes"] = changes_schema()
+    }
+    if matches!(op, "apply" | "status") {
+        fields["proposalId"] = json!({"type":"string","pattern":"^[a-f0-9]{32}$"})
     }
     let required: Vec<_> = fields.as_object().unwrap().keys().cloned().collect();
     json!({"type":"object","properties":fields,"required":required,"additionalProperties":false})
@@ -133,6 +140,13 @@ fn payload(op: &str, args: &Args) -> Option<String> {
     if args.is_empty() {
         return Some(String::new());
     }
+    let proposal = || {
+        let v = args.get("proposalId")?.as_str()?;
+        (v.len() == 32 && v.bytes().all(|c| c.is_ascii_hexdigit())).then_some(v)
+    };
+    if op == "status" {
+        return Some(proposal()?.to_owned());
+    }
     let id = args.get("documentId")?.as_str()?;
     if id.len() != 32 || !id.bytes().all(|c| c.is_ascii_hexdigit()) {
         return None;
@@ -147,6 +161,9 @@ fn payload(op: &str, args: &Args) -> Option<String> {
     let base = format!("{id} {} {}", number("sequence")?, number("revision")?);
     if op == "propose" {
         return Some(format!("{base}\n{}", changes(args.get("changes")?)?));
+    }
+    if op == "apply" {
+        return Some(format!("{base}\n{}", proposal()?));
     }
     Some(base)
 }
@@ -234,7 +251,8 @@ impl ServerHandler for Live {
         if status != 200 {
             let code = std::str::from_utf8(&bytes).unwrap_or("");
             return Ok(failure(match code {
-                "draft_pending"
+                "history_unavailable"
+                | "draft_pending"
                 | "review_pending"
                 | "invalid_patch"
                 | "share_preview_in_editor"

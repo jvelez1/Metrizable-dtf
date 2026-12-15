@@ -1,9 +1,38 @@
 <script lang="ts">
   import { onDestroy } from 'svelte'
+  import type { DocumentState } from './model'
+  import { currentRevision } from './service'
   import Review from './Review.svelte'
   import { PlugZap } from '@lucide/svelte'
   import { exchange, nonce, snapshot, thumbnail, type Shared } from './share'
   export let canvas: HTMLCanvasElement
+  export let commit: (doc: DocumentState, key: string, id: string, revision: string) => Promise<void>
+  let working = false
+  async function apply(doc: DocumentState, reviewed: string) {
+    if (
+      working ||
+      state.busy ||
+      blocked ||
+      !key ||
+      reviewed !== proposal ||
+      state.pending ||
+      baseSeq !== state.seq ||
+      !panel.open
+    )
+      return
+    working = true
+    clearTimeout(timer)
+    try {
+      await commit(doc, key, proposal.split(' ')[0], currentRevision())
+      proposal = ''
+      panel.close()
+      if (key) timer = setTimeout(() => step('sync'), 100)
+    } catch {
+      stop('conflict')
+    } finally {
+      working = false
+    }
+  }
   let imageStatus = ''
   let proposal = '',
     baseSeq = 0
@@ -54,7 +83,7 @@
   }
   onDestroy(() => stop())
   async function step(op: string) {
-    if (waiting) return
+    if (waiting || working) return
     if (op === 'open') {
       problem = ''
       owner = state.doc.source
@@ -64,10 +93,12 @@
     if (!session) return
     clearTimeout(timer)
     waiting = true
+    const revision = currentRevision()
     try {
       const seq = state.seq
       const body = op === 'grant' ? code + ' ' + snapshot(state) : op === 'sync' ? snapshot(state) : ''
       const reply = await exchange(session, op, body)
+      if (working) return
       if (session !== key) {
         if (op === 'open') void exchange(session, 'stop').catch(() => {})
         return
@@ -85,7 +116,15 @@
       } else if (op === 'poll' && reply !== 'waiting') code = reply
       timer = setTimeout(() => step(active ? 'sync' : 'poll'), 1000)
     } catch (e) {
-      if (session === key) stop((e as Error).message)
+      if (
+        session === key &&
+        op === 'sync' &&
+        !working &&
+        (e as Error).message === 'conflict' &&
+        (state.pending || revision !== currentRevision())
+      )
+        timer = setTimeout(() => step('sync'), 350)
+      else if (session === key && !working) stop((e as Error).message)
     } finally {
       if (session === key) waiting = false
     }
@@ -104,6 +143,9 @@
 </button>
 <dialog
   class:reviewing={!!proposal}
+  on:cancel={(e) => {
+    if (working) e.preventDefault()
+  }}
   bind:this={panel}
   aria-labelledby="share-heading"
   on:close={() => {
@@ -111,9 +153,15 @@
   }}
 >
   {#if proposal}
-    <h3 id="share-heading">{tr('Review proposal', 'Revisar propuesta')} · MCP</h3>
+    <h3 id="share-heading">
+      {proposal.includes(' undo ')
+        ? tr('Review undo', 'Revisar deshacer')
+        : proposal.includes(' redo ')
+          ? tr('Review redo', 'Revisar rehacer')
+          : tr('Review proposal', 'Revisar propuesta')} · MCP
+    </h3>
     {#key proposal}
-      <Review doc={state.doc} {proposal} {lang} original={canvas} {decline} />
+      <Review doc={state.doc} {proposal} {lang} original={canvas} {decline} {working} {apply} />
     {/key}
   {:else}
     <h3 id="share-heading">{tr('Share this tab', 'Compartir esta pestaña')} · MCP</h3>
@@ -187,12 +235,13 @@
     </div>
   {/if}
   <div class="actions">
-    <button on:click={() => panel.close()}>
+    <button disabled={working} on:click={() => panel.close()}>
       {active ? tr('Close', 'Cerrar') : tr('Cancel', 'Cancelar')}
     </button>
     {#if active}
       <button
         class="outline"
+        disabled={working}
         on:click={() => {
           stop()
           panel.close()

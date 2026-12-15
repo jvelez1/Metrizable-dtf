@@ -26,9 +26,9 @@ test('sharing uses only numeric whitelisted settings and pending pixel checks', 
     { doc, sample: false, busy: true, pending: true, error: '', seq: 7 },
     '9007199254740999',
   )
-  assert.match(body, /^7 9007199254740999 0 2000 2 0 10 254000 127000 300 35 22 /)
+  assert.match(body, /^7 9007199254740999 0 2000 2 0 10 0 1 254000 127000 300 35 22 /)
   assert.match(body, /^[0-9 ]+$/)
-  assert.equal(body.split(' ').length, 17)
+  assert.equal(body.split(' ').length, 19)
 })
 
 test('proposal is an isolated history entry with a locked aspect ratio', async () => {
@@ -47,4 +47,50 @@ test('proposal is an isolated history entry with a locked aspect ratio', async (
   )
   assert.throws(() => candidate(doc, p + '0 - - - - - - - - - - - - - -'))
   assert.throws(() => candidate(doc, p + '280000 - - - - - - - 2 - - - - - -'))
+})
+
+test('undo and redo select existing steps without extending history', async () => {
+  const { candidate } = await import('../src/proposal')
+  const id = 'b'.repeat(32)
+  const next = candidate(doc, id + ' edit requested 280000 - - - - - - - - - - - - - -')
+  const undo = candidate(next, id + ' undo requested ')
+  assert.equal(undo.cursor, 0)
+  assert.equal(undo.snapshots, next.snapshots)
+  assert.deepEqual(candidate(undo, id + ' redo requested '), next)
+  assert.throws(() => candidate(doc, id + ' undo requested '))
+})
+
+test('lost commit response reconciles once and a dirty peer cannot adopt the next revision', async (t) => {
+  const { png } = await import('../src/png')
+  const { pack, load } = await import('../src/files')
+  const { restore, commitReviewed, refreshReviewed, currentRevision } = await import('../src/service')
+  const original = await load('private.png', png(new Uint8ClampedArray(16).fill(255), 2, 2, 11811))
+  const updated = { ...original, snapshots: [...original.snapshots, { ...base, width: 20 }], cursor: 1 }
+  let stored = await pack(original),
+    revision = 42n,
+    writes = 0
+  t.mock.method(globalThis, 'fetch', async (path: string, options: RequestInit) => {
+    if (path === '/api/share/commit') {
+      writes++
+      stored = (options.body as Blob).slice(32)
+      revision++
+      throw Error('lost')
+    }
+    assert.equal(path, '/api/current')
+    const prefix = new ArrayBuffer(8)
+    new DataView(prefix).setBigUint64(0, revision, true)
+    return new Response(new Blob([prefix, stored]))
+  })
+  await restore()
+  await commitReviewed(updated, 'b'.repeat(64), 'a'.repeat(32), '42')
+  assert.equal(currentRevision(), '43')
+  assert.equal(writes, 1)
+  await assert.rejects(commitReviewed(updated, 'b'.repeat(64), 'a'.repeat(32), '42'), /conflict/)
+  revision++
+  stored = await pack(original)
+  let calls = 0
+  assert.equal(await refreshReviewed('44', updated, () => ++calls < 3), undefined)
+  assert.equal(currentRevision(), '43')
+  assert.equal((await refreshReviewed('44', updated, () => true))?.cursor, 0)
+  assert.equal(currentRevision(), '44')
 })
