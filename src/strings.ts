@@ -96,6 +96,13 @@ const es: Record<string, string> = {
   'Confirm print width. Source size was inferred.':
     'Confirma el ancho. Se ha estimado el tamaño de origen.',
   'Confirm size': 'Confirmar tamaño',
+  'This SVG has no print size. Choose the resolution of the original document.':
+    'Este SVG no indica su tamaño de impresión. Elige la resolución del documento original.',
+  'Document resolution': 'Resolución del documento',
+  Choose: 'Elegir',
+  Other: 'Otra',
+  'Other resolution': 'Otra resolución',
+  'Use this size': 'Usar este tamaño',
   'Embedded profile detected. Browser conversion to sRGB is unverified.':
     'Perfil incrustado. No se ha comprobado la conversión del navegador a sRGB.',
   'PNG saved': 'PNG guardado',

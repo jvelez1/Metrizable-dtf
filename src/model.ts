@@ -24,6 +24,7 @@ export type Source = {
   height: number
   mm: number
   notes: string[]
+  px?: number // Page width in document pixels, for an SVG without a physical unit.
 }
 // confirmed accepts an inferred print size. It is not an undo step.
 export type DocumentState = {
@@ -40,6 +41,7 @@ export const unconfirmed = (doc: DocumentState) =>
   doc.source.notes.includes('scale') &&
   !doc.confirmed &&
   doc.snapshots[doc.cursor].width === importWidth(doc.source)
+export const widthAt = (px: number, ppi: number) => Math.round((px * 25400) / ppi) / 1000
 export const heightMM = (s: Settings, source: Source) =>
   Math.round(((s.width * source.height) / source.width) * 1000) / 1000
 export const stem = (name: string) =>

@@ -34,7 +34,7 @@
   } from '@lucide/svelte'
   import Field from './Field.svelte'
   import Slider from './Slider.svelte'
-  import { base, advance, heightMM, importWidth, stem, unconfirmed } from './model'
+  import { base, advance, heightMM, importWidth, stem, unconfirmed, widthAt } from './model'
   import type { Settings, DocumentState, Outputs } from './model'
   import { inspectSvg, isProject, load, pack, download } from './files'
   import { translate, issue } from './strings'
@@ -96,10 +96,15 @@
     saveTimer: ReturnType<typeof setTimeout>
   let initial = true
   let revisionAtReview = -1
+  // Document resolution of an SVG without a print size. 0 is not chosen yet, -1 uses the other field.
+  let density = 0,
+    other = 150
   const inferred = 'Confirm print width. Source size was inferred.'
   const choices = ['Original', 'Split', 'Processed']
   const backgrounds = ['Transparent', 'Ink', 'Paper']
   $: ratio = doc ? doc.source.width / doc.source.height : 1
+  $: sizing = doc?.source.px && unconfirmed(doc) ? doc.source.px : 0
+  $: sized = sizing && density ? widthAt(sizing, density < 0 ? other : density) : 0
   $: mmH = doc ? heightMM(settings, doc.source) : 0
   $: fitW = Math.max(1, Math.min(sw - 130, (sh - 155) * ratio))
   $: width = fitW * zoom
@@ -201,6 +206,7 @@
     view = 'Processed'
     tab = 'Prepare'
     picking = false
+    density = 0
   }
 
   function accept(candidate: Candidate) {
@@ -379,6 +385,10 @@
   function reset() {
     if (!doc) return
     change({ ...base, width: importWidth(doc.source) })
+  }
+  function useDensity() {
+    if (sized === settings.width) confirmSize()
+    else change({ width: sized })
   }
   function confirmSize() {
     if (!doc || exporting) return
@@ -827,6 +837,38 @@
               <RotateCcw />
             </button>
           </h2>
+          {#if sizing}<div class="sizing">
+              <p>{t('This SVG has no print size. Choose the resolution of the original document.')}</p>
+              <label class="field">
+                <span>{t('Document resolution')}</span>
+                <span class="input">
+                  <select bind:value={density} aria-label={t('Document resolution')}>
+                    <option value={0}>{t('Choose')}</option>
+                    {#each [72, 96, 300] as d}<option value={d}>{d} ppi</option>{/each}
+                    <option value={-1}>{t('Other')}</option>
+                  </select>
+                </span>
+              </label>
+              {#if density < 0}<Field
+                  label={t('Other resolution')}
+                  value={other}
+                  min={1}
+                  max={2400}
+                  unit="PPI"
+                  change={(n) => (other = n)}
+                />{/if}
+              <div class="row">
+                {#if sized && (sized < 1 || sized > 2000)}<span>{message('range')}</span>
+                {:else if sized}<b>{sized} × {heightMM({ ...settings, width: sized }, doc!.source)} mm</b>{/if}
+                <button
+                  class="outline"
+                  on:click={useDensity}
+                  disabled={exporting || sized < 1 || sized > 2000}
+                >
+                  {t('Use this size')}
+                </button>
+              </div>
+            </div>{/if}
           <div class="fields">
             <Field
               label={t('Width')}

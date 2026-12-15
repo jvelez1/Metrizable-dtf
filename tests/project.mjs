@@ -540,6 +540,79 @@ try {
   assert.equal(reopened.at(59, 29)[3], (59 * 29) % 256)
   pass('PNG project keeps its original bytes, physical size and accented name')
 
+  // 9. Issue #25. An SVG without a print size asks for the document resolution.
+  const page25 = (size) =>
+    `<svg xmlns="http://www.w3.org/2000/svg" ${size}><path d="M0 0h200v200z" fill="#f00010"/></svg>`
+  const resolution = () => field('Document resolution')
+  const use = () => button('Use this size')
+  const fresh = async (size) => {
+    await open('page.svg', page25(size))
+    assert.equal(await resolution().inputValue(), '0')
+    assert(await use().isDisabled())
+  }
+  const square = 'width="100%" height="100%" viewBox="0 0 284 284"'
+  await fresh(square)
+  assert.equal(await value('Width'), '280')
+  await resolution().selectOption('72')
+  await page.locator('.sizing', { hasText: '100.189 × 100.189 mm' }).waitFor() // Visible before accepting.
+  assert.equal(await value('Width'), '280')
+  await page.screenshot({ path: 'test-results/issue-25-resolution.png' })
+  await press('Use this size')
+  assert.equal(await value('Width'), '100.189')
+  assert.equal(await resolution().count(), 0)
+  assert(!(await warnings()).includes(inferred))
+  const sized = await save()
+  assert.equal(unpack(sized.bytes).source.toString(), page25(square))
+  await open(sized.name, sized.bytes)
+  assert.equal(await value('Width'), '100.189')
+  assert.equal(await resolution().count(), 0)
+  await press('Undo')
+  assert.equal(await value('Width'), '280')
+  await resolution().waitFor()
+  assert((await warnings()).includes(inferred))
+
+  await fresh('width="284px" height="284px"')
+  await resolution().selectOption('72')
+  await press('Use this size')
+  assert.equal(await value('Width'), '100.189')
+  await fresh('width="100%" height="100%" viewBox="0 0 2481 3508"')
+  await resolution().selectOption('300')
+  await press('Use this size')
+  assert.deepEqual([await value('Width'), await value('Height')], ['210.058', '297.011'])
+
+  // Another value, by keyboard and in Spanish. A width over 2,000 mm cannot be used.
+  await fresh(square)
+  await button('EN').click()
+  await field('Resolución del documento').selectOption('-1')
+  await field('Otra resolución').fill('1')
+  await page.keyboard.press('Enter')
+  await page.locator('.sizing', { hasText: 'Revisa los valores' }).waitFor()
+  assert(await button('Usar este tamaño').isDisabled())
+  await field('Otra resolución').fill('142')
+  await page.keyboard.press('Enter')
+  await page.screenshot({ path: 'test-results/issue-25-es.png' })
+  await button('Usar este tamaño').focus()
+  await page.keyboard.press('Enter')
+  await ready()
+  assert.equal(await value('Ancho'), '50.8')
+  await button('ES').click()
+
+  // 96 ppi is the size already assumed for pixels, so choosing it only confirms it.
+  await fresh('width="96px" height="96px"')
+  await resolution().selectOption('96')
+  await use().click()
+  assert.equal(await value('Width'), '25.4')
+  assert(!(await warnings()).includes(inferred))
+  // Typing the width still works. Files with a size and PNG files never ask.
+  await fresh(square)
+  await set('Width', 100)
+  assert.equal(await resolution().count(), 0)
+  await open('mm.svg', page25('width="100mm" height="100mm"'))
+  assert.equal(await resolution().count(), 0)
+  await open('untagged.png', untagged)
+  assert.equal(await resolution().count(), 0)
+  pass('an SVG without a print size asks for the document resolution, in both languages and by keyboard')
+
   assert.deepEqual(outside, [])
   assert.deepEqual(errors, [])
   pass('no outside request or console error · Chromium ' + browser.version())

@@ -148,13 +148,20 @@ export function inspectSvg(bytes: Uint8Array) {
     height = mh || b![3]
   svg.removeAttribute('width')
   svg.removeAttribute('height')
-  return { width, height, mm: mw || 280, notes, normalized: new XMLSerializer().serializeToString(svg) }
+  return {
+    width,
+    height,
+    mm: mw || 280,
+    notes,
+    ...(!physical && { px: mw ? (mw * 96) / 25.4 : b![2] }),
+    normalized: new XMLSerializer().serializeToString(svg),
+  }
 }
 
 export function inspect(name: string, bytes: Uint8Array<ArrayBuffer>): Source {
   if (!bytes.length || bytes.length > MAX_INPUT || typeof name !== 'string' || name.length > 255)
     throw Error('size')
-  let data: { width: number; height: number; mm: number; notes: string[] }
+  let data: Omit<Source, 'name' | 'type' | 'bytes'>
   const png = [137, 80, 78, 71, 13, 10, 26, 10].every((v, i) => bytes[i] === v)
   if (png) {
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
@@ -195,8 +202,8 @@ export function inspect(name: string, bytes: Uint8Array<ArrayBuffer>): Source {
     const mm = ppm ? (width * 1000) / ppm : (width * 25.4) / 300
     data = { width, height, mm, notes: [...(!ppm ? ['scale'] : []), ...(icc ? ['icc'] : [])] }
   } else {
-    const { width, height, mm, notes } = inspectSvg(bytes)
-    data = { width, height, mm, notes }
+    const { normalized, ...source } = inspectSvg(bytes)
+    data = source
   }
   const ratio = data.width / data.height
   if (!Number.isFinite(ratio) || ratio < 0.01 || ratio > 100 || data.width <= 0 || data.height <= 0)
