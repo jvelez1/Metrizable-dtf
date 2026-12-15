@@ -40,8 +40,15 @@ test('hosted session consumes its launch fragment, serializes writes and refuses
     await Promise.all([service.persist(doc), service.persist(doc)])
     assert.deepEqual(requests, ['/api/current', '/api/current/13', '/api/current/14'])
     assert.deepEqual(await service.restore(), doc)
+    rev = 90n // A restart renumbers revisions. The stored project is still the one this tab knows.
+    await service.persist(doc)
+    assert.equal(rev, 91n)
     rev++
+    data = data.map((v, i) => (i === data.length - 1 ? v ^ 1 : v)) // Another tab stored something else.
+    const newer = data
     await assert.rejects(service.persist(doc), /conflict/)
+    await assert.rejects(service.persist(doc), /conflict/)
+    assert.equal(data, newer)
   } finally {
     globalThis.fetch = real
     w.close()
