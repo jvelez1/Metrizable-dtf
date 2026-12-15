@@ -23,15 +23,22 @@ test('hosted session consumes its launch fragment, serializes writes and refuses
     return new Response(buffer, { status })
   }
   const requests: string[] = []
+  let loseReply = false
+  let offline = false
   const real = globalThis.fetch
   try {
     globalThis.fetch = async (url, options) => {
       assert.equal(new Headers(options?.headers).get('authorization'), 'Bearer example')
       requests.push(String(url))
+      if (offline) return reply(500)
       if (options?.method === 'POST') {
         if (url !== '/api/current/' + rev) return reply(409)
         data = new Uint8Array(await (options.body as Blob).arrayBuffer())
         rev++
+        if (loseReply) {
+          loseReply = false
+          return new Response(new Uint8Array(0)) // Stored, but the revision never arrived.
+        }
       }
       return reply()
     }
@@ -40,8 +47,35 @@ test('hosted session consumes its launch fragment, serializes writes and refuses
     await Promise.all([service.persist(doc), service.persist(doc)])
     assert.deepEqual(requests, ['/api/current', '/api/current/13', '/api/current/14'])
     assert.deepEqual(await service.restore(), doc)
+    rev = 90n // A restart renumbers revisions. The stored project is still the one this tab knows.
+    await service.persist(doc)
+    assert.equal(rev, 91n)
+    const edit = (width: number) => ({ ...doc, snapshots: [{ ...doc.snapshots[0], width }] })
+    loseReply = true
+    await assert.rejects(service.persist(edit(41)), RangeError)
+    offline = true
+    await assert.rejects(service.persist(edit(42)), /save/)
+    await assert.rejects(service.persist(edit(43)), /save/)
+    offline = false
+    await service.persist(edit(44))
+    assert.deepEqual(await load('current.mdtf', data), edit(44))
     rev++
+    data = data.map((v, i) => (i === 15 ? v ^ 1 : v)) // Damage leaves the digest untouched.
+    const damaged = data
+    await assert.rejects(service.persist(edit(45)), /conflict/)
+    await assert.rejects(service.restore(), /stored/)
+    await assert.rejects(service.persist(edit(46)))
+    assert.equal(data, damaged)
+    assert.deepEqual(new Uint8Array(service.unreadable!.project), damaged)
+    service.startAgain()
+    await service.persist(doc)
+    assert.deepEqual(await service.restore(), doc)
+    rev++
+    data = data.map((v, i) => (i === data.length - 1 ? v ^ 1 : v)) // Another tab stored something else.
+    const newer = data
     await assert.rejects(service.persist(doc), /conflict/)
+    await assert.rejects(service.persist(doc), /conflict/)
+    assert.equal(data, newer)
   } finally {
     globalThis.fetch = real
     w.close()

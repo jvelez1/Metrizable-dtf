@@ -1,25 +1,35 @@
 # RomyDTF · checkpoints
 
-**Paused at step 6, before Podman.** The real browser check passed and awaits review. Step 7 has not started. Each row is a stopping point. Proceed one agreed step at a time and report the evidence and any limitations before opening another feature.
+**P0 software complete through checkpoint 7 on Apple Silicon.** Stop here. External print validation is optional and requires separate approval. No P1 feature has started as part of this review.
 
 | Step | Scope | Status and evidence |
 | --- | --- | --- |
 | 1 | Rust engine and physical sizing | Built native and WebAssembly versions. Tests cover dimensions, alpha, dot coverage and invalid settings. |
-| 2 | Import and editor | Implemented PNG and static SVG import, linked dimensions, original/split/processed views, zoom controls and English/Spanish. Tested in a DOM harness. Visual review remains open. |
+| 2 | Import and editor | Implemented PNG and static SVG import, linked dimensions, original/split/processed views, zoom controls and English/Spanish. Reviewed in the DOM harness, Chromium and a visible Brave window. |
 | 3 | Prepare artwork | Implemented black, white and picked-color knockout, tolerance, coverage reduction, round halftone screen, fine detail and glow controls. Synthetic tests passed. Actual transfer behavior remains unknown. |
 | 4 | Editable project | Implemented portable save and reopen, checksums, undo/redo and one hosted autosave slot. Tests cover a corrupted file, history, sequential saves and a stale revision. |
 | 5 | Preflight and PNG | Implemented size, source resolution and opacity warnings. A 254 mm test produced 3,000 × 3,429 px with alpha at 300 ppi. The offline full-resolution preview and decoded export matched pixel for pixel on that fixture. |
-| 6 | Real browser check | Passed in Chromium, awaiting review. Import, sizing and processing are under issue #2 below. Project recovery, warnings and the downloaded PNG are under issue #3. Issue #1, the offline launch and language review, is still open. |
-| 7 | Local Podman acceptance | Pending. Launcher and Containerfile exist. Only script syntax and simulated first start, restart and rebuild paths have been checked. Build on Apple Silicon, open the authenticated editor, verify native export, restart, replace the container, check restored edits, test a stale tab and reopen offline. Stop for review. |
+| 6 | Real browser check | Accepted. See #1 below for the offline UI and languages, #2 for artwork and #3 for export and recovery. |
+| 7 | Local Podman acceptance | Accepted on the combined evidence below. [Launcher](docs/acceptance/issue-4.md), [native service and export](docs/acceptance/issue-5.md), [persistence and recovery](docs/acceptance/issue-6.md). |
 | 8 | External supplier proof | Optional after review. Confirm the builder's accepted color workflow, inspect uploaded dimensions with explicit consent and assess a small physical print before marking any settings verified. No upload or purchase authorized. |
 
-## Evidence from the implementation session
+## Checkpoints 6 and 7 · integration review, 15 December 2026
+
+**Issue #1, automated.** The offline [Chromium test](tests/browser.mjs) from 013a51e passed in the browser runs recorded for the project and export review below. At 1280 × 800 it checks the local font and worker, keyboard focus, rulers, pan, fit, zoom, split view, EN → ES → EN, translated LPI errors, PNG download and reimport. It fails on HTTP requests or reported page errors.
+
+**Issue #1, manual.** Opened a local integration build of #27, #28 and #30 in Brave on Apple Silicon. Checked the sample, dark editor, icons, focus indicator, actual pixels, fit, language switch, preflight and Spanish export review. No clipping was apparent in these views. The Mac stayed connected. Offline isolation was part of the automated runs.
+
+**Issues #4–6.** The linked reports record real rootless Podman runs and the revisions they covered. They include disposable volumes, offline launch, native PNG comparisons, concurrent saves, restarts, replacement and backup recovery. The review also compared 1,342 synthetic requests through the Rust route and WASM with identical output bytes.
+
+**Integration limits.** On 7831517, with main through 7f9f489, `npm run verify` passed 12 Rust tests, 33 TypeScript tests, the bundled editor checks and Svelte validation. One Rust socket helper is run separately. A temporary pipe test exercised the real Rust request handler and file writes with the revised autosave client. The review environment denied loopback sockets, Podman access and Playwright startup. The full container and browser suites were run earlier on the branches. A fresh run on the integrated revision and a Finder launch with Wi-Fi off remain useful release checks. No printer, RIP or supplier output is verified.
+
+## Original implementation session
 
 Seven Rust tests, seven TypeScript tests and one bundled editor workflow passed. Svelte reported zero errors and zero warnings. macOS independently read the PNG dimensions, resolution and alpha. The session could not access the Podman machine socket or start a Chromium process. No application service was started. No supplier data was sent.
 
 ## Issue #2 · import, sizing and processing in a real browser
 
-Tested on 15 December 2026 on an Apple M5 Pro with macOS 26.6.2, using the offline bundle in headless Chromium 153 and synthetic fixtures only. Eleven Rust tests, fifteen TypeScript tests, the DOM harness and both browser scripts passed. `npm run test:browser` repeats the browser part. Awaiting review.
+Tested on 15 December 2026 on an Apple M5 Pro with macOS 26.6.2, using the offline bundle in headless Chromium 153 and synthetic fixtures only. Eleven Rust tests, fifteen TypeScript tests, the DOM harness and both browser scripts passed. `npm run test:browser` repeats the browser part.
 
 | Check | Result |
 | --- | --- |
@@ -54,7 +64,7 @@ Dot positions and some edge pixels differ slightly from e982020, so a saved proj
 
 ## Issue #3 · project recovery and the downloaded PNG
 
-Tested on 15 December 2026 on an Apple M5 Pro with macOS 26.6.2, from main at e3c4bd4 plus the fixes below. The offline bundle ran in headless Chromium 148 with public-safe fixtures. `npm run verify` and all three browser scripts passed, which also covers the browser confirmation left pending in #18. `npm run test:browser` repeats the browser part. The new script is [tests/project.mjs](tests/project.mjs). Awaiting review.
+Tested on 15 December 2026 on an Apple M5 Pro with macOS 26.6.2, from main at e3c4bd4 plus the fixes below. The offline bundle ran in headless Chromium 148 with public-safe fixtures. `npm run verify` and all three browser scripts passed, which also covers the browser confirmation left pending in #18. `npm run test:browser` repeats the browser part. The new script is [tests/project.mjs](tests/project.mjs).
 
 | Check | Result |
 | --- | --- |
