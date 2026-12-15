@@ -2,9 +2,13 @@
 
 A local editor for preparing one artwork file at a time for an external DTF supplier. The first target is Apple Silicon macOS. The editor supports English and Spanish. See [the step-by-step checklist](CHECKPOINTS.md) for what was tested and where work paused.
 
+## Project plan
+
+The [product and engineering plan](PLAN.md) links the scope, research, architecture, production rules and phased roadmap. For the next approved task, consult the [checkpoint list](CHECKPOINTS.md). The public repository excludes editable user projects and Podman data. Keep separate private backups.
+
 ## Try the current build
 
-Open [dist/index.html](dist/index.html) in a recent desktop browser. This generated file includes the editor, Rust WebAssembly, the SVG renderer, fonts, icons and example art. No server is involved in file mode. Use **Save project** to keep an editable copy. Closing the tab without saving loses file-mode changes. The generated build is ignored by Git.
+Open the generated `dist/index.html` in a recent desktop browser. This generated file includes the editor, Rust WebAssembly, the SVG renderer, fonts, icons and example art. No server is involved in file mode. Use **Save project** to keep an editable copy. Closing the tab without saving loses file-mode changes. The generated build is ignored by Git.
 
 1. Try the Summit sample or choose **Import** and select one static SVG or PNG. Importing another design replaces the active one.
 2. Enter the width or height in millimetres. The other dimension follows the source aspect ratio, including any transparent margins. Confirm sizes inferred from pixel units. The initial output resolution is 300 ppi.

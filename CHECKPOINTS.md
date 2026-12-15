@@ -19,4 +19,6 @@ Seven Rust tests, seven TypeScript tests and one bundled editor workflow passed.
 
 ## Later decisions
 
+The [full product plan](PLAN.md) preserves the wider scope. Its [platform phases](docs/planning/roadmap.md) use separate numbering from the checkpoints above.
+
 Choose only after reviewing the core workflow. Candidate features include saved processing presets, garment placement, gang sheets, batch exports and local MCP. Their order is undecided. No development is scheduled automatically.
