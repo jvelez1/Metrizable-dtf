@@ -12,7 +12,7 @@ Open the generated `dist/index.html` in a recent desktop browser. This generated
 
 1. Try the Summit sample or choose **Import** and select one static SVG or PNG. Importing another design replaces the active one.
 2. Enter the width or height in millimetres. The other dimension follows the source aspect ratio, including any transparent margins. Confirm sizes inferred from pixel units. The initial output resolution is 300 ppi.
-3. Choose black, white or a custom color for knockout. The eyedropper samples the original preview. Tolerance progressively reduces opacity near the selected RGB values. A tolerance of zero removes only exact matches.
+3. Choose black, white or a custom color for knockout. The eyedropper samples the original preview. Tolerance progressively reduces opacity near the selected RGB values. A tolerance of zero removes only exact matches, including their anti-aliased edges against transparency.
 4. Enable halftoning. Start with 35 LPI to explore the effect. Solid areas stay solid at zero reduction. Reduce coverage to screen them. Fine detail and glow protection are heuristics. Neither restores intentionally removed colors.
 5. Check **Split**, then **Preflight** and the full-resolution view. Background swatches are preview-only. Review the export, download a PNG and check the size again in the supplier’s builder.
 6. Save a portable `.mdtf` file to retain the original bytes, settings and up to 100 history states. Use **Open project** to resume. The checksum detects accidental damage.
@@ -42,6 +42,6 @@ The launcher is prepared for the local rootless connection named `podman-machine
 
 The Containerfile builds the Rust library for native and wasm32 targets, runs unit tests and builds the single-page editor in Node 22. For a local build without starting any service, use Rust 1.85 with the `wasm32-unknown-unknown` target, Node 22.12 or newer in the 22 series and npm. Run `npm ci --ignore-scripts` followed by `npm run verify`. The latter builds both binaries, checks Svelte, bundles the UI, runs the test suite and writes a test export to `test-results/export.png`. A standalone frontend build needs the compiled `src/engine.wasm` first.
 
-The optional command `npm run test:browser` needs Playwright Chromium installed or a compatible executable specified by `CHROMIUM_PATH`. The DOM harness exercises the bundled code using simulated browser APIs. It does not establish real browser layout, download permissions or container connectivity.
+The optional command `npm run test:browser` needs Playwright Chromium installed or a compatible executable specified by `CHROMIUM_PATH`. It opens the offline bundle and runs the startup check and the [artwork acceptance script](tests/artwork.mjs). The DOM harness exercises the bundled code using simulated browser APIs. It does not establish real browser layout, download permissions or container connectivity.
 
 See [component notices](THIRD_PARTY.md).

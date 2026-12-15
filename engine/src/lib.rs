@@ -61,8 +61,11 @@ fn area_rank(r2: f64) -> f64 {
     area.clamp(0., 1.)
 }
 
-fn match_weight(distance: u8, tolerance: u32) -> f32 {
-    if distance == 0 {
+// Browser canvases and the SVG renderer store premultiplied 8-bit color, so a translucent
+// pixel returns slightly off its source color. Less than one stored step is an exact match.
+// At full opacity that leaves only identical values.
+fn match_weight(distance: u8, alpha: u8, tolerance: u32) -> f32 {
+    if (distance as u32) * (alpha as u32) < 255 {
         1.
     } else if tolerance == 0 {
         0.
@@ -151,10 +154,10 @@ pub fn execute(bytes: &mut [u8]) -> Result<(), u32> {
         let dark = p[0].min(p[1]).min(p[2]);
         let mut remove = 0f32;
         if has(BLACK) {
-            remove = match_weight(bright, tolerance)
+            remove = match_weight(bright, original, tolerance)
         }
         if has(WHITE) {
-            remove = remove.max(match_weight(255 - dark, tolerance))
+            remove = remove.max(match_weight(255 - dark, original, tolerance))
         }
         if has(COLOR) {
             let d = channels
@@ -163,7 +166,7 @@ pub fn execute(bytes: &mut [u8]) -> Result<(), u32> {
                 .map(|(&a, &b)| a.abs_diff(b))
                 .max()
                 .unwrap();
-            remove = remove.max(match_weight(d, tolerance));
+            remove = remove.max(match_weight(d, original, tolerance));
         }
         let base = original as f32 / 255. * (1. - remove);
         let mut protected = 0f32;
@@ -189,12 +192,17 @@ pub fn execute(bytes: &mut [u8]) -> Result<(), u32> {
         }
         let c = base * (1. - reduction as f32 / 100. * (1. - protected));
         let out = if has(SCREEN) && c > 0. && c < 1. && pitch >= 2. {
-            let (dx, dy) = (x as f64 + 0.5, y as f64 + 0.5);
+            // Pixel centers plus a fixed phase. Without it, whole-pixel cells at 0 or 90
+            // degrees sample mirrored positions with equal ranks and tone jumps in large steps.
+            let (dx, dy) = (x as f64 + 0.875, y as f64 + 0.625);
             let u = ((dx * cos + dy * sin) / pitch).rem_euclid(1.) - 0.5;
             let v = ((dy * cos - dx * sin) / pitch).rem_euclid(1.) - 0.5;
             let rank = area_rank(u * u + v * v) as f32;
             if has(SMOOTH) {
-                let ink = smooth(0.5 + (c - rank) * (pitch as f32 * 0.55));
+                // Shrink the transition near 0 and 1 so it stays centered on c. Otherwise faint
+                // glows gain specks and near-solid areas gain pinholes.
+                let half = (0.5 / (pitch as f32 * 0.55)).min(c).min(1. - c);
+                let ink = smooth(0.5 + (c - rank) / (2. * half));
                 ink + (c - ink) * protected
             } else if c > rank {
                 1.
@@ -247,6 +255,17 @@ mod bridge {
 mod tests {
     use super::*;
     fn run(flags: u32, amount: u32, px: &[u8], w: usize) -> Vec<u8> {
+        run_with(flags, amount, 15, 35, 22, px, w)
+    }
+    fn run_with(
+        flags: u32,
+        amount: u32,
+        tolerance: u32,
+        lpi: u32,
+        angle: u32,
+        px: &[u8],
+        w: usize,
+    ) -> Vec<u8> {
         let mut b = vec![0; HEADER];
         b.extend_from_slice(px);
         let h = px.len() / 4 / w;
@@ -255,10 +274,10 @@ mod tests {
             (w as f64 * 25400. / 300.).round() as u32,
             (h as f64 * 25400. / 300.).round() as u32,
             300,
-            35,
-            22,
+            lpi,
+            angle,
             flags,
-            15,
+            tolerance,
             0xF00010,
             amount,
             w as u32,
@@ -294,7 +313,7 @@ mod tests {
         );
         assert!(out.chunks(4).all(|p| p[3] == 0));
         assert_eq!(run(BLACK, 0, &px, 4)[7], 255);
-        assert!(match_weight(20, 15) > 0. && match_weight(20, 15) < 1.);
+        assert!(match_weight(20, 255, 15) > 0. && match_weight(20, 255, 15) < 1.);
     }
     #[test]
     fn sampled_coverage() {
@@ -305,6 +324,73 @@ mod tests {
             let ink = out.chunks(4).filter(|p| p[3] > 0).count() as f64 / 262144.;
             assert!((ink - (1. - amount as f64 / 100.)).abs() < 0.01);
         }
+    }
+    // Worst absolute difference between requested and mean output alpha, in points.
+    fn tone_error(flags: u32, lpi: u32, angle: u32) -> f64 {
+        (1..255).step_by(12).fold(0f64, |worst, a| {
+            let out = run_with(
+                flags,
+                0,
+                0,
+                lpi,
+                angle,
+                &[9, 9, 9, a].repeat(210 * 210),
+                210,
+            );
+            let sum: f64 = out.chunks(4).map(|p| p[3] as f64).sum();
+            worst.max((sum / 44100. - a as f64).abs() / 2.55)
+        })
+    }
+    #[test]
+    fn smoothing_keeps_the_requested_tone() {
+        for lpi in [35, 60, 100] {
+            let e = tone_error(SCREEN | SMOOTH, lpi, 22);
+            assert!(e < 0.5, "{lpi} LPI: {e}");
+        }
+    }
+    // A whole number of samples per cell repeats the same few positions at 0 and 90 degrees.
+    // Tone steps can't be finer than one sample, 1/9 of a cell at the three-sample limit.
+    #[test]
+    fn axis_aligned_cells_keep_tone_within_one_sample() {
+        for (lpi, pitch) in [(100, 3.), (60, 5.), (50, 6.), (30, 10.)] {
+            for angle in [0, 90, 180] {
+                let hard = tone_error(SCREEN, lpi, angle);
+                let soft = tone_error(SCREEN | SMOOTH, lpi, angle);
+                assert!(
+                    hard < 200. / (pitch * pitch) + 0.5 && hard < 12.,
+                    "{lpi} LPI: {hard}"
+                );
+                assert!(soft < 3.5, "{lpi} LPI smooth: {soft}");
+            }
+        }
+    }
+    #[test]
+    fn exact_knockout_ignores_premultiplied_rounding_only() {
+        let exact = |px: &[u8]| run_with(COLOR, 0, 0, 35, 22, px, 1)[3];
+        // Samples of #F00010 returned by a browser canvas at lower opacity.
+        for px in [
+            [240, 0, 16, 255],
+            [239, 0, 17, 230],
+            [239, 0, 16, 140],
+            [236, 0, 14, 53],
+            [255, 0, 0, 12],
+        ] {
+            assert_eq!(exact(&px), 0, "{px:?}");
+        }
+        // One step away at full opacity, or a distinct color at low opacity, is kept.
+        for px in [[239, 0, 16, 255], [240, 0, 32, 53], [255, 85, 0, 12]] {
+            assert_eq!(exact(&px), px[3], "{px:?}");
+        }
+    }
+    #[test]
+    fn saturated_color_survives_black_and_white() {
+        let px = [
+            255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 0, 200, 8, 8, 8, 255, 247,
+            247, 247, 255,
+        ];
+        let out = run(BLACK | WHITE, 0, &px, 6);
+        assert_eq!(out[..16], px[..16]);
+        assert!(out[19] < 40 && out[23] < 40);
     }
     #[test]
     fn fine_and_glow() {

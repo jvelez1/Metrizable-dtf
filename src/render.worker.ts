@@ -16,7 +16,7 @@ type Task = Request & { normalized?: string; endpoint?: string }
 async function pixels(task: Task, w: number, h: number) {
   if (task.source.type === 'svg') {
     await (ready ??= initWasm(binary(resvg)))
-    const svg = task.normalized!.replace(/<svg\b/, '<svg width="' + w + '" height="' + h + '"')
+    const svg = task.normalized!.replace(/^<[^\s/>]+/, '$& width="' + w + '" height="' + h + '"')
     const r = new Resvg(svg, { font: { loadSystemFonts: false } })
     try {
       if (r.width !== w || r.height !== h) throw Error('svg')
@@ -39,6 +39,8 @@ async function pixels(task: Task, w: number, h: number) {
     imageOrientation: 'from-image',
   })
   try {
+    // A decoder that disagrees about orientation would stretch the artwork.
+    if (bitmap.width !== task.source.width || bitmap.height !== task.source.height) throw Error('png')
     const c = new OffscreenCanvas(w, h)
     const ctx = c.getContext('2d', { willReadFrequently: true, colorSpace: 'srgb' })
     if (!ctx) throw Error('render')

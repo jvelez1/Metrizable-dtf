@@ -5,7 +5,7 @@ const decoder = new TextDecoder('utf-8', { fatal: true })
 const signature = encoder.encode('MDTF1\n')
 
 function dimension(raw: string | null): number {
-  const m = raw?.trim().match(/^([0-9]+(?:\.\d+)?)(mm|cm|in|pt|pc|px)?$/)
+  const m = raw?.trim().match(/^\+?(\d*\.?\d+(?:e[+-]?\d+)?)(mm|cm|in|pt|pc|px)?$/i)
   if (!m) return 0
   const unit: Record<string, number> = {
     mm: 1,
@@ -15,16 +15,37 @@ function dimension(raw: string | null): number {
     pc: 25.4 / 6,
     px: 25.4 / 96,
   }
-  return Number(m[1]) * unit[m[2] || 'px']
+  return Number(m[1]) * unit[m[2]?.toLowerCase() || 'px']
 }
 const supported = new Set(
   'svg g defs path rect circle ellipse line polyline polygon linearGradient radialGradient stop clipPath title desc metadata'.split(
     ' ',
   ),
 )
+function utf8(bytes: Uint8Array) {
+  try {
+    return decoder.decode(bytes)
+  } catch {
+    throw Error('unsupported')
+  }
+}
+// EXIF orientations 5 to 8 turn the image by 90 degrees. The browser applies them on decode.
+function sideways(exif: DataView) {
+  if (exif.byteLength < 8) return false
+  const little = exif.getUint16(0) === 0x4949
+  const start = exif.getUint32(4, little) + 2
+  if (start > exif.byteLength) return false
+  const end = Math.min(exif.byteLength, start + 12 * exif.getUint16(start - 2, little))
+  for (let i = start; i + 12 <= end; i += 12)
+    if (exif.getUint16(i, little) === 0x0112) {
+      const orientation = exif.getUint16(i + 8, little)
+      return orientation >= 5 && orientation <= 8
+    }
+  return false
+}
 export function inspectSvg(bytes: Uint8Array) {
   if (bytes.length > 4_000_000) throw Error('size')
-  const text = decoder.decode(bytes)
+  const text = utf8(bytes)
   if (/<!DOCTYPE|<!ENTITY|<\?xml-stylesheet|<script\b/i.test(text)) throw Error('unsafe')
   const doc = new DOMParser().parseFromString(text, 'image/svg+xml')
   const svg = doc.documentElement
@@ -50,7 +71,7 @@ export function inspectSvg(bytes: Uint8Array) {
       const v = attr.value
       if (
         /^on|^href$|^src$|^base$/i.test(attr.localName) ||
-        /javascript:|data:|file:|@import|\\|\/\*/i.test(v)
+        /javascript:|data:|file:|@import|image-set\(|src\(|\\|\/\*/i.test(v)
       )
         throw Error('unsafe')
       if (/url\s*\(/i.test(v.replace(/url\(\s*['"]?#[\w.-]+['"]?\s*\)/gi, ''))) throw Error('unsafe')
@@ -69,11 +90,12 @@ export function inspectSvg(bytes: Uint8Array) {
   if (b && (b.length !== 4 || !b.every(Number.isFinite) || b[2] <= 0 || b[3] <= 0)) throw Error('svg')
   let mw = dimension(svg.getAttribute('width')),
     mh = dimension(svg.getAttribute('height'))
+  const physical = /(mm|cm|in|pt|pc)\s*$/i.test(svg.getAttribute(mw ? 'width' : 'height') ?? '')
   if (b && mw && !mh) mh = (mw * b[3]) / b[2]
   if (b && mh && !mw) mw = (mh * b[2]) / b[3]
   if (!b && !(mw && mh)) throw Error('svg')
   const notes: string[] = []
-  if (!mw || !(svg.getAttribute('width') ?? '').match(/(?:mm|cm|in|pt|pc)$/)) notes.push('scale')
+  if (!mw || !physical) notes.push('scale')
   if (!b) svg.setAttribute('viewBox', '0 0 ' + (mw * 96) / 25.4 + ' ' + (mh * 96) / 25.4)
   const width = mw || b![2],
     height = mh || b![3]
@@ -92,21 +114,28 @@ export function inspect(name: string, bytes: Uint8Array<ArrayBuffer>): Source {
     if (
       bytes.length < 45 ||
       view.getUint32(8) !== 13 ||
-      decoder.decode(bytes.subarray(12, 16)) !== 'IHDR'
+      String.fromCharCode(...bytes.subarray(12, 16)) !== 'IHDR'
     )
       throw Error('png')
-    const width = view.getUint32(16),
+    let width = view.getUint32(16),
       height = view.getUint32(20)
     if (width * height > 25_000_000 || Math.max(width, height) > 16384) throw Error('size')
     let ppm = 0,
       icc = false,
-      end = false
+      end = false,
+      turned = false,
+      pixels = false
     for (let i = 8; i + 12 <= bytes.length;) {
       const n = view.getUint32(i),
-        id = decoder.decode(bytes.subarray(i + 4, i + 8))
+        id = String.fromCharCode(...bytes.subarray(i + 4, i + 8))
       if (i + 12 + n > bytes.length) throw Error('png')
       if (id === 'acTL') throw Error('unsupported')
-      if (id === 'pHYs' && n === 9 && bytes[i + 16] === 1) ppm = view.getUint32(i + 8)
+      // One millimetre scale applies to both axes, so unequal densities need confirmation.
+      if (id === 'pHYs' && n === 9 && bytes[i + 16] === 1 && view.getUint32(i + 8) === view.getUint32(i + 12))
+        ppm = view.getUint32(i + 8)
+      if (id === 'IDAT') pixels = true
+      // Chromium ignores orientation stored after the pixel data.
+      if (id === 'eXIf' && !pixels) turned = sideways(new DataView(bytes.buffer, bytes.byteOffset + i + 8, n))
       if (id === 'iCCP') icc = true
       if (id === 'IEND') {
         end = true
@@ -115,6 +144,7 @@ export function inspect(name: string, bytes: Uint8Array<ArrayBuffer>): Source {
       i += 12 + n
     }
     if (!end) throw Error('png')
+    if (turned) [width, height] = [height, width]
     const mm = ppm ? (width * 1000) / ppm : (width * 25.4) / 300
     data = { width, height, mm, notes: [...(!ppm ? ['scale'] : []), ...(icc ? ['icc'] : [])] }
   } else {
@@ -124,6 +154,8 @@ export function inspect(name: string, bytes: Uint8Array<ArrayBuffer>): Source {
   const ratio = data.width / data.height
   if (!Number.isFinite(ratio) || ratio < 0.01 || ratio > 100 || data.width <= 0 || data.height <= 0)
     throw Error('size')
+  // load() clamps the initial width to this range.
+  if ((data.mm < 1 || data.mm > 2000) && !data.notes.includes('scale')) data.notes.push('scale')
   return { name, bytes, type: png ? 'png' : 'svg', ...data }
 }
 
