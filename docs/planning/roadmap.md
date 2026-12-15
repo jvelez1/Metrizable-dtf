@@ -6,7 +6,7 @@
 
 ## Current decision
 
-[Post-MVP options and proposed sequence](next.md) explains why a small local MCP workflow is a candidate for early P1. The [local MCP plan](mcp.md) is the current planning track. The [MCP 01 probe](../acceptance/mcp-01.md) passed synthetic connectivity with the original adapter. MCP 01.1 requires a fresh Podman check using rmcp before any work with real data. Later milestones require approval. The relative order of phases below describes dependencies. It does not require waiting for a full garment editor before automation.
+[Post-MVP options and proposed sequence](next.md) explains why a small local MCP workflow is a candidate for early P1. The [local MCP plan](mcp.md) is the current planning track. The [MCP 01 probe](../acceptance/mcp-01.md) passed synthetic connectivity with rmcp in Podman. A rebuild from the reviewed lockfile and shutdown checks remain pending. Later milestones require approval. The relative order of phases below describes dependencies. It does not require waiting for a full garment editor before automation.
 
 ## Critical path
 

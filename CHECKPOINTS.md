@@ -96,7 +96,7 @@ A confirmed size is saved in the project. Since #25 confirming is an undo step, 
 
 ## Later decisions
 
-[Resume here](docs/planning/next.md) for the real-artwork review, shared Rust commands and local MCP proposal, and the Effects Studio visual study. The first [MCP 01 probe](docs/acceptance/mcp-01.md) passed synthetic client checks. MCP 01.1 replaces the adapter with rmcp. Verify the new image and commit its reviewed lockfile before merging. Stop before connecting a real tab.
+[Resume here](docs/planning/next.md) for the real-artwork review, shared Rust commands and local MCP proposal, and the Effects Studio visual study. The [MCP 01.1 probe](docs/acceptance/mcp-01.md) passed the synthetic Podman checks with rmcp. The lockfile is in this branch. Repeat ./mcp/verify.sh for the locked rebuild and lifecycle checks before merge. Stop before connecting a real tab.
 
 The [full product plan](PLAN.md) preserves the wider scope. Its [platform phases](docs/planning/roadmap.md) use separate numbering from the checkpoints above.
 

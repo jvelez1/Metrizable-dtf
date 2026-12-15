@@ -2,14 +2,16 @@ FROM docker.io/library/rust:1.100.1-bookworm AS build
 WORKDIR /build
 COPY Cargo.toml Cargo.lock ./
 COPY engine/src/lib.rs engine/src/lib.rs
-# build.sh supplies only the manifest, optional bootstrap lock, license and probe.
-COPY mcp/ mcp/
+COPY mcp/Cargo.toml mcp/Cargo.lock mcp/
+COPY mcp/src/main.rs mcp/src/main.rs
 WORKDIR /build/mcp
-RUN if [ ! -f Cargo.lock ]; then cargo generate-lockfile; fi && cargo fetch --locked
+RUN cargo fetch --locked
+RUN cargo tree --locked --offline --target all --prefix none --format '{p} | {l}' > /build/dependencies.txt
 RUN cargo build --offline --locked --release -j 2
 
 FROM docker.io/library/debian:bookworm-slim
 COPY --from=build /build/mcp/target/release/romy-dtf-mcp-probe /usr/local/bin/romy-dtf-mcp-probe
+COPY --from=build /build/dependencies.txt /usr/share/doc/romy-dtf-mcp-probe/dependencies.txt
 COPY --from=build /build/mcp/Cargo.lock /usr/share/doc/romy-dtf-mcp-probe/Cargo.lock
 COPY mcp/rmcp-LICENSE.txt /usr/share/doc/romy-dtf-mcp-probe/rmcp-LICENSE.txt
 USER 10001:10001
