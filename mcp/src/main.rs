@@ -1,4 +1,5 @@
 //! Isolated synthetic probe. Only rmcp handles protocol messages and framing.
+mod live;
 use rmcp::{
     model::{
         CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
@@ -99,6 +100,20 @@ impl ServerHandler for Probe {
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (read, write) = stdio_pipes();
     let transport = AsyncRwTransport::new_server(read, write).with_max_line_length(MAX_LINE_BYTES);
+    if std::env::args().nth(1).as_deref() == Some("editor") {
+        use std::io::Read;
+        let mut bytes = [0u8; 32];
+        std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+        let key = bytes.iter().map(|b| format!("{b:02x}")).collect();
+        let server = live::Live(key)
+            .serve(transport)
+            .await
+            .map_err(|_| std::io::Error::other("MCP initialization failed"))?;
+        if let QuitReason::JoinError(error) = server.waiting().await? {
+            return Err(error.into());
+        }
+        return Ok(());
+    }
     let server = Probe
         .serve(transport)
         .await

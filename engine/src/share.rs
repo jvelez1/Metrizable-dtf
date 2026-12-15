@@ -1,0 +1,377 @@
+//! A single short-lived, explicitly paired tab. Never load current.mdtf for a read.
+use super::{error, Reply};
+use std::io::Read;
+use std::time::{Duration, Instant};
+
+const PAIR: Duration = Duration::from_secs(120);
+const SESSION: Duration = Duration::from_secs(900);
+const LEASE: Duration = Duration::from_secs(15);
+pub const LIMIT: usize = 2048;
+
+pub fn hex(s: &str, len: usize) -> bool {
+    s.len() == len && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn random(bytes: usize) -> Result<String, u16> {
+    let mut buf = vec![0; bytes];
+    std::fs::File::open("/dev/urandom")
+        .and_then(|mut f| f.read_exact(&mut buf))
+        .map_err(|_| 503u16)?;
+    Ok(buf.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+fn ok(data: String) -> Reply {
+    (200, "text/plain", data.into_bytes())
+}
+
+fn invalid(code: &str) -> Reply {
+    (409, "text/plain", code.as_bytes().to_vec())
+}
+
+#[derive(Debug, PartialEq)]
+struct Snapshot {
+    seq: u64,
+    revision: u64,
+    sample: bool,
+    source: u32,
+    save: u32,
+    render: u32,
+    warnings: u32,
+    // micrometres, ppi, lpi, angle, flags, tolerance, RGB, reduction, shape
+    settings: [u32; 10],
+}
+
+const CODES: [&str; 12] = [
+    "confirm_width",
+    "icc",
+    "low_output_ppi",
+    "low_source_ppi",
+    "sheet_size",
+    "empty",
+    "no_clear_pixels",
+    "partial_or_screen",
+    "aligned_screen",
+    "size",
+    "lpi",
+    "render",
+];
+fn parse(text: &str) -> Option<Snapshot> {
+    let mut parts = text.split(' ');
+    let seq = parts.next()?.parse().ok()?;
+    let revision = parts.next()?.parse().ok()?;
+    let values: Vec<u32> = parts.map(str::parse).collect::<Result<_, _>>().ok()?;
+    let [sample, source, save, render, warnings, rest @ ..] = values.as_slice() else {
+        return None;
+    };
+    let settings: [u32; 10] = rest.try_into().ok()?;
+    let [w, h, ppi, lpi, angle, flags, tolerance, rgb, reduction, shape] = settings;
+    if seq == 0
+        || *sample > 1
+        || *source > 16384
+        || *save > 2
+        || *render > 3
+        || *warnings >= 1 << CODES.len()
+        || !(1000..=2_000_000).contains(&w)
+        || h == 0
+        || h > 200_000_000
+        || !(72..=1200).contains(&ppi)
+        || !(1..=200).contains(&lpi)
+        || angle > 180
+        || flags > 127
+        || tolerance > 100
+        || rgb > 0xffffff
+        || reduction > 100
+        || shape > 6
+    {
+        return None;
+    }
+    Some(Snapshot {
+        seq,
+        revision,
+        sample: *sample != 0,
+        source: *source,
+        save: *save,
+        render: *render,
+        warnings: *warnings,
+        settings,
+    })
+}
+
+impl Snapshot {
+    fn json(&self, id: &str, age: u128, op: &str) -> String {
+        let [w, h, ppi, lpi, angle, flags, tolerance, rgb, reduction, shape] = self.settings;
+        let width = w as f64 / 1000.;
+        let height = h as f64 / 1000.;
+        let png = self.source != 0;
+        let kind = if png { "png" } else { "svg" };
+        let save = ["sample", "saved", "pending"][self.save as usize];
+        let render = ["pending", "draft", "exact", "failed"][self.render as usize];
+        let base = format!(
+            r#""documentId":"{id}","sequence":"{}","revision":"{}","ageMs":{age},"render":"{render}","save":"{save}""#,
+            self.seq, self.revision
+        );
+        let mut warnings = self.warnings;
+        let output = match romy_dtf::plan(w, h, ppi, lpi, flags & 8 != 0) {
+            Ok(p) => format!(r#""widthPx":{},"heightPx":{}"#, p.width, p.height),
+            Err(code) => {
+                warnings |= if code == 2 { 1 << 10 } else { 1 << 9 };
+                r#""widthPx":null,"heightPx":null"#.into()
+            }
+        };
+        let source = if png {
+            format!(
+                r#","effectiveSourcePpi":{:.2}"#,
+                self.source as f64 * 25.4 / width
+            )
+        } else {
+            String::new()
+        };
+        let size = format!(r#""widthMm":{width},"heightMm":{height},"ppi":{ppi},{output}{source}"#);
+        let screen = flags & 8 != 0;
+        let pattern = [
+            "circle",
+            "square",
+            "diamond",
+            "rhombus",
+            "ellipse",
+            "lines",
+            "crosshatch",
+        ][shape as usize];
+        let details = match op {
+            "state" => format!(
+                r##""sample":{},"source":"{kind}","settings":{{"width":{width},"ppi":{ppi},"lpi":{lpi},"angle":{angle},"reduction":{reduction},"shape":"{pattern}","black":{},"white":{},"custom":{},"color":"#{rgb:06x}","tolerance":{tolerance},"screen":{screen},"fine":{},"glow":{},"smooth":{}}}"##,
+                self.sample,
+                flags & 1 != 0,
+                flags & 2 != 0,
+                flags & 4 != 0,
+                flags & 16 != 0,
+                flags & 32 != 0,
+                flags & 64 != 0
+            ),
+            "measure" if screen => {
+                format!(r#"{size},"lpi":{lpi},"angle":{angle},"shape":"{pattern}""#)
+            }
+            "measure" => size,
+            _ => {
+                let issues = CODES
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| warnings & (1 << i) != 0)
+                    .map(|(i, c)| {
+                        let level = if i >= 9 || (i == 5 && self.render == 2) {
+                            "error"
+                        } else {
+                            "warning"
+                        };
+                        format!(r#"{{"code":"{c}","severity":"{level}"}}"#)
+                    })
+                    .collect::<Vec<_>>()
+                    .join(",");
+                format!(
+                    r#"{size},"profile":"dtf-reference","supplierVerified":false,"pixelChecksPending":{},"issues":[{issues}]"#,
+                    self.render != 2
+                )
+            }
+        };
+        format!("{{{base},{details}}}")
+    }
+}
+
+struct Link {
+    owner: String,
+    id: String,
+    key: String,
+    code: String,
+    expires: Instant,
+    updated: Instant,
+    snapshot: Option<Snapshot>,
+}
+#[derive(Default)]
+pub struct Bridge(Option<Link>);
+
+impl Bridge {
+    pub fn handle(
+        &mut self,
+        editor: bool,
+        key: &str,
+        op: &str,
+        body: &[u8],
+        revision: u64,
+        now: Instant,
+    ) -> Reply {
+        let Ok(input) = std::str::from_utf8(body) else {
+            return error(422);
+        };
+        if !hex(key, 64) {
+            return error(401);
+        }
+        if self
+            .0
+            .as_ref()
+            .is_some_and(|s| now >= s.expires || now.duration_since(s.updated) >= LEASE)
+        {
+            self.0 = None;
+        }
+        if editor && op == "open" && input.is_empty() {
+            if self.0.is_some() {
+                return invalid("in_use");
+            }
+            let (Ok(id), Ok(code)) = (random(16), random(4)) else {
+                return error(503);
+            };
+            self.0 = Some(Link {
+                owner: key.into(),
+                id,
+                key: String::new(),
+                code,
+                expires: now + PAIR,
+                updated: now,
+                snapshot: None,
+            });
+            return ok("waiting".into());
+        }
+        let Some(link) = &mut self.0 else {
+            return invalid("not_shared");
+        };
+        if editor {
+            if key != link.owner {
+                return error(403);
+            }
+            if op == "stop" {
+                self.0 = None;
+                return ok("stopped".into());
+            }
+            if op == "poll" && link.snapshot.is_none() {
+                link.updated = now;
+                return ok(if link.key.is_empty() {
+                    "waiting".into()
+                } else {
+                    link.code.clone()
+                });
+            }
+            if link.key.is_empty() {
+                return error(403);
+            }
+            let data = match op {
+                "grant" if link.snapshot.is_none() => {
+                    let Some((code, data)) = input.split_once(' ') else {
+                        return error(422);
+                    };
+                    if code != link.code {
+                        return error(403);
+                    }
+                    data
+                }
+                "sync" if link.snapshot.is_some() => input,
+                _ => return error(403),
+            };
+            let Some(snapshot) = parse(data) else {
+                return error(422);
+            };
+            if snapshot.revision != revision {
+                return invalid("conflict");
+            }
+            if let Some(old) = &link.snapshot {
+                if snapshot.seq < old.seq
+                    || (snapshot.seq == old.seq && snapshot.settings != old.settings)
+                {
+                    return invalid("stale");
+                }
+            } else {
+                link.expires = now + SESSION;
+            }
+            link.snapshot = Some(snapshot);
+            link.updated = now;
+            return ok("active".into());
+        }
+        if op == "connect" && input.is_empty() && link.snapshot.is_none() {
+            if !link.key.is_empty() && link.key != key {
+                return invalid("in_use");
+            }
+            link.key = key.to_owned();
+            return ok(format!(
+                r#"{{"compare":"{}","status":"approve_in_editor"}}"#,
+                link.code
+            ));
+        }
+        if link.key != key {
+            return error(403);
+        }
+        let Some(snapshot) = &link.snapshot else {
+            return invalid("approval_required");
+        };
+        if snapshot.revision != revision {
+            return invalid("conflict");
+        }
+        if op != "state" && input != format!("{} {} {}", link.id, snapshot.seq, snapshot.revision) {
+            return invalid("stale");
+        }
+        if !matches!(op, "state" | "measure" | "preflight") {
+            return error(404);
+        }
+        ok(snapshot.json(&link.id, now.duration_since(link.updated).as_millis(), op))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const SNAP: &str = "1 42 1 0 0 1 0 254000 127000 300 35 22 8 18 123456 35 0";
+    fn setup() -> (Bridge, Instant, String, String, String) {
+        let mut b = Bridge::default();
+        let now = Instant::now();
+        let a = "a".repeat(64);
+        let c = "c".repeat(64);
+        let call = |b: &mut Bridge, e: bool, k: &str, o: &str, d: &str| {
+            b.handle(e, k, o, d.as_bytes(), 42, now)
+        };
+        assert_eq!(call(&mut b, false, &c, "connect", "").0, 409);
+        assert_eq!(call(&mut b, true, &a, "open", "").0, 200);
+        assert_eq!(call(&mut b, false, &c, "connect", "").0, 200);
+        assert_eq!(call(&mut b, false, &c, "state", "").0, 409);
+        assert_eq!(call(&mut b, true, &"f".repeat(64), "poll", "").0, 403);
+        let code = String::from_utf8(call(&mut b, true, &a, "poll", "").2).unwrap();
+        assert_eq!(
+            call(&mut b, true, &a, "grant", &format!("{code} {SNAP}")).0,
+            200
+        );
+        let id = b.0.as_ref().unwrap().id.clone();
+        (b, now, a, c, format!("{id} 1 42"))
+    }
+    #[test]
+    fn read_scope_and_expiry() {
+        let (mut b, now, a, c, base) = setup();
+        let result =
+            String::from_utf8(b.handle(false, &c, "measure", base.as_bytes(), 42, now).2).unwrap();
+        assert!(result.contains("\"widthPx\":3000,\"heightPx\":1500"));
+        assert!(!result.contains("effectiveSourcePpi") && !result.contains(&a));
+        assert_eq!(b.handle(false, &a, "state", b"", 42, now).0, 403);
+        assert_eq!(b.handle(false, &c, "state", b"", 43, now).0, 409);
+        assert_eq!(b.handle(false, &c, "measure", b"old", 42, now).0, 409);
+        assert_eq!(
+            b.handle(
+                true,
+                &a,
+                "sync",
+                SNAP.replace("254000", "123000").as_bytes(),
+                42,
+                now
+            )
+            .0,
+            409
+        );
+        assert_eq!(b.handle(false, &c, "state", b"", 42, now + LEASE).0, 409);
+    }
+    #[test]
+    fn update_and_revoke() {
+        let (mut b, now, a, c, base) = setup();
+        let next = SNAP.replacen("1 42 1 0", "2 43 0 2000", 1);
+        assert_eq!(b.handle(true, &a, "sync", next.as_bytes(), 43, now).0, 200);
+        assert_eq!(
+            b.handle(false, &c, "measure", base.as_bytes(), 43, now).0,
+            409
+        );
+        assert_eq!(b.handle(true, &a, "stop", b"", 43, now).0, 200);
+        assert_eq!(b.handle(false, &c, "state", b"", 43, now).0, 409);
+    }
+}

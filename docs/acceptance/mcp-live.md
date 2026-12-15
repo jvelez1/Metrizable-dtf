@@ -1,0 +1,11 @@
+# MCP 02–07 · rama de integración
+
+Base `44a9171`. No altera la instalación activa ni registra clientes. Se conserva la prueba aislada de MCP 01.
+
+## 02 · Consultas
+
+El editor servido por Podman ofrece MCP en la barra superior. Abre la vinculación, pide al cliente que ejecute `session_pair`, compara el código y confirma las medidas. El adaptador de [editor.sh](../../mcp/editor.sh) usa el espacio de red del editor y solo llama a 127.0.0.1:8080. Ningún volumen ni clave del editor se monta en él. La red compartida no impide otras conexiones por sí misma. Usa un cliente de confianza.
+
+Una sola pestaña y cliente a la vez. La ventana de vinculación dura dos minutos. El permiso dura quince minutos y caduca tras quince segundos sin publicaciones. Cambiar de diseño o cerrar la pestaña invalida el permiso. Cada consulta trae antigüedad y revisión. `geometry_measure` y `preflight_run` requieren los tres identificadores de `document_state`. Una revisión distinta del archivo local bloquea la consulta.
+
+Pruebas locales de Rust y TypeScript con datos sintéticos, incluyendo actualizaciones, revocación, expiración, otra pestaña, conflictos y reducción de datos. Verificación de Svelte sin errores. La ejecución de la nueva imagen con rmcp y clientes reales sigue pendiente en Podman.

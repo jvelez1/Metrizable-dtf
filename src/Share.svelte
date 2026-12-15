@@ -1,0 +1,173 @@
+<script lang="ts">
+  import { onDestroy } from 'svelte'
+  import { PlugZap } from '@lucide/svelte'
+  import { exchange, nonce, snapshot, type Shared } from './share'
+  export let state: Shared
+  export let lang: string
+  export let blocked: boolean
+  let panel: HTMLDialogElement
+  let key = '',
+    code = '',
+    problem = '',
+    active = false,
+    waiting = false,
+    owner = state.doc.source
+  let timer: ReturnType<typeof setTimeout>
+  let until = 0
+  $: tr = (en: string, es: string) => (lang === 'es' ? es : en)
+  $: if (key && (owner !== state.doc.source || blocked)) stop('conflict')
+  function stop(reason = '') {
+    const old = key
+    clearTimeout(timer)
+    key = code = ''
+    waiting = active = false
+    problem = reason
+    if (old) void exchange(old, 'stop').catch(() => {})
+  }
+  onDestroy(() => stop())
+  async function step(op: string) {
+    if (waiting) return
+    if (op === 'open') {
+      problem = ''
+      owner = state.doc.source
+      key = nonce()
+    }
+    const session = key
+    if (!session) return
+    clearTimeout(timer)
+    waiting = true
+    try {
+      const body = op === 'grant' ? code + ' ' + snapshot(state) : op === 'sync' ? snapshot(state) : ''
+      const reply = await exchange(session, op, body)
+      if (session !== key) {
+        if (op === 'open') void exchange(session, 'stop').catch(() => {})
+        return
+      }
+      if (reply === 'active') {
+        if (!active) {
+          until = Date.now() + 900000
+          active = true
+          panel.close()
+        }
+      } else if (reply !== 'waiting') code = reply
+      timer = setTimeout(() => step(active ? 'sync' : 'poll'), 1000)
+    } catch (e) {
+      if (session === key) stop((e as Error).message)
+    } finally {
+      if (session === key) waiting = false
+    }
+  }
+</script>
+
+<svelte:window on:pagehide={() => stop()} />
+<button
+  class="outline mcp"
+  class:live={active}
+  class:lost={problem}
+  on:click={() => panel.showModal()}
+  title={tr('Share this tab', 'Compartir esta pestaña')}
+>
+  <PlugZap /> MCP{active ? ' · ON' : problem ? ' !' : ''}
+</button>
+<dialog
+  bind:this={panel}
+  aria-labelledby="share-heading"
+  on:close={() => {
+    if (!active) stop()
+  }}
+>
+  <h3 id="share-heading">{tr('Share this tab', 'Compartir esta pestaña')} · MCP</h3>
+  <p>
+    {tr(
+      'The paired client can read measurements, settings and print checks for 15 minutes. It may send them to its AI provider.',
+      'El cliente vinculado podrá leer medidas, ajustes y verificaciones durante 15 minutos. Podría enviarlos a su proveedor de IA.',
+    )}
+  </p>
+  <p>
+    {tr(
+      'No file names, artwork or history. Opening another design ends the session.',
+      'Se excluyen los nombres, el diseño y el historial. Abrir otro diseño cierra la sesión.',
+    )}
+  </p>
+  <div class="summary" role="status">
+    {#if active}
+      <strong>
+        {tr('Connected until', 'Conectado hasta')}
+        {new Date(until).toLocaleTimeString()} · {code}
+      </strong>
+    {:else if problem || blocked}
+      {problem === 'in_use'
+        ? tr('Another tab or client is pairing. Stop it first.', 'Hay otra conexión. Ciérrala primero.')
+        : tr(
+            'Sharing stopped. Check the connection and saved revision.',
+            'Conexión detenida. Revisa la conexión y la versión guardada.',
+          )}
+    {:else if code}
+      {tr(
+        'Compare this code with your client. Only approve a match.',
+        'Compara el código con el de tu cliente. Acepta solo si coincide.',
+      )}
+      <strong class="code">{code}</strong>
+    {:else if key}
+      {tr(
+        'Ask your client to run session_pair within two minutes.',
+        'Pide a tu cliente que ejecute session_pair en los próximos dos minutos.',
+      )}
+    {:else}
+      {tr(
+        'Start here, then run session_pair from the client you trust.',
+        'Empieza aquí y ejecuta session_pair desde tu cliente de confianza.',
+      )}
+    {/if}
+  </div>
+  <div class="actions">
+    <button on:click={() => panel.close()}>
+      {active ? tr('Close', 'Cerrar') : tr('Cancel', 'Cancelar')}
+    </button>
+    {#if active}
+      <button
+        class="outline"
+        on:click={() => {
+          stop()
+          panel.close()
+        }}
+      >
+        {tr('Stop sharing', 'Dejar de compartir')}
+      </button>
+    {:else if !key}
+      <button class="primary" disabled={blocked || waiting} on:click={() => step('open')}>
+        {tr('Start pairing', 'Iniciar vinculación')}
+      </button>
+    {:else if code}
+      <button class="primary" disabled={waiting || blocked} on:click={() => step('grant')}>
+        {tr('Share measurements', 'Compartir medidas')}
+      </button>
+    {/if}
+  </div>
+</dialog>
+
+<style>
+  .mcp.live,
+  .code {
+    color: var(--accent);
+    border-color: var(--accent);
+  }
+  .code {
+    font: 600 24px monospace;
+    letter-spacing: 0.14em;
+  }
+  .mcp.lost {
+    color: #ffd69c;
+  }
+  dialog {
+    width: 420px;
+    line-height: 1.55;
+  }
+  @media (max-width: 760px) {
+    .mcp {
+      padding: 0 4px;
+      gap: 3px;
+      font-size: 11px;
+    }
+  }
+</style>

@@ -4,6 +4,7 @@ import type { DocumentState } from './model'
 export const hosted = location.protocol !== 'file:'
 export const endpoint = hosted ? location.origin : ''
 let revision: bigint | undefined
+export const currentRevision = () => revision?.toString() ?? ''
 // One acknowledged version and at most one write whose outcome is unknown.
 let known = ''
 let uncertain: string | undefined

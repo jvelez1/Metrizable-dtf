@@ -32,6 +32,8 @@
     Layers,
     Ruler,
   } from '@lucide/svelte'
+  import Share from './Share.svelte'
+  import { checks, messages } from './share'
   import Field from './Field.svelte'
   import Slider from './Slider.svelte'
   import {
@@ -123,7 +125,7 @@
   // Document resolution of an SVG without a print size. 0 is not chosen yet, -1 uses the other field.
   let density = 0,
     other = 150
-  const inferred = 'Confirm print width. Source size was inferred.'
+  const inferred = messages[0]
   const choices = ['Original', 'Split', 'Processed']
   const backgrounds = ['Transparent', 'Ink', 'Paper']
   $: ratio = doc ? doc.source.width / doc.source.height : 1
@@ -137,7 +139,7 @@
   $: top = (sh - height) / 2 + panY - 13
   $: pxScale = result ? (width * devicePixelRatio) / result.tw : 1
   $: ppi = doc?.source.type === 'png' ? (doc.source.width * 25.4) / settings.width : Infinity
-  $: warnings = alerts(doc, settings, result, ppi, mmH)
+  $: warnings = checks(doc, settings, result).map((i) => messages[i])
   $: controls = doc && !loading && !busy && !error && result && !exporting
   $: edited = doc && doc.cursor > 0
   $: exact = result && result.w === result.tw && result.h === result.th
@@ -150,31 +152,6 @@
   $: markers = Array.from({ length: 11 }, (_, i) => i / 10)
   $: if (lang) document.documentElement.lang = lang
 
-  function alerts(
-    d: DocumentState | undefined,
-    s: Settings,
-    r: Outputs | undefined,
-    quality: number,
-    h: number,
-  ) {
-    const warnings: string[] = []
-    if (d && unconfirmed(d)) warnings.push(inferred)
-    if (d?.source.notes.includes('icc'))
-      warnings.push('Embedded profile detected. Browser conversion to sRGB is unverified.')
-    if (s.ppi < 300) warnings.push('Export resolution is below the 300 ppi reference.')
-    if (quality < 299.95)
-      warnings.push('Source resolution below 300 ppi. Enlarging cannot recover detail.')
-    if (s.width > 560 || h > 1000)
-      warnings.push('Larger than a 560 × 1,000 mm sheet in this orientation.')
-    if (r?.visible === 0) warnings.push('No ink left')
-    if (r && r.visible === r.w * r.h) warnings.push('No clear pixels detected. Check the background.')
-    if (r && (r.partial > 0 || s.screen))
-      warnings.push('Check partial opacity and screened gaps with your supplier.')
-    // With up to 6 samples per cell, aligned cells miss the requested tone by 5 to 24 points.
-    if (s.screen && s.shape && s.angle % 90 === 0 && s.ppi / s.lpi <= 6)
-      warnings.push('This shape shifts tones at 0° and 90° with this frequency. Try 22°.')
-    return warnings
-  }
   function toast(text: string) {
     clearTimeout(toastTimer)
     notice = text
@@ -558,7 +535,7 @@
       command = mod && ['s', 'o', 'e'].includes(k)
     // Otherwise the browser saves or opens a web page instead of the project.
     if (command) e.preventDefault()
-    if (modal?.open) return
+    if (document.querySelector('dialog[open]')) return
     if (e.target instanceof HTMLInputElement && e.target.type === 'text') {
       if (!command) return
       e.target.blur() // Commit the typed value first.
@@ -659,6 +636,11 @@
   </div>
   <div class="grow"></div>
   <div class="bar">
+    {#if hosted && doc && !initial}
+      {#key doc.source}
+        <Share {lang} blocked={!!problem} state={{doc, sample: sampleActive, result, busy: busy || loading, error, pending: status === 'Saving…' || status === 'Unsaved changes', seq: saveSeq+1}}/>
+      {/key}
+    {/if}
     <button class="language" on:click={language} title={t('Language')}>
       <Globe />{lang.toUpperCase()}
     </button>
