@@ -55,6 +55,13 @@ test('portable project round trips original bytes, undo cursor and redo branch, 
   assert.equal(doc.snapshots.length, 100)
   bytes[21] ^= 3
   await assert.rejects(load('sample.mdtf', bytes), /damaged/)
+  bytes[0] ^= 1
+  await assert.rejects(load('sample.mdtf', bytes), /project/)
+  await assert.rejects(load('sample.mdtf', new Uint8Array()), /project/)
+  // A valid checksum does not make the settings valid.
+  const invalid = { ...again, snapshots: [{ ...base, lpi: 999 }], cursor: 0 }
+  const sealed = new Uint8Array(await (await pack(invalid)).arrayBuffer())
+  await assert.rejects(load('sample.mdtf', sealed), /project/)
 })
 test('PNG header physics, malformed streams and oversize inputs', () => {
   const b = png(new Uint8ClampedArray(400 * 2 * 4), 400, 2, 10000)

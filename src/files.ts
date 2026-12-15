@@ -171,8 +171,12 @@ export async function pack(doc: DocumentState) {
   return new Blob([body, digest], { type: 'application/octet-stream' })
 }
 
+export const isProject = (bytes: Uint8Array) => signature.every((v, i) => v === bytes[i])
+
 export async function load(name: string, bytes: Uint8Array<ArrayBuffer>): Promise<DocumentState> {
-  if (!signature.every((v, i) => v === bytes[i])) {
+  if (!isProject(bytes)) {
+    // Damage to the first bytes must not be reported as an artwork problem.
+    if (/\.mdtf$/i.test(name)) throw Error('project')
     const source = inspect(name, bytes)
     const width = Math.max(1, Math.min(2000, Math.round(source.mm * 1000) / 1000))
     return { source, snapshots: [{ ...base, width }], cursor: 0 }
@@ -182,16 +186,23 @@ export async function load(name: string, bytes: Uint8Array<ArrayBuffer>): Promis
   if (!digest.every((x, i) => bytes[bytes.length - 32 + i] === x)) throw Error('damaged')
   const n = new DataView(bytes.buffer, bytes.byteOffset).getUint32(6)
   if (n > 128000 || n + 42 >= bytes.length) throw Error('project')
-  const meta = JSON.parse(decoder.decode(bytes.subarray(10, 10 + n)))
+  let meta: { name: string; snapshots: Settings[]; cursor: number }
+  try {
+    meta = JSON.parse(decoder.decode(bytes.subarray(10, 10 + n)))
+    meta.snapshots = meta.snapshots.map(check)
+  } catch {
+    throw Error('project')
+  }
+  const { snapshots } = meta
   if (
-    !Array.isArray(meta?.snapshots) ||
-    meta.snapshots.length > 100 ||
+    typeof meta.name !== 'string' ||
+    !Array.isArray(snapshots) ||
+    snapshots.length > 100 ||
     !Number.isInteger(meta.cursor) ||
     meta.cursor < 0 ||
-    meta.cursor >= meta.snapshots.length
+    meta.cursor >= snapshots.length
   )
     throw Error('project')
-  const snapshots: Settings[] = meta.snapshots.map(check)
   return { source: inspect(meta.name, bytes.slice(10 + n, -32)), snapshots, cursor: meta.cursor }
 }
 

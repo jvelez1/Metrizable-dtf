@@ -36,7 +36,7 @@
   import Slider from './Slider.svelte'
   import { base, advance, heightMM, stem } from './model'
   import type { Settings, DocumentState, Outputs } from './model'
-  import { inspectSvg, load, pack, download } from './files'
+  import { inspectSvg, isProject, load, pack, download } from './files'
   import { translate, issue } from './strings'
   import { endpoint, hosted, token, restore, persist } from './service'
   import Worker from './render.worker?worker&inline'
@@ -56,6 +56,7 @@
   type Candidate = {
     document: DocumentState
     normalized?: string
+    saved: boolean
     preview: Outputs | { blocked: string }
   }
   let pending: Candidate | undefined
@@ -216,7 +217,9 @@
       error = ''
       paint(candidate.preview)
     }
-    saveLater()
+    // A project just read from disk has nothing to save until it is edited.
+    if (candidate.saved && !hosted) status = ''
+    else saveLater()
   }
 
   function normalize(d: DocumentState) {
@@ -242,7 +245,8 @@
     }
     try {
       if (f.size > 36 * 1024 * 1024) throw Error('size')
-      const d = await load(f.name, new Uint8Array(await f.arrayBuffer()))
+      const bytes = new Uint8Array(await f.arrayBuffer())
+      const d = await load(f.name, bytes)
       if (seq !== loadingSeq) return
       const svg = normalize(d)
       const worker = (importing = new Worker())
@@ -251,7 +255,12 @@
         if (seq !== loadingSeq) return
         if ('error' in data && data.error) return fail(data.error)
         finish()
-        const candidate = { document: d, normalized: svg, preview: data }
+        const candidate = {
+          document: d,
+          normalized: svg,
+          saved: isProject(bytes),
+          preview: data,
+        }
         if (doc && (!sampleActive || doc.snapshots.length > 1)) {
           pending = candidate
           modalKind = 'replace'
@@ -430,7 +439,7 @@
     }, wait)
   }
   function review() {
-    if (!controls) return
+    if (!controls || busy) return
     revisionAtReview = ticket
     modalKind = 'export'
     modal.showModal()
@@ -480,9 +489,16 @@
     }
   }
   function keys(e: KeyboardEvent) {
-    if (modal?.open || (e.target instanceof HTMLInputElement && e.target.type !== 'range')) return
     const mod = e.metaKey || e.ctrlKey,
-      k = e.key.toLowerCase()
+      k = e.key.toLowerCase(),
+      command = mod && ['s', 'o', 'e'].includes(k)
+    // Otherwise the browser saves or opens a web page instead of the project.
+    if (command) e.preventDefault()
+    if (modal?.open) return
+    if (e.target instanceof HTMLInputElement && e.target.type === 'text') {
+      if (!command) return
+      e.target.blur() // Commit the typed value first.
+    }
     if (mod && ['z', 'y', 's', 'o', 'e'].includes(k)) {
       e.preventDefault()
       if (k === 's') save()
