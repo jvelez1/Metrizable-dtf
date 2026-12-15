@@ -96,6 +96,8 @@ A confirmed size is saved in the project. Since #25 confirming is an undo step, 
 
 ## Later decisions
 
+[Resume here](docs/planning/next.md) for the real-artwork review, shared Rust commands and local MCP proposal, and the Effects Studio visual study. No next feature is selected.
+
 The [full product plan](PLAN.md) preserves the wider scope. Its [platform phases](docs/planning/roadmap.md) use separate numbering from the checkpoints above.
 
 Choose only after reviewing the core workflow. Candidate features include saved processing presets, garment placement, gang sheets, batch exports and local MCP. Their order is undecided. No development is scheduled automatically.

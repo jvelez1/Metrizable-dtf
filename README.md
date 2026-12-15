@@ -4,7 +4,7 @@ A local editor for preparing one artwork file at a time for an external DTF supp
 
 ## Project plan
 
-The [product and engineering plan](PLAN.md) links the scope, research, architecture, production rules and phased roadmap. For the next approved task, consult the [checkpoint list](CHECKPOINTS.md). The public repository excludes editable user projects and Podman data. Keep separate private backups.
+The [product and engineering plan](PLAN.md) links the scope, research, architecture, production rules and phased roadmap. See the [checkpoint list](CHECKPOINTS.md) for evidence and the [post-MVP options](docs/planning/next.md) to resume planning. The public repository excludes editable user projects and Podman data. Keep separate private backups.
 
 ## Try the current build
 

@@ -26,7 +26,36 @@ Priorities indicate sequencing. Each row is a family of candidate styles. Select
 | P2 | Local edits and variants | Editable object or region masks, protection masks for text, named recipe variants and batch application once the corresponding document and job features exist. |
 | P3 | Optional preview research | More realistic lighting or fabric previews must remain separate from the fixed exported image. |
 
-## First deliverable after MVP approval
+## From one supplied image to a set of looks
+
+**Design proposal, pending selection.** See the [post-MVP decision record](next.md). A user supplies one local image. Keep the original untouched and derive previews and editable variants from it. The user can choose the look visually or request the same operation through MCP when available.
+
+1. Inspect physical size, pixel density where relevant, alpha, dominant colors, visible bounds and potentially fragile detail. Explain inferred measurements and ask which region to change when ambiguous. A black logo and a black background require different treatment.
+2. Show thumbnails rendered from the actual artwork. Include Original, Gold, Silver, Chrome and Vintage as each becomes available. Show progress, discard stale thumbnails and reserve production resolution for inspection. Keep the original, split view and light, dark and transparent backgrounds available.
+3. Choose a preset, adjust the effect, reset it or save a reusable recipe. A possible Polished Gold inspector starts with intensity, direction and highlight placement. Later shading experiments could add reflectivity, bevel width in mm, texture and edge protection. Display only controls that change the render. Example values such as 80% intensity, 45° light and 1.2 mm bevel are exploration targets, without production validation.
+4. Save an editable version, compare variants, check the exact output and preflight each result before exporting one transparent PNG per selected variant. Preserve the source and keep variant names distinct. The browser and MCP must refer to the same reviewed revision.
+
+| Source | Proposed selection and rendering | Failure to prevent |
+|---|---|---|
+| Solid black lion logo on transparency | Use the alpha silhouette, internal holes and directional bands. Leave black knockout disabled. | A luminance-only gradient gives one flat color. Removing black can erase the entire design. |
+| Shaded logo or photograph | Offer luminance mapping or an explicit mask. Preview the selected region and keep the rest unchanged. | A broad color tolerance can change skin, shadows or unrelated objects. A photo may need manual masking. |
+| White skull, red lettering, yellow crown and black background | Select original colors or regions before styling. Preview Silver on the skull, Neon Red on lettering, Gold on the crown and knockout on the background. | Preserve black internal detail. Require region masks when the same color has multiple roles. This example needs later selective editing. |
+
+**Visual study before development.** With permission, use one representative image to compare Original, Gold, Chrome, Silver, Vintage, Neon and simulated Embroidery. Record silhouette fidelity, legibility, transparency, edge halos, small detail, differences over light and dark backgrounds and the preferred highlight or texture treatment. Label AI-generated concepts as references. They cannot establish Rust rendering quality, printable detail or physical color accuracy. Keep private designs and references out of the public repository.
+
+### Three distinct capabilities
+
+- **Repeatable local effects.** Rust can use gradient maps, contour distance, light direction, seeded noise, procedural reflections and textures. Test equivalence across native and WASM. A dark highlight or gold band is ordinary printed color.
+- **Optional generative reinterpretation.** Later evaluate local models for comic, watercolor, engraved illustration, stylized portraits, artistic textures and complex background removal. Treat generated pixels as a new asset with provenance and a retained original. Check lettering, identity and shape before accepting. A model is never required for basic editing.
+- **Automation through MCP.** Agents orchestrate approved operations. A later example requests Gold, Chrome, aged Silver and distressed black at 280 mm, compares the four previews and waits for selection. Each variant should derive from the same source revision. A second example requests Gold, Chrome and Vintage over a black swatch with fine-detail protection and a 35 LPI screen. Warn if knockout would erase the subject. Make exports explicit. A swatch never becomes part of the PNG.
+
+### Additional styles to evaluate
+
+- **P1 candidates.** Add Silver and Rose Gold through palette changes after Gold and Chrome. Treat Vintage as a separate reproducible wear operation. Explore a recipe combining simulated chrome, 15% wear and a 35 LPI screen. Respect stage ordering and allow each step to be disabled or undone.
+- **P2 candidates.** Include simulated puff, rubber, holographic color, textile relief, glitter, neon and illustrated comic, engraving or watercolor treatments. Evaluate deterministic techniques first where shape preservation matters. A color gradient cannot create real reflectivity, raised ink or fluorescent emission.
+- **Screening research.** Compare round, square, diamond, ellipse, line, cross and crosshatch patterns, stochastic or frequency-modulated placement and custom grayscale masks. Distinguish changes in dot size from changes in dot density. Explore controls for shadows, midtones, highlights, thin strokes and gaps. Compare at matched target coverage and physical scale. Document assumptions where supplier limits are unknown.
+
+## First deliverable if the effects track is approved
 
 **One logo, two digital finishes.** Start with Gold and Chrome using one gradient-map operation. Other families can wait. This first increment needs neither a garment model nor a general layer editor.
 

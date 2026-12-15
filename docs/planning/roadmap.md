@@ -4,10 +4,14 @@
 
 **Two numbering systems serve different purposes.** Checkpoints describe the smaller MVP and when to pause. Phases retain the original platform roadmap. Checkpoint 5 does not mean platform phases 0–5 are complete. No later feature is authorized by listing it here.
 
+## Current decision
+
+[Post-MVP options and proposed sequence](next.md) explains why a small local MCP workflow is a candidate for early P1. The next feature remains undecided. The relative order of phases below describes dependencies. It does not require waiting for a full garment editor before automation.
+
 ## Critical path
 
-1. Preserve and reproduce the signed baseline. Check the existing offline browser workflow at checkpoint 6. Stop for review.
-2. Establish actual rootless Podman startup, authenticated native export, offline operation and data recovery at checkpoint 7. Stop for review. A file-mode success alone cannot close this gate.
+1. Checkpoint 6 was accepted. Preserve the offline editor baseline and rerun browser checks on the integrated revision.
+2. Checkpoint 7 was accepted on combined evidence. Repeat the end-to-end checks on the integrated build with isolated Podman data. See the [test limits](../../CHECKPOINTS.md).
 3. If approved, obtain external transfer proof at checkpoint 8 before claiming a verified production profile. The operator can use an explicitly unverified profile independently.
 4. Choose the next single feature. Reusable presets can extend the existing workflow. Shared commands, stable IDs and migrations must precede multi-client edits. Introduce the minimum parameter dependencies before garment variants and the minimum job model before batches.
 
@@ -39,13 +43,13 @@ Complexity is a relative planning estimate. M is a contained change across a few
 | Phase and status | Objective and deliverable | Depends on | Risk and complexity | Test and completion condition |
 |---|---|---|---|---|
 | 0 · Research and decisions, baseline recorded | Document references, license uncertainties, architecture, supplier assumptions and reduced release scope | Product brief and scope choices | Unverified assumptions, M | Trace decisions to evidence. Keep unresolved design and production choices open. |
-| 1 · Podman and Rust, partially verified | Rebuildable single-container host, Rust core, command ABI, local secrets and named storage | 0 | VM networking, file ownership, startup and identity, L | Build on Apple Silicon, reject unauthorized access, restart and replace without loss, rerun offline. Checkpoint 7 remains open. |
+| 1 · Podman and Rust, P0 accepted | Rebuildable single-container host, Rust core, command ABI, local secrets and named storage | 0 | VM networking, file ownership, startup and identity, L | Build on Apple Silicon, reject unauthorized access, restart and replace without loss, rerun offline. Record the tested revision separately for each run. |
 | 2 · Document and measurement, single artwork implemented | Secure import, physical sizing and source-preserving project. Later add stable object IDs and scene geometry | 0–1 | Units, unsupported SVG, missing metadata, L | Validate dimensions, viewBox, adverse inputs and round trip. Close the scene extension only after nested transforms and painted bounds pass. |
-| 3 · Web editor, harness tested | Bilingual canvas, inspection, selection of source, controls and history. Later add object tools | 2 | Browser API and layout variance, L | Complete checkpoint 6, including keyboard navigation, export, reimport and visual review on a laptop. |
+| 3 · Web editor, P0 accepted | Bilingual canvas, inspection, selection of source, controls and history. Later add object tools | 2 | Browser API and layout variance, L | Preserve checkpoint 6 coverage of keyboard navigation, export, reimport and visual review on a laptop. |
 | 4 · Garments, deferred | One measured customizable template, named surfaces, placement and size policies | 2–3 plus basic parameter references | Supplier variability and calibration, L | Compare coordinates with measured fixtures for two sizes. Catch seam intersections and preserve fixed-size artwork. |
 | 5 · Image processing, baseline implemented | Rust knockout, area screen, coverage and protection. Later add approved presets and richer controls | 2–3, independent of 4 for individual art | Aliasing, fragile detail, halo artifacts, XL | Test synthetic ramps, exact target removal, alpha endpoints, small features, rotation and full output. Record physical limitations separately. |
 | 6 · Validation and export, baseline implemented | Revision-bound review, essential diagnostics, transparent PNG, density metadata and profile provenance | 2, 3, 5 | Incorrect size or supplier conversion, L | Independently decode and verify metadata. Compare exact preview and export. Verify hosted path in checkpoint 7 and any supplier claim in 8. |
-| 7 · Commands, CLI and MCP, deferred | Shared document commands, atomic journal, event feed, scoped stdio tools, headless output | 1, 2, 6, stable IDs and backend authority | Divergent renderers, data exposure and races, XL | Execute one fixture from CLI, web and MCP. Verify committed revision, permissions, offline rendering, stale-write refusal, event recovery and client compatibility. |
+| 7 · Commands, CLI and MCP, early P1 candidate | Shared document commands, atomic journal, event feed, scoped stdio tools, headless output | 1, 2, 6, stable IDs and backend authority | Divergent renderers, data exposure and races, XL | Execute one fixture from CLI, web and MCP. Verify committed revision, permissions, offline rendering, stale-write refusal, event recovery and client compatibility. |
 | 8 · Parametric editing, deferred | Expressions, feature history, suppression, constraints, variant rules and caching | Stable commands from 7 and geometry from 2 | Cycles, invalid references, nondeterminism, XL | Pass the 250→300 mm rebuild fixture, compare cold and cached results, undo, redo, branch and migrate v1 projects. |
 | 9 · Batch and gang sheets, deferred | CSV preview, persistent queue, deterministic packing, film accounting, cost model and manifests | 6, snapshot and job contracts. Personalized runs use 4 and 8. | Packing time, memory, silent missing copies, XL | Interrupt, resume and cancel a run. Verify quantities, separation, no overlap, margins, rotation, output hashes, billed length and totals. |
 | 10 · Other processes, deferred | Add one approved process at a time with its own validators, presets and outputs | Profile abstraction and 6 | Cross-process setting leakage, XL per process | Pass positive and negative fixtures per profile. Require physical evidence for verified status. Regress DTF. |
