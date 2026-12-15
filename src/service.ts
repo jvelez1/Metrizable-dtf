@@ -42,15 +42,29 @@ async function current() {
   const body = await res.arrayBuffer()
   return { revision: new DataView(body).getBigUint64(0, true), project: body.slice(8) }
 }
-export async function restore() {
-  const stored = await current()
-  const doc = stored.project.byteLength
-    ? await load('current.mdtf', new Uint8Array(stored.project))
-    : undefined
-  // Only now. A project that cannot be opened must not be replaced.
+// Allows saving over this stored project. Until then persist() refuses.
+function adopt(stored: Awaited<ReturnType<typeof current>>) {
   revision = stored.revision
   known = sent = checksum(stored.project)
+}
+// The stored bytes, when they are not a project this version can open.
+export let unreadable: Awaited<ReturnType<typeof current>> | undefined
+export async function restore() {
+  const stored = await current()
+  let doc
+  if (stored.project.byteLength)
+    try {
+      doc = await load('current.mdtf', new Uint8Array(stored.project))
+    } catch {
+      unreadable = stored
+      throw Error('stored')
+    }
+  adopt(stored)
   return doc
+}
+export function startAgain() {
+  if (unreadable) adopt(unreadable)
+  unreadable = undefined
 }
 let pending: Promise<void> = Promise.resolve()
 export function persist(doc: DocumentState) {
@@ -69,6 +83,7 @@ export function persist(doc: DocumentState) {
       res = await send()
     }
     if (res.status === 409) throw Error('conflict')
+    if (res.status === 401) throw Error('auth')
     if (!res.ok) throw Error('save')
     revision = new DataView(await res.arrayBuffer()).getBigUint64(0, true)
     known = sent

@@ -106,6 +106,13 @@ const es: Record<string, string> = {
   'Save a project copy to keep your current artwork and settings.':
     'Guarda una copia para conservar el diseño y los ajustes actuales.',
   Replace: 'Reemplazar',
+  Recover: 'Recuperar',
+  'Recover the saved project': 'Recuperar el proyecto guardado',
+  'The saved file is damaged or needs a newer version. Download it before starting again.':
+    'El archivo guardado está dañado o necesita una versión más reciente. Descárgalo antes de empezar de nuevo.',
+  'After that, your next change replaces it.': 'Después, tu próximo cambio lo reemplazará.',
+  'Download file': 'Descargar archivo',
+  'Start again': 'Empezar de nuevo',
   Dismiss: 'Cerrar',
   'Sample artwork': 'Diseño de ejemplo',
   'Try sample': 'Abrir ejemplo',
@@ -202,6 +209,22 @@ const errors: Record<string, [string, string]> = {
   save: [
     'Could not autosave. Download a project copy.',
     'No se pudo guardar. Descarga una copia del proyecto.',
+  ],
+  retry: [
+    'Could not autosave. Trying again. Download a project copy to be safe.',
+    'No se pudo guardar. Se intentará de nuevo. Descarga una copia por seguridad.',
+  ],
+  expired: [
+    'Access expired. Download a project copy, then reopen from the Podman launcher.',
+    'El acceso caducó. Descarga una copia y vuelve a abrir desde el iniciador de Podman.',
+  ],
+  unread: [
+    'Could not read the saved project. It was not changed. Reload to try again.',
+    'No se pudo leer el proyecto guardado. No se ha modificado. Recarga para reintentar.',
+  ],
+  stored: [
+    'The saved project could not be opened. It was not changed.',
+    'No se pudo abrir el proyecto guardado. No se ha modificado.',
   ],
   render: [
     'Could not render. Try a smaller size or a different file.',

@@ -263,7 +263,8 @@ const same = (a, b, label) => assert.equal(Buffer.compare(a, b), 0, label)
 const saved = 'Saved locally',
   unsaved = 'Unsaved changes',
   conflict = 'Another tab saved changes. Download a copy before reloading.',
-  failed = 'Could not autosave. Download a project copy.',
+  failed = 'Could not autosave. Trying again. Download a project copy to be safe.',
+  expired = 'Access expired. Download a project copy, then reopen from the Podman launcher.',
   relaunch = 'Reopen the private link from the Podman launcher.'
 const only = process.env.ONLY // Comma-separated step names, for diagnosis.
 const failures = []
@@ -427,6 +428,36 @@ try {
     same((await app.stored()).bytes, backup, 'stored project')
   })
 
+  await step('resume', 'autosave resumes by itself after a long stop, without another edit', async () => {
+    await begin()
+    await app.stop()
+    await a.set('Width', 46)
+    await a.toast(failed)
+    await a.set('Width', 47) // Editing goes on during the outage.
+    await sleep(6000)
+    assert.equal(await a.status(), unsaved)
+    await app.start()
+    await a.is(saved)
+    assert.equal(await a.page.locator('.toast').count(), 0)
+    assert.equal(unpack((await app.stored()).bytes).meta.snapshots.at(-1).width, 47)
+    await a.set('Width', 48)
+    await a.is(saved)
+  })
+
+  await step('unread', 'if the project cannot be read on opening, nothing replaces it', async () => {
+    await begin()
+    await a.page.route('**/api/current', (route) => route.abort())
+    await a.page.reload()
+    await a.toast('Could not read the saved project. It was not changed. Reload to try again.')
+    await a.ready()
+    await a.set('Width', 49)
+    await a.page.waitForTimeout(800)
+    same((await app.stored()).bytes, backup, 'stored project')
+    await a.page.unroute('**/api/current')
+    await a.reload()
+    assert.equal(await a.value('Width'), '15')
+  })
+
   await step('restart', 'restart keeps the project and the key', async () => {
     await begin()
     const before = [await a.settings(), await a.pixels()]
@@ -504,7 +535,7 @@ try {
       assert.equal(await app.api(path, init, old).then((r) => r.status, () => init && 401), 401)
     same((await app.stored()).bytes, backup, 'refused requests change nothing')
     await a.set('Width', 61) // The old tab cannot save, says so and keeps the edit.
-    await a.toast(failed)
+    await a.toast(expired)
     assert.equal(unpack(await a.copy()).meta.snapshots.at(-1).width, 61)
     const b = await tabs(app.link())
     assert.deepEqual([await b.settings(), await b.pixels()], before)
@@ -525,7 +556,7 @@ try {
     await begin()
     await app.replace()
     await a.set('Width', 65)
-    await a.toast(failed)
+    await a.toast(expired)
     await a.page.goto(app.link())
     await a.is(saved) // The stored project is back.
     assert.equal(await a.page.evaluate(() => location.href), origin + '/')
@@ -561,16 +592,29 @@ try {
     await b.close()
   })
 
-  await step('damaged', 'a damaged stored project is never replaced by the sample', async () => {
+  await step('damaged', 'a damaged stored project is kept, downloads intact and only then can be replaced', async () => {
     await begin()
     const bad = Buffer.from(backup)
     bad[bad.length - 40] ^= 1
     await app.put(bad)
     await a.reload()
-    await a.toast(failed)
+    await a.toast('The saved project could not be opened. It was not changed.')
     await a.set('Width', 71)
     await a.page.waitForTimeout(800)
     same((await app.stored()).bytes, bad, 'damaged bytes are kept for recovery')
+    await a.button('Recover').click()
+    assert(await a.button('Start again').isDisabled()) // Not before the file is downloaded.
+    mkdirSync('test-results', { recursive: true })
+    await a.page.screenshot({ path: 'test-results/issue-6-recover.png' })
+    same(await a.download(() => a.button('Download file').click()), bad, 'downloaded damaged file')
+    await a.button('Cancel').click()
+    same((await app.stored()).bytes, bad, 'downloading changes nothing')
+    await a.button('Recover').click()
+    await a.button('Start again').click()
+    await a.is(saved)
+    assert.equal(unpack((await app.stored()).bytes).meta.snapshots.at(-1).width, 71)
+    await a.reload()
+    assert.equal(await a.value('Width'), '71')
   })
 
   await step('offline', 'relaunch without name resolution: import, edit, save, export, no outside request', async () => {

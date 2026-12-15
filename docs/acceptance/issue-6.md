@@ -1,61 +1,65 @@
 # Issue #6 · autosave, conflicts and recovery
 
-**Status: pending.** The tests and fixes are ready. Final acceptance needs the image and launcher from #4, the backend from #5 and one run with the Mac disconnected from the internet.
+**Status: ready for review, pending the merge of #4 and #5.** Every check in #6 passed with this branch combined with #28 and #29. Repeat the run once they are on main.
 
-Tested on 15 December 2026 on an Apple M5 Pro with macOS 26.6.2, Node 22.23.3, Rust 1.85 and headless Chromium 148. Podman client 6.1.0, server 6.0.2. The base was main at ae75aca plus this branch. Only synthetic artwork and disposable data were used.
+Tested on 15 December 2026 on an Apple M5 Pro with macOS 26.6.2, Node 22.23.3, Rust 1.85 and headless Chromium 148. Podman client 6.1.0, server 6.0.2. The base was main at 69ec1ab plus this branch. The container runs also included the branches of #28 and #29. Only synthetic artwork and disposable data were used.
 
 ## What each kind of evidence covers
 
 | Kind | What ran | What it does not show |
 | --- | --- | --- |
-| Automated | Real Chromium and the real Rust service on macOS. The test redirects its data path, key path and port to a temporary folder. HTTP, revision and file code is unchanged. Also passed with the backend from #28. | Containers |
-| Preliminary container | The same steps in disposable rootless containers with the launcher's restrictions, `--init`, and their own name, volume, secret and port 8080. | The image was not built from `Containerfile`. It held the same Rust source compiled for Linux on the Mac, and this branch's editor, on Alpine. `Start.command` was not used. |
-| Simulated | The lost reply, the busy service and the damaged project are provoked by the test. "Offline" means that no name resolves in the browser. | A Mac without internet |
-| Real acceptance | Not done | See [Remaining steps](#remaining-steps) |
+| Automated | Real Chromium and the real Rust service on macOS. The test redirects its data path, key path and port to a temporary folder. HTTP, revision and file code is unchanged. | Containers |
+| Real image | The same steps in disposable rootless containers, with the image built from `Containerfile` and the launcher's restrictions. Each had its own name, volume, secret and port 8080. | The launcher |
+| Launcher | `Start.command` from #29 with five values redirected: container name, image tag, key folder, host port and the browser call. The readiness message still said port 3847. First launch, stop, relaunch and `--build` ran with an import, edits, saves and exports. This was a one-off script. | Finder, the default browser and the owner's `romy-dtf` container, which was left alone |
+| Simulated | The lost reply, the busy service, the unreadable and the damaged project are provoked by the test. | |
 
-No container was built or run from the project's `Containerfile`, because the shared virtual machine had about 950 MB available and #4 was working in it. A listing before and after the container run showed the same other containers, start times, volumes and secrets. The test image was removed.
+For the offline check, macOS denied every connection from the launcher and the browser except to the Mac itself. A request to github.com failed under the same rule. The Mac and the virtual machine stayed connected, so a run with Wi-Fi off is still a useful last look.
+
+A listing before and after the image run showed the same other containers, start times, volumes, secrets and `romy-dtf` image. The test containers, volumes, secrets and image were removed.
 
 ## Results
 
-Every row passed in both the automated and the preliminary container runs.
+Every row passed on macOS and in containers, except the launcher, which only runs with containers.
 
 | Check from #6 | Result |
 | --- | --- |
 | Reload | Original bytes, dimensions, settings, pixels, undo and redo return. The autosaved project and the downloaded copy are identical files. Reloading writes nothing. |
 | Closing early | Closing before the autosave finishes asks first. |
 | Two tabs | The stale tab is warned and never overwrites, even after more edits or a new import. Its work downloads, reopens and saves. If both save at once, one wins and the other is warned. |
-| Stopped app | Edits stay in the tab and can be downloaded. Closing asks first. |
+| Stopped app | Edits stay in the tab and can be downloaded. Closing asks first. Autosave resumes by itself when the app returns. |
 | Restart | Project and key remain. A stale tab still cannot overwrite newer work afterwards. |
 | Forced stop | Ten forced stops during 24 MB saves always left a complete project. On macOS about half had finished the new save. In containers all ten kept the previous one, so that run did not show a stop after the write. |
 | Replacement | The project remains. The old key is refused for reading, saving and rendering. The new link opens the project. The old tab keeps its edits for download and cannot store the sample over the project. |
 | Update | A project autosaved by the first release, e982020, opens with the same artwork, settings and history. Opening does not rewrite it, and it saves without loss. |
-| Damaged stored project | The sample appears and is never saved over the damaged file. |
-| Offline | After a relaunch, import, edit, save and export work. No request left the Mac. |
+| Damaged stored project | The sample appears and is never saved over the damaged file. The file downloads intact. Only then can the user start again. |
+| Project that cannot be read | Nothing replaces it, and a reload recovers it. |
+| Offline | The launcher, import, edit, save and export work without internet. The page made no outside request. |
+| Launcher | The project survived stop, relaunch and `--build`. `--build` changed the key. The old key got 401 and the new link opened the project. Neither key appeared in the container log. |
 | Private backup | The copy opens with the same pixels in an empty, isolated installation and in file mode. |
 
 With the conflict check removed, the four tests that involve a stale tab fail.
 
-## Defects found and fixed in `src/service.ts`
+## Defects found and fixed
 
-None of these lost a stored project. Each one stopped autosave in the open tab until it was reloaded.
+None of these lost a stored project. The changes are in `src/service.ts`, `src/App.svelte` and `src/strings.ts`.
 
 | Before | Now |
 | --- | --- |
-| One refused connection ended autosave. The service refuses a fifth connection, and a restart refuses all. | The tab tries again for about four seconds. |
+| One refused connection ended autosave. The service refuses a fifth connection, and a restart refuses all. | The tab tries again for about four seconds. If that fails it says so and keeps trying every few seconds until it saves. |
 | If the reply to a save was lost, autosave ended. | The save is repeated. If the first one was stored, the tab recognises it. |
 | After a restart, an open tab reported that another tab had saved changes. | It continues if the stored project is the one it last loaded or sent. Anything else is still a conflict. |
 | A new link pasted into an open tab left the key in the address bar and the tab without access. | The key is removed and the page reloads. Unsaved edits ask first. |
-| Any failure while restoring asked for a new launcher link. | Only a refused key does. |
+| Any failure while restoring asked for a new launcher link. | Only a refused key does. Otherwise the tab says that the project could not be read and was not changed. |
+| A damaged stored project showed a message about autosave. There was no way to get the file or to save again. | **Recover** downloads the stored file and then allows starting again. |
+| A tab with an expired key said only that autosave failed. | It says that access expired and to download a copy before reopening. |
 
 The project format, the service requests and the stored file are unchanged. `tests/service.test.ts` used to count a new revision with identical content as a conflict. It now uses different content.
 
 ## Open findings
 
-1. **Autosave does not resume after a longer outage.** Once the retries end, the tab shows "Could not autosave. Download a project copy." and does not try again, even when the app is back. Confirmed. The edits remain in the tab and closing asks first. Download a copy, reload and open it. The fix belongs in `saveLater()` in `src/App.svelte`, which is shared.
-2. **A damaged stored project has a misleading message.** The editor shows the sample and asks to download a copy, which would be a copy of the sample. The editor offers no way to download the damaged file or start again. This also needs `src/App.svelte`.
-3. **Autosave keeps one project.** Opening another design replaces it after a confirmation. Downloaded copies are the only protection against deleting the volume or the Podman machine.
-4. **An expired key shows the general autosave message** until the tab is reloaded. This also needs `src/App.svelte`.
-5. Safari, Firefox and a visible browser were not tested.
+1. **Autosave keeps one project.** Opening another design replaces it after a confirmation. Downloaded copies are the only protection against deleting the volume or the Podman machine.
+2. **The recovered damaged file may not open.** The editor returns the stored bytes as they are and does not repair them.
+3. Safari, Firefox and a visible browser were not tested.
 
 ## Run it again
 
@@ -72,8 +76,6 @@ The fixture `tests/fixtures/v1-e982020.mdtf` was autosaved by the editor built f
 
 ## Remaining steps
 
-1. Merge #4 and #5, then build the image from `Containerfile` with this branch.
-2. Run the container command above against that image.
-3. With disposable data only, go through `Start.command`: first launch, stop, relaunch and `--build`. Confirm that the project remains and the old link is refused. The launcher has one fixed volume, so do this before any real project exists in it, or after backing it up.
-4. Disconnect the Mac from the internet. Relaunch from the local image, import, edit, save and export.
-5. Record the results here and review checkpoint 7.
+1. Merge #28 and #29, update this branch and repeat `npm run verify` and the container command above.
+2. Optional: with Wi-Fi off, open the app from Finder, edit, save and export.
+3. Review checkpoint 7.

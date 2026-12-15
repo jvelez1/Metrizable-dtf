@@ -38,7 +38,7 @@
   import type { Settings, DocumentState, Outputs } from './model'
   import { inspectSvg, isProject, load, pack, download } from './files'
   import { translate, issue } from './strings'
-  import { endpoint, hosted, token, restore, persist } from './service'
+  import { endpoint, hosted, token, restore, persist, unreadable, startAgain } from './service'
   import Worker from './render.worker?worker&inline'
   import sample from './summit.svg?raw'
 
@@ -62,7 +62,8 @@
   let pending: Candidate | undefined
   let importing: Worker | undefined
   let loading = false
-  let modalKind: 'export' | 'replace' = 'export'
+  let modalKind: 'export' | 'replace' | 'recover' = 'export'
+  let rescued = false
   let settings = base
   let result: Outputs | undefined
   let busy = false,
@@ -160,7 +161,8 @@
         try {
           d = await restore()
         } catch (e) {
-          problem = (e as Error).message === 'auth' ? 'auth' : 'save'
+          const code = (e as Error).message
+          problem = code === 'auth' || code === 'stored' ? code : 'unread'
         }
       if (stop) return
       const start = d ?? (await example())
@@ -343,22 +345,37 @@
       panY = e.clientY - startY
     }
   }
-  function saveLater() {
+  function saveLater(wait = 350) {
     const n = ++saveSeq
     clearTimeout(saveTimer)
     status = 'Unsaved changes'
-    if (!hosted || problem) return
-    status = 'Saving…'
+    // Any other problem needs a decision first, and saving could replace newer or unopened work.
+    if (!hosted || (problem && problem !== 'retry')) return
+    if (!problem) status = 'Saving…'
     saveTimer = setTimeout(async () => {
       if (!doc) return
       try {
         await persist(doc)
+        problem = ''
         if (n === saveSeq) status = 'Saved locally'
       } catch (e) {
-        problem = (e as Error).message === 'conflict' ? 'conflict' : 'save'
+        const code = (e as Error).message
+        problem = code === 'conflict' ? code : code === 'auth' ? 'expired' : 'retry'
         status = 'Unsaved changes'
+        if (n === saveSeq) saveLater(5000)
       }
-    }, 350)
+    }, wait)
+  }
+  function rescue() {
+    if (!unreadable) return
+    download(new Blob([unreadable.project]), 'RomyDTF-recovery.mdtf')
+    rescued = true
+  }
+  function discard() {
+    startAgain()
+    problem = ''
+    modal.close()
+    if (status === 'Unsaved changes') saveLater()
   }
   function change(delta: Partial<Settings>, replace = false) {
     if (!doc || exporting || initial) return
@@ -1026,6 +1043,14 @@
         on:click={() => (notice = '')}
       >
         <X />
+      </button>{:else if problem === 'stored'}<button
+        class="outline"
+        on:click={() => {
+          modalKind = 'recover'
+          modal.showModal()
+        }}
+      >
+        {t('Recover')}
       </button>{/if}
   </div>{/if}
 <dialog bind:this={modal} on:cancel={cancelExport} on:close={() => {
@@ -1051,6 +1076,15 @@
       >
         {t('Replace')}
       </button>
+    </div>
+  {:else if modalKind === 'recover'}
+    <h3>{t('Recover the saved project')}</h3>
+    <p>{t('The saved file is damaged or needs a newer version. Download it before starting again.')}</p>
+    <p>{t('After that, your next change replaces it.')}</p>
+    <div class="actions">
+      <button on:click={() => modal.close()}>{t('Cancel')}</button>
+      <button class="outline" on:click={rescue}>{t('Download file')}</button>
+      <button class="primary" disabled={!rescued} on:click={discard}>{t('Start again')}</button>
     </div>
   {:else}
     <h3>{t('Export review')}</h3>
