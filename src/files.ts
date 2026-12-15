@@ -123,8 +123,8 @@ export function inspectSvg(bytes: Uint8Array) {
       const link = attr.localName === 'href' && /Gradient$/.test(node.localName) && /^#[\w.-]+$/.test(v)
       if ((/^on|^href$|^src$|^base$/i.test(attr.localName) && !link) || unsafe(v)) throw Error('unsafe')
       if (
-        /^(mask|filter|vector-effect|marker.*)$/i.test(attr.localName) ||
-        /\b(mask|filter|vector-effect|marker[^:]*):/i.test(v)
+        (/^(mask|filter|vector-effect|marker.*)$/i.test(attr.localName) && v.trim() !== 'none') ||
+        /\b(mask|filter|vector-effect|marker[^:]*):(?!\s*none\s*(;|$))/i.test(v)
       )
         throw Error('unsupported')
     }

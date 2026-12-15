@@ -238,3 +238,19 @@ test('unknown foreign elements and active content stay blocked', () => {
   ])
     assert.throws(() => inspectSvg(svg('viewBox="0 0 1 1"', payload)), /un(safe|supported)/, payload)
 })
+test('effects set to none draw nothing and do not block the file', () => {
+  const path = (attrs: string) => inspectSvg(svg('viewBox="0 0 1 1"', `<path ${attrs}/>`))
+  for (const attrs of [
+    'style="fill:#000;marker:none;marker-start:none;marker-end : none;filter:none;vector-effect:none;mask:none"',
+    'filter="none" mask=" none " marker-mid="none" vector-effect="none"',
+  ])
+    assert(path(attrs), attrs)
+  for (const attrs of [
+    'style="marker:none;marker-start:url(#a)"',
+    'style="filter:none url(#a)"',
+    'style="filter:nonexistent"',
+    'mask="url(#a)"',
+    'vector-effect="non-scaling-stroke"',
+  ])
+    assert.throws(() => path(attrs), /^Error: unsupported$/, attrs)
+})
