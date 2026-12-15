@@ -142,3 +142,119 @@ test('active or external SVG is rejected, including CSS functions other than url
     assert.throws(() => inspectSvg(svg('viewBox="0 0 1 1"', payload)), /^Error: un(safe|supported)$/, payload)
   assert(inspectSvg(svg('viewBox="0 0 1 1"', '<rect fill="url(#local)"/>')))
 })
+// Structure copied from Inkscape 1.4.4 and Affinity 3.3.3 exports. See issue #17.
+const dtd = '<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">'
+const bytes = (text: string) => new TextEncoder().encode(text)
+test('editor data is left out of the render copy and the original bytes stay intact', async () => {
+  const file = bytes(`<?xml version="1.0"?>${dtd}<svg width="80mm" height="60mm" viewBox="0 0 80 60"
+    xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+    xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+    xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd" xmlns:affinity="https://www.affinity.studio/"
+    inkscape:export-filename="C:\\art\\out.png" sodipodi:docname="a.svg">
+    <sodipodi:namedview pagecolor="#fff"><inkscape:grid type="xygrid"/></sodipodi:namedview>
+    <metadata><rdf:RDF><rdf:li>text</rdf:li></rdf:RDF></metadata>
+    <defs><linearGradient id="a"><stop stop-color="#0a0"/></linearGradient>
+    <linearGradient id="b" xlink:href="#a" gradientTransform="rotate(20)"/></defs>
+    <g inkscape:label="Layer 1"><rect width="9" height="9" style="fill:url(#b)"/></g></svg>`)
+  const doc = await load('a.svg', file.slice())
+  assert.equal(Buffer.compare(doc.source.bytes, file), 0)
+  assert.deepEqual([doc.source.mm, doc.source.notes], [80, []])
+  const { normalized } = inspectSvg(file)
+  assert.doesNotMatch(normalized, /namedview|grid|RDF|metadata|label|export-filename|DOCTYPE/)
+  assert.match(normalized, /xlink:href="#a"/)
+  assert.match(normalized, /fill:url\(#b\)/)
+})
+test('a DOCTYPE is accepted only without an internal subset', () => {
+  const body = '<svg xmlns="http://www.w3.org/2000/svg" width="1mm" height="1mm"><path/></svg>'
+  for (const head of [dtd, '<!DOCTYPE svg>', "<!doctype svg SYSTEM 'a.dtd' >"])
+    assert.equal(inspectSvg(bytes(head + body)).mm, 1, head)
+  for (const head of [
+    '<!DOCTYPE svg [<!ENTITY ns "http://www.w3.org/2000/svg">]>',
+    '<!DOCTYPE svg SYSTEM ">" [<!ATTLIST svg onload CDATA "x">]>',
+    '<!DOCTYPE svg []>',
+    dtd + dtd,
+  ])
+    assert.throws(() => inspectSvg(bytes(head + body)), /^Error: entity$/, head)
+  // Removing the declaration must not assemble a script tag from its surroundings.
+  assert.throws(() => inspectSvg(bytes(`<svg xmlns="http://www.w3.org/2000/svg"><scr${dtd}ipt/></svg>`)), /unsafe/)
+})
+test('gradients may only link to the same file', () => {
+  const link = (value: string, tag = 'linearGradient') =>
+    inspectSvg(
+      svg('viewBox="0 0 1 1" xmlns:xlink="http://www.w3.org/1999/xlink"', `<${tag} xlink:href="${value}"/>`),
+    )
+  assert(link('#a') && link('#a', 'radialGradient'))
+  for (const value of ['a.svg#a', 'https://example.test/#a', '//example.test/#a', 'data:,#a', ''])
+    assert.throws(() => link(value), /unsafe/, value)
+  assert.throws(() => link('#a', 'path'), /unsafe/)
+  assert.throws(() => link('#a', 'use'), /unsupported/)
+})
+test('style blocks accept class colors and strokes and nothing else', () => {
+  const style = (css: string, attrs = '') =>
+    inspectSvg(svg('viewBox="0 0 1 1"', `<style ${attrs}>${css}</style><path class="b"/>`))
+  for (const css of [
+    '',
+    '.b{fill:#b08539;}.c{fill:#ed1b24;}',
+    '\n .cls-1, .cls-2 { fill: none; stroke: rgb(0, 0, 0); stroke-width: 1.5px }\n .st0{display:none;}',
+    '<![CDATA[.st0{clip-path:url(#SVGID_2_);fill-rule:evenodd}]]>',
+  ])
+    assert(style(css, 'type="text/css"').normalized.includes('class="b"'), css)
+  for (const css of [
+    '@import "https://example.test/a";',
+    '@font-face{font-family:a;src:url(https://example.test/a)}',
+    '@media print{.b{fill:red}}',
+    '.b{fill:url(https://example.test/a)}',
+    '.b{fill:url(//example.test/a)}',
+    '.b{fill:u\\72l(https://example.test/a)}',
+    '.b{fill:url/**/(https://example.test/a)}',
+    '.b{fill:image-set("https://example.test/a" 1x)}',
+    '.b{fill:url(data:image/png;base64,AA)}',
+  ])
+    assert.throws(() => style(css), /^Error: unsafe$/, css)
+  for (const css of ['.b{filter:url(#a)}', '.b{filter : url(#a)}', '.b{mask:url(#a)}'])
+    assert.throws(() => style(css), /^Error: unsupported$/, css)
+  for (const css of [
+    '.b{fill:red!important}',
+    '.b:hover{fill:red}',
+    'path{fill:red}',
+    '.b .c{fill:red}',
+    '.b{fill:red',
+    '.b{fill}',
+    '.b{fill:red}}',
+    '.b{unknown:a}',
+  ])
+    assert.throws(() => style(css), /^Error: paint$/, css)
+  assert.throws(() => style('.b{fill:red}', 'media="print"'), /paint/)
+  assert.throws(() => style('.b{fill:red}'.repeat(2001)), /size/)
+})
+test('unknown foreign elements and active content stay blocked', () => {
+  for (const payload of [
+    '<h:img xmlns:h="http://www.w3.org/1999/xhtml" src="https://example.test/a"/>',
+    '<x:y xmlns:x="https://example.test/"/>',
+    '<switch><g/></switch>',
+    '<g xmlns:i="http://ns.adobe.com/AdobeIllustrator/10.0/"><i:a/><script/></g>',
+    '<metadata><script/></metadata>',
+    '<g onclick="x"/>',
+  ])
+    assert.throws(() => inspectSvg(svg('viewBox="0 0 1 1"', payload)), /un(safe|supported)/, payload)
+})
+test('effects set to none draw nothing and do not block the file', () => {
+  const path = (attrs: string) => inspectSvg(svg('viewBox="0 0 1 1"', `<path ${attrs}/>`))
+  for (const attrs of [
+    'style="fill:#000;marker:none;marker-start:none;marker-end : none;filter:none;vector-effect:none;mask:none"',
+    'filter="none" mask="none" marker-mid="none" vector-effect="none"',
+  ])
+    assert(path(attrs), attrs)
+  for (const attrs of [
+    'style="marker:none;marker-start:url(#a)"',
+    'style="filter:none url(#a)"',
+    'style="filter:nonexistent"',
+    'style="filter : url(#a)"',
+    'style="mask\n:\turl(#a)"',
+    'style="marker-end :url(#a)"',
+    'style="vector-effect : non-scaling-stroke"',
+    'mask="url(#a)"',
+    'vector-effect="non-scaling-stroke"',
+  ])
+    assert.throws(() => path(attrs), /^Error: unsupported$/, attrs)
+})

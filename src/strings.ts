@@ -160,9 +160,17 @@ const errors: Record<string, [string, string]> = {
     'External references, scripts and active SVG content are blocked.',
     'Las referencias externas y el contenido activo de SVG están bloqueados.',
   ],
+  entity: [
+    'This SVG keeps editing data from its program. Export it again without it, for example as plain SVG.',
+    'Este SVG conserva datos de edición de su programa. Expórtalo de nuevo sin ellos, por ejemplo como SVG simple.',
+  ],
+  paint: [
+    'This SVG uses colors or styles that cannot be shown exactly. Export it again with plain hex or RGB colors, without variables, calc() or !important.',
+    'Este SVG usa colores o estilos que no se pueden mostrar con exactitud. Expórtalo de nuevo con colores hex o RGB simples, sin variables, calc() ni !important.',
+  ],
   unsupported: [
-    'Unsupported feature. Use outlined static SVG paths or a transparent PNG.',
-    'Función no compatible. Usa un SVG estático con trazados o un PNG transparente.',
+    'Unsupported feature. Convert clones, masks, patterns and effects to paths and export again, or use a transparent PNG.',
+    'Función no compatible. Convierte clones, máscaras, patrones y efectos en trazados y exporta de nuevo, o usa un PNG transparente.',
   ],
   text: [
     'Convert text to outlines in your vector editor, then reopen the SVG.',
