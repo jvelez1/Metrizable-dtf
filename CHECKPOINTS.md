@@ -96,7 +96,7 @@ A confirmed size is saved in the project. Since #25 confirming is an undo step, 
 
 ## Later decisions
 
-[Resume here](docs/planning/next.md) for the real-artwork review, shared Rust commands and local MCP proposal, and the Effects Studio visual study. The [MCP 01 probe](docs/acceptance/mcp-01.md) passed native client checks. Podman acceptance remains open. Stop before connecting a real tab.
+[Resume here](docs/planning/next.md) for the real-artwork review, shared Rust commands and local MCP proposal, and the Effects Studio visual study. The [MCP 01 probe](docs/acceptance/mcp-01.md) passed the synthetic client checks natively and in Podman. Review the SDK decision and remaining lifecycle checks. Stop before connecting a real tab.
 
 The [full product plan](PLAN.md) preserves the wider scope. Its [platform phases](docs/planning/roadmap.md) use separate numbering from the checkpoints above.
 

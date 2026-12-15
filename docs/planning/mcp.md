@@ -2,7 +2,7 @@
 
 [Plan general](../../PLAN.md) · [Punto de partida](next.md) · [Arquitectura](architecture.md) · [Pruebas del MVP](../../CHECKPOINTS.md) · [Estilos](effects.md)
 
-**15 de diciembre de 2026 · Propuesta para revisión sobre `ef49258`.** Se inició únicamente la [prueba MCP 01](../acceptance/mcp-01.md) con datos ficticios. Falta la aceptación en Podman. Este documento concreta la fase 7 y conserva el resto del roadmap. Cada hito termina con una demostración y una pausa. En la sesión de planificación no se detectaron herramientas MCP de RomyDTF.
+**15 de diciembre de 2026 · Propuesta para revisión sobre `ef49258`.** Se inició únicamente la [prueba MCP 01](../acceptance/mcp-01.md) con datos ficticios. La prueba de conexión en Podman pasó con el adaptador experimental. Se propone validar el SDK oficial antes de MCP 02. Este documento concreta la fase 7 y conserva el resto del roadmap. Cada hito termina con una demostración y una pausa. En la sesión de planificación no se detectaron herramientas MCP de RomyDTF.
 
 ## Objetivo y límites
 
@@ -90,7 +90,7 @@ Los nombres son propuestas alineadas con el [catálogo general](architecture.md#
 
 **Orden recomendado.** Aprobar solo 01 inicialmente. Usar 02 como primer resultado de negocio. Adelantar la miniatura a la edición permite pedir una valoración visual sin arriesgar el documento. Si prima automatizar medidas, 04 puede seguir a 02 sin esperar a 03. Las pruebas de regresión finales de Podman y navegador del MVP deben repetirse en instalaciones desechables antes de introducir escrituras. No ejecutar pruebas destructivas sobre el volumen de trabajo.
 
-### Encargo listo para 01, pendiente de aprobación
+### Encargo original de MCP 01
 
 > En una rama aislada desde main, demuestra que un cliente local puede descubrir una única consulta de RomyDTF por MCP stdio con una muestra sintética marcada como tal. Prueba primero Codex y después Claude Code. Confirma la versión de Rust, licencia, dependencias fijadas, transporte y compatibilidad real en el Mac. Usa una imagen de prueba aislada y solo configuración temporal autorizada. No abras proyectos, no montes datos o claves, no cambies la instalación activa y no publiques puertos. Registra pruebas, limitaciones, limpieza y procedimiento para repetir la conexión. Detente antes de conectar la pestaña real.
 
