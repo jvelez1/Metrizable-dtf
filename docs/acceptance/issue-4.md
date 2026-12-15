@@ -1,6 +1,6 @@
 # Issue #4 · rootless Podman on Apple Silicon
 
-Tested on 15 December 2026 from `main` at ae75aca plus the fixes in aafac5d. Awaiting review.
+Tested on 15 December 2026 from `main` at ae75aca plus the fixes in aafac5d. Review fixes followed in e0e5752 and are covered under [Review fixes](#review-fixes).
 
 **Result.** RomyDTF builds, launches, stops and restarts under rootless Podman on a real Mac. It was first accepted in a separate test machine because the owner's 2 GiB machine had too little free memory to build. With the owner's approval that machine was then raised to 4 GiB, where the launcher built the image and started the app beside the other containers.
 
@@ -64,6 +64,20 @@ Every row was run with real Podman.
 | Podman not installed, rootful machine, browser fails to open | **Simulated** with stubbed commands |
 
 The port, paused, no-answer, wrong-key and missing-key cases were repeated on the final launcher. The others, and the offline start, ran shortly before aafac5d. The later edits changed only the key message and how a failed container start is reported.
+
+## Review fixes
+
+Checked in e0e5752 on the owner's machine. The memory cases used **simulated** readings and a stubbed build. The curl case used the real app and key, with a test `.curlrc` and `open` stubbed.
+
+| Case | Before | Now |
+| --- | --- | --- |
+| Memory cannot be read because SSH fails | Built anyway | Stops and explains |
+| Available memory missing from the reading | Built anyway | Stops and explains |
+| 869 or 1199 MiB available | Stopped, always suggesting 4096 MiB | Stops and suggests about 2 GiB more than the machine has |
+| 1200 MiB available, and the machine's real reading | Not run | Proceeds to the build |
+| A personal `.curlrc` with `verbose` or tracing | The launch key was written to the debug log | Nothing is written, because `-q` ignores that file |
+
+The image and container were not rebuilt, since only the launcher changed.
 
 ## Memory
 
