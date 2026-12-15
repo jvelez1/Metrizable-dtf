@@ -25,7 +25,21 @@ export type Source = {
   mm: number
   notes: string[]
 }
-export type DocumentState = { source: Source; snapshots: Settings[]; cursor: number }
+// confirmed accepts an inferred print size. It is not an undo step.
+export type DocumentState = {
+  source: Source
+  snapshots: Settings[]
+  cursor: number
+  confirmed?: boolean
+}
+// The history drops old steps, so the imported width comes from the source.
+export const importWidth = (source: Source) =>
+  Math.max(1, Math.min(2000, Math.round(source.mm * 1000) / 1000))
+// Entering a different width also settles an inferred size. Undoing it asks again.
+export const unconfirmed = (doc: DocumentState) =>
+  doc.source.notes.includes('scale') &&
+  !doc.confirmed &&
+  doc.snapshots[doc.cursor].width === importWidth(doc.source)
 export const heightMM = (s: Settings, source: Source) =>
   Math.round(((s.width * source.height) / source.width) * 1000) / 1000
 export const stem = (name: string) =>

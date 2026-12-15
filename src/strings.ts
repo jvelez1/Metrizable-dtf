@@ -95,6 +95,7 @@ const es: Record<string, string> = {
     'Sin semitono, la opacidad se reduce de forma continua.',
   'Confirm print width. Source size was inferred.':
     'Confirma el ancho. Se ha estimado el tamaño de origen.',
+  'Confirm size': 'Confirmar tamaño',
   'Embedded profile detected. Browser conversion to sRGB is unverified.':
     'Perfil incrustado. No se ha comprobado la conversión del navegador a sRGB.',
   'PNG saved': 'PNG guardado',

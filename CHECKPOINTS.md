@@ -75,11 +75,13 @@ Tested on 15 December 2026 on an Apple M5 Pro with macOS 26.6.2, from main at e3
 | ⌘S, ⌘O and ⌘E did nothing while a number field had focus, so ⌘S let the browser save the web page and left the typed value out. | The value is applied first, then the project is saved. ⌘Z also works after using a checkbox. |
 | A project opened without edits said "Unsaved changes" and asked for confirmation on closing. | It stays clean until it is edited. |
 | Some damaged projects were reported as an SVG, size, numeric or render problem. | They are reported as an invalid project. |
+| Reset went back to the oldest undo step, so after more than 100 edits it applied a wrong width (#19). | It restores the imported width, also after reopening, and can be undone. |
+| The inferred-size warning could not be cleared (#20). | Entering a different width or selecting **Confirm size** clears it. |
+
+A confirmed size is saved in the project and is not an undo step. Undoing back to the guessed width brings the warning back unless it was confirmed. Older projects still open, and a project without a confirmation keeps the same file format.
 
 **Open findings, not changed here**
 
-- Reset returns to a wrong width after more than 100 edits. See #19.
-- The inferred-size warning stays after the width is confirmed. See #20.
 - Headless Chromium only. Safari, Firefox, the visible macOS file dialogs and physical prints were not tested.
 
 ## Later decisions

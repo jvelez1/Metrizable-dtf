@@ -1,4 +1,4 @@
-import { base, check, MAX_INPUT } from './model'
+import { base, check, importWidth, MAX_INPUT } from './model'
 import type { Source, DocumentState, Settings } from './model'
 const encoder = new TextEncoder()
 const decoder = new TextDecoder('utf-8', { fatal: true })
@@ -154,14 +154,19 @@ export function inspect(name: string, bytes: Uint8Array<ArrayBuffer>): Source {
   const ratio = data.width / data.height
   if (!Number.isFinite(ratio) || ratio < 0.01 || ratio > 100 || data.width <= 0 || data.height <= 0)
     throw Error('size')
-  // load() clamps the initial width to this range.
+  // importWidth() clamps the initial width to this range.
   if ((data.mm < 1 || data.mm > 2000) && !data.notes.includes('scale')) data.notes.push('scale')
   return { name, bytes, type: png ? 'png' : 'svg', ...data }
 }
 
 export async function pack(doc: DocumentState) {
   const metadata = encoder.encode(
-    JSON.stringify({ name: doc.source.name, snapshots: doc.snapshots, cursor: doc.cursor }),
+    JSON.stringify({
+      name: doc.source.name,
+      snapshots: doc.snapshots,
+      cursor: doc.cursor,
+      confirmed: doc.confirmed, // Omitted from the file until it is set.
+    }),
   )
   const header = new Uint8Array(10)
   header.set(signature)
@@ -178,15 +183,14 @@ export async function load(name: string, bytes: Uint8Array<ArrayBuffer>): Promis
     // Damage to the first bytes must not be reported as an artwork problem.
     if (/\.mdtf$/i.test(name)) throw Error('project')
     const source = inspect(name, bytes)
-    const width = Math.max(1, Math.min(2000, Math.round(source.mm * 1000) / 1000))
-    return { source, snapshots: [{ ...base, width }], cursor: 0 }
+    return { source, snapshots: [{ ...base, width: importWidth(source) }], cursor: 0 }
   }
   if (bytes.length < 50 || bytes.length > 36 * 1024 * 1024) throw Error('project')
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes.slice(0, -32)))
   if (!digest.every((x, i) => bytes[bytes.length - 32 + i] === x)) throw Error('damaged')
   const n = new DataView(bytes.buffer, bytes.byteOffset).getUint32(6)
   if (n > 128000 || n + 42 >= bytes.length) throw Error('project')
-  let meta: { name: string; snapshots: Settings[]; cursor: number }
+  let meta: { name: string; snapshots: Settings[]; cursor: number; confirmed?: boolean }
   try {
     meta = JSON.parse(decoder.decode(bytes.subarray(10, 10 + n)))
     meta.snapshots = meta.snapshots.map(check)
@@ -200,10 +204,16 @@ export async function load(name: string, bytes: Uint8Array<ArrayBuffer>): Promis
     snapshots.length > 100 ||
     !Number.isInteger(meta.cursor) ||
     meta.cursor < 0 ||
-    meta.cursor >= snapshots.length
+    meta.cursor >= snapshots.length ||
+    ![undefined, true, false].includes(meta.confirmed)
   )
     throw Error('project')
-  return { source: inspect(meta.name, bytes.slice(10 + n, -32)), snapshots, cursor: meta.cursor }
+  return {
+    source: inspect(meta.name, bytes.slice(10 + n, -32)),
+    snapshots,
+    cursor: meta.cursor,
+    ...(meta.confirmed && { confirmed: true }),
+  }
 }
 
 export function download(blob: Blob, name: string) {

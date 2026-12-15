@@ -793,6 +793,11 @@ p,
 .alert svg {
   margin-top: 1px;
 }
+.alert .outline {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-size: 12px;
+}
 .red {
   color: #ffa799;
 }

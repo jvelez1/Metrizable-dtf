@@ -34,7 +34,7 @@
   } from '@lucide/svelte'
   import Field from './Field.svelte'
   import Slider from './Slider.svelte'
-  import { base, advance, heightMM, stem } from './model'
+  import { base, advance, heightMM, importWidth, stem, unconfirmed } from './model'
   import type { Settings, DocumentState, Outputs } from './model'
   import { inspectSvg, isProject, load, pack, download } from './files'
   import { translate, issue } from './strings'
@@ -96,6 +96,7 @@
     saveTimer: ReturnType<typeof setTimeout>
   let initial = true
   let revisionAtReview = -1
+  const inferred = 'Confirm print width. Source size was inferred.'
   const choices = ['Original', 'Split', 'Processed']
   const backgrounds = ['Transparent', 'Ink', 'Paper']
   $: ratio = doc ? doc.source.width / doc.source.height : 1
@@ -122,8 +123,7 @@
     h: number,
   ) {
     const warnings: string[] = []
-    if (d?.source.notes.includes('scale'))
-      warnings.push('Confirm print width. Source size was inferred.')
+    if (d && unconfirmed(d)) warnings.push(inferred)
     if (d?.source.notes.includes('icc'))
       warnings.push('Embedded profile detected. Browser conversion to sRGB is unverified.')
     if (s.ppi < 300) warnings.push('Export resolution is below the 300 ppi reference.')
@@ -378,7 +378,12 @@
   }
   function reset() {
     if (!doc) return
-    change({ ...base, width: doc.snapshots[0].width })
+    change({ ...base, width: importWidth(doc.source) })
+  }
+  function confirmSize() {
+    if (!doc || exporting) return
+    doc = { ...doc, confirmed: true }
+    saveLater()
   }
   function paint(r: Outputs) {
     for (const [c, bytes] of [
@@ -983,7 +988,14 @@
             </div>{/if}
           <div class="row protect">{t('Orientation')}<b>{t('Normal · unmirrored')}</b></div>
           {#if error}<div class="alert red"><CircleAlert />{message(error)}</div>{/if}
-          {#each warnings as warning}<div class="alert"><CircleAlert />{t(warning)}</div>{/each}
+          {#each warnings as warning}<div class="alert">
+              <CircleAlert /><span>{t(warning)}</span>{#if warning === inferred}<button
+                  class="outline"
+                  on:click={confirmSize}
+                >
+                  {t('Confirm size')}
+                </button>{/if}
+            </div>{/each}
           {#if !exact}<p>{t('This preview is reduced. Fine dots may be hidden.')}</p>{/if}
           <button class="outline wide" on:click={actual} disabled={!controls}>
             <Scan />{t('Inspect at full resolution')}
@@ -1054,7 +1066,15 @@
         </b>
       </div>
     </div>
-    {#each warnings as warning}<div class="alert"><CircleAlert />{t(warning)}</div>{/each}
+    {#each warnings as warning}<div class="alert">
+        <CircleAlert /><span>{t(warning)}</span>{#if warning === inferred}<button
+            class="outline"
+            disabled={exporting}
+            on:click={confirmSize}
+          >
+            {t('Confirm size')}
+          </button>{/if}
+      </div>{/each}
     <p>{t('PNG is RGB. Confirm color conversion and white ink handling with the supplier.')}</p>
     <p>{t('Check the size in the supplier’s builder after upload.')}</p>
     <div class="actions">
