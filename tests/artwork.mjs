@@ -401,11 +401,11 @@ try {
     }
   pass('35 LPI keeps 60% tone within one point at 0, 22 and 45° with smoothing on and off')
   // The loop ends at 45° with hard edges.
-  const shape = page.getByLabel('Shape', { exact: true })
+  const shape = (name) => page.getByRole('radio', { name, exact: true })
   const round = Buffer.from(screened.data)
   const seen = [round]
-  for (const name of ['Square', 'Diamond', 'Ellipse', 'Lines', 'Crosshatch']) {
-    await shape.selectOption({ label: name })
+  for (const name of ['Square', 'Diamond', 'Rhombus', 'Ellipse', 'Lines', 'Crosshatch']) {
+    await shape(name).check()
     await ready()
     const image = await canvas(1)
     assert(Math.abs(mean(image, ...solid) - 60) < 1, name)
@@ -415,6 +415,21 @@ try {
     seen.push(data)
     await page.locator('.stage').screenshot({ path: `test-results/shape-${name}.png` })
   }
+  // Arrow keys move through the shapes. At 22° the crosshatch offers its usual angle.
+  await shape('Crosshatch').press('ArrowLeft')
+  await ready()
+  assert(await shape('Lines').isChecked())
+  await button('Preflight').click()
+  // 60% ink and 40% gap of a 25.4 / 35 mm cell.
+  await page.getByText('0.44 mm · 5.1 px').waitFor()
+  await page.getByText('0.29 mm · 3.4 px').waitFor()
+  await button('Prepare').click()
+  await shape('Crosshatch').check()
+  await set('Angle', 22)
+  await button('Use 45° for a classic crosshatch').click()
+  await ready()
+  assert.equal(await value('Angle'), '45')
+  assert(Buffer.from((await canvas(1)).data).equals(seen.at(-1)))
   const warning = page.getByText('This shape shifts tones')
   await set('Frequency', 60)
   await button('Preflight').click()
@@ -428,10 +443,10 @@ try {
   await ready()
   assert(Buffer.from((await canvas(1)).data).equals(seen.at(-1)))
   await page.screenshot({ path: 'test-results/shape-inspector.png' })
-  await shape.selectOption({ label: 'Circle' })
+  await shape('Circle').check()
   await ready()
   assert(Buffer.from((await canvas(1)).data).equals(round))
-  pass('five more shapes keep the tone, warn when aligned and coarse, undo, and the circle returns unchanged')
+  pass('six more shapes keep the tone, warn when aligned and coarse, undo, and the circle returns unchanged')
   const thin = mean(screened, ...line)
   await toggle('Fine detail').click()
   await ready()
@@ -490,7 +505,7 @@ try {
   for (let i = 0; i < 8; i++) await button('Zoom in').click()
   await page.waitForFunction(() => document.querySelectorAll('canvas')[1].width === 3307)
   await ready()
-  await shape.selectOption({ label: 'Diamond' })
+  await shape('Diamond').check()
   await ready()
   assert.equal(await size(), 3307) // Edits up close stay exact.
   await button('Fit').click()

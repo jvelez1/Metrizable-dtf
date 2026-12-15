@@ -64,18 +64,23 @@ fn area_rank(r2: f64, stretch: f64) -> f64 {
     let outside = segment(0.5) + segment(0.5 * stretch);
     ((std::f64::consts::PI * r2 - 2. * outside) / stretch).clamp(0., 1.)
 }
-const SHAPES: u32 = 6;
+// The same for the diamond |u| + stretch · |v| = d, without the tips beyond the cell sides.
+fn diamond_rank(d: f64, stretch: f64) -> f64 {
+    let tips = (d - 0.5).max(0.).powi(2) + (d - 0.5 * stretch).max(0.).powi(2);
+    (2. * (d * d - tips) / stretch).clamp(0., 1.)
+}
+const SHAPES: u32 = 7;
 /// Fraction of the cell that fills before this position, from -0.5 to 0.5 on each axis.
 /// Each shape covers exactly the requested area, so changing it keeps the tone.
 fn rank(shape: u32, u: f64, v: f64) -> f64 {
     let (a, b) = (u.abs(), v.abs());
     match shape {
         1 => 4. * a.max(b).powi(2), // Square
-        2 if a + b <= 0.5 => 2. * (a + b).powi(2), // Diamond
-        2 => 1. - 2. * (1. - a - b).powi(2),
-        3 => area_rank(u * u + 2.25 * v * v, 1.5), // Ellipse
-        4 => 2. * b,                               // Line
-        5 => 1. - (1. - 2. * a.min(b)).powi(2),    // Crosshatch
+        2 => diamond_rank(a + b, 1.),
+        3 => diamond_rank(a + 1.75 * b, 1.75), // Rhombus
+        4 => area_rank(u * u + 2.25 * v * v, 1.5), // Ellipse
+        5 => 2. * b, // Lines
+        6 => 1. - (1. - 2. * a.min(b)).powi(2), // Crosshatch
         _ => area_rank(u * u + v * v, 1.),
     }
 }

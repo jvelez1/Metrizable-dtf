@@ -557,6 +557,45 @@ h2 button {
 .gap {
   gap: 14px;
 }
+.shapes {
+  display: flex;
+  gap: 4px;
+}
+.shapes label {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: 1;
+  height: 34px;
+  color: #9da6b1;
+  background: #14171a;
+  border: 1px solid #353b41;
+  border-radius: 6px;
+}
+.shapes input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.shapes svg {
+  width: 18px;
+  fill: currentColor;
+}
+.shapes label:hover {
+  color: var(--light);
+}
+.shapes label:has(:checked) {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.shapes label:has(:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 .field + .gap,
 .field + .alert,
 .alert + .gap {

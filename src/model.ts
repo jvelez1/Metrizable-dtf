@@ -16,7 +16,7 @@ export const base = {
   smooth: true,
 }
 // In the order of the engine's shape numbers.
-export const shapes = ['circle', 'square', 'diamond', 'ellipse', 'lines', 'crosshatch'] as const
+export const shapes = ['circle', 'square', 'diamond', 'rhombus', 'ellipse', 'lines', 'crosshatch'] as const
 export type Shape = (typeof shapes)[number]
 // Only a shape other than the circle is stored. Projects without one keep their exact bytes
 // and still open in versions that only know the circle.
@@ -51,6 +51,37 @@ export const draftScale = (w: number, h: number) => Math.min(1, 1800 / Math.max(
 export const widthAt = (px: number, ppi: number) => Math.round((px * 25400) / ppi) / 1000
 export const heightMM = (s: Settings, source: Source) =>
   Math.round(((s.width * source.height) / source.width) * 1000) / 1000
+// Long radius, in cells, of the ellipse that covers this fraction of a cell. Inverts the engine's rank.
+function radius(coverage: number, stretch: number) {
+  const segment = (r: number, side: number) =>
+    r > side ? r * r * Math.acos(side / r) - side * Math.sqrt(r * r - side * side) : 0
+  let low = 0,
+    high = stretch
+  for (let i = 0; i < 40; i++) {
+    const r = (low + high) / 2
+    const area = Math.PI * r * r - 2 * segment(r, 0.5) - 2 * segment(r, stretch / 2)
+    if (area < coverage * stretch) low = r
+    else high = r
+  }
+  return low
+}
+// Thinnest ink and gap of a solid area in mm. Separate dots and holes count by the largest disc
+// that fits inside, continuous lines and channels by their narrowest point.
+export function finest({ shape, lpi, reduction }: Settings) {
+  const gap = reduction / 100,
+    ink = 1 - gap
+  const diamond = (c: number, stretch: number) => Math.sqrt((2 * c * stretch) / (1 + stretch ** 2))
+  const cells = {
+    circle: () => [2 * radius(ink, 1), Math.SQRT2 - 2 * radius(ink, 1)],
+    square: () => [Math.sqrt(ink), 1 - Math.sqrt(ink)],
+    diamond: () => [diamond(ink, 1), diamond(gap, 1)],
+    rhombus: () => [diamond(ink, 1.75), diamond(gap, 1.75)],
+    ellipse: () => [radius(ink, 1.5) / 0.75, 1 - radius(ink, 1.5) / 0.75],
+    lines: () => [ink, gap],
+    crosshatch: () => [1 - Math.sqrt(gap), Math.sqrt(gap)],
+  }[shape ?? 'circle']()
+  return cells.map((c) => (Math.min(1, Math.max(0, c)) * 25.4) / lpi)
+}
 export const stem = (name: string) =>
   name
     .replace(/\.[^.]*$/, '')

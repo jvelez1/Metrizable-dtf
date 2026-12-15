@@ -39,6 +39,7 @@
     advance,
     confirm,
     draftScale,
+    finest,
     heightMM,
     importWidth,
     shapes,
@@ -55,6 +56,15 @@
 
   let lang = 'en'
   $: t = (s: string) => translate(lang, s)
+  const icons: Record<Shape, string> = {
+    circle: 'M8 3a5 5 0 1 0 .01 0z',
+    square: 'M3.5 3.5h9v9h-9z',
+    diamond: 'M8 2l6 6-6 6-6-6z',
+    rhombus: 'M1 8l7-4 7 4-7 4z',
+    ellipse: 'M8 4a6.5 4 0 1 0 .01 0z',
+    lines: 'M2 3h12v2H2zM2 7h12v2H2zM2 11h12v2H2z',
+    crosshatch: 'M2 4h12v1.6H2zM2 10.4h12V12H2zM4 2h1.6v12H4zM10.4 2H12v12h-1.6z',
+  }
   $: shapeName = (s: Shape = 'circle') => t(s[0].toUpperCase() + s.slice(1))
   $: message = (code: string) => issue(lang, code)
   let doc: DocumentState | undefined
@@ -1014,21 +1024,21 @@
             ></button>
           </h2>
           {#if settings.screen}
-            <label class="field">
-              <span>{t('Shape')}</span>
-              <span class="input">
-                <select
-                  aria-label={t('Shape')}
-                  value={settings.shape ?? 'circle'}
-                  on:change={(e) => {
-                    const shape = shapes[e.currentTarget.selectedIndex]
-                    change({ shape: shape === 'circle' ? undefined : shape })
-                  }}
-                >
-                  {#each shapes as shape}<option value={shape}>{shapeName(shape)}</option>{/each}
-                </select>
-              </span>
-            </label>
+            <div class="field">
+              <span class="row">{t('Shape')}<b>{shapeName(settings.shape)}</b></span>
+              <div class="shapes" role="radiogroup" aria-label={t('Shape')}>
+                {#each shapes as shape}<label title={shapeName(shape)}>
+                    <input
+                      type="radio"
+                      name="shape"
+                      aria-label={shapeName(shape)}
+                      checked={shape === (settings.shape ?? 'circle')}
+                      on:change={() => change({ shape: shape === 'circle' ? undefined : shape })}
+                    />
+                    <svg viewBox="0 0 16 16" aria-hidden="true"><path d={icons[shape]} /></svg>
+                  </label>{/each}
+              </div>
+            </div>
             {#if settings.reduction === 0}<div class="alert">
                 <CircleAlert /><span>
                   {t('Solid areas show no pattern at 0% coverage reduction.')}
@@ -1054,6 +1064,12 @@
                 change={(angle) => change({ angle })}
               />
             </div>
+            {#if settings.shape === 'crosshatch' && settings.angle !== 45}<button
+                class="outline wide"
+                on:click={() => change({ angle: 45 })}
+              >
+                {t('Use 45° for a classic crosshatch')}
+              </button>{/if}
           {/if}
           <Slider
             label={t('Coverage reduction')}
@@ -1099,6 +1115,14 @@
                 {(25.4 / settings.lpi).toFixed(3)} mm · {(settings.ppi / settings.lpi).toFixed(2)} px
               </b>
             </div>{/if}
+          {#if settings.screen && settings.reduction % 100}
+            {#each finest(settings) as mm, i}<div class="row protect">
+                {t(i ? 'Thinnest gap' : 'Thinnest ink')}<b>
+                  {mm.toFixed(2)} mm · {((mm * settings.ppi) / 25.4).toFixed(1)} px
+                </b>
+              </div>{/each}
+            <p>{t('Measured in solid areas without protection. Ask your supplier for their limits.')}</p>
+          {/if}
           <div class="row protect">{t('Orientation')}<b>{t('Normal · unmirrored')}</b></div>
           {#if error}<div class="alert red"><CircleAlert />{message(error)}</div>{/if}
           {#each warnings as warning}<div class="alert">

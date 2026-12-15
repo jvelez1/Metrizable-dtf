@@ -29,6 +29,7 @@ const es: Record<string, string> = {
   Circle: 'Círculo',
   Square: 'Cuadrado',
   Diamond: 'Rombo',
+  Rhombus: 'Rombo alargado',
   Ellipse: 'Elipse',
   Lines: 'Líneas',
   Crosshatch: 'Líneas cruzadas',
@@ -102,6 +103,11 @@ const es: Record<string, string> = {
   'Solid areas show no pattern at 0% coverage reduction.':
     'Con 0 % de reducción de cobertura, las zonas sólidas no muestran la trama.',
   'Use 24%': 'Usar 24 %',
+  'Use 45° for a classic crosshatch': 'Usar 45° para un rayado clásico',
+  'Thinnest ink': 'Trazo más fino',
+  'Thinnest gap': 'Hueco más fino',
+  'Measured in solid areas without protection. Ask your supplier for their limits.':
+    'Medidas en zonas sólidas sin protección. Consulta los límites de tu proveedor.',
   'Unscreened opacity is reduced continuously.':
     'Sin semitono, la opacidad se reduce de forma continua.',
   'Confirm print width. Source size was inferred.':
