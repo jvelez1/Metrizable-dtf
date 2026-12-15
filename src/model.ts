@@ -1,0 +1,136 @@
+export const MAX_INPUT = 32 * 1024 * 1024
+export const base = {
+  width: 280,
+  ppi: 300,
+  lpi: 35,
+  angle: 22,
+  reduction: 0,
+  black: false,
+  white: false,
+  custom: false,
+  color: '#ff593f',
+  tolerance: 18,
+  screen: false,
+  fine: false,
+  glow: false,
+  smooth: true,
+}
+export type Settings = typeof base
+export type Source = {
+  name: string
+  type: 'svg' | 'png'
+  bytes: Uint8Array<ArrayBuffer>
+  width: number
+  height: number
+  mm: number
+  notes: string[]
+}
+export type DocumentState = { source: Source; snapshots: Settings[]; cursor: number }
+export const heightMM = (s: Settings, source: Source) =>
+  Math.round(((s.width * source.height) / source.width) * 1000) / 1000
+export const stem = (name: string) =>
+  name
+    .replace(/\.[^.]*$/, '')
+    .replace(/[^\p{L}\p{N}_. -]/gu, '_')
+    .slice(0, 96) || 'Artwork'
+
+export function check(s: Settings): Settings {
+  const valid = { ...base }
+  if (!s || typeof s !== 'object' || Object.keys(s).length !== Object.keys(base).length)
+    throw Error('project')
+  for (const field of Object.keys(valid) as (keyof Settings)[]) {
+    if (typeof s[field] !== typeof base[field]) throw Error('project')
+    Object.assign(valid, { [field]: s[field] })
+  }
+  for (const [v, min, max] of [
+    [s.width, 1, 2000],
+    [s.ppi, 72, 1200],
+    [s.lpi, 1, 200],
+    [s.angle, 0, 180],
+    [s.tolerance, 0, 100],
+    [s.reduction, 0, 100],
+  ]) {
+    if (!Number.isFinite(v) || v < min || v > max) throw Error('range')
+  }
+  if (
+    ![s.ppi, s.lpi, s.angle, s.tolerance, s.reduction].every(Number.isInteger) ||
+    !/^#[a-f0-9]{6}$/i.test(s.color)
+  )
+    throw Error('range')
+  return valid
+}
+
+export function header(s: Settings, source: Source, w = 0, h = 0) {
+  check(s)
+  const flags =
+    +s.black +
+    2 * +s.white +
+    4 * +s.custom +
+    8 * +s.screen +
+    16 * +s.fine +
+    32 * +s.glow +
+    64 * +s.smooth
+  const head = new Uint32Array(20)
+  head.set([
+    1,
+    Math.round(s.width * 1000),
+    Math.round(heightMM(s, source) * 1000),
+    s.ppi,
+    s.lpi,
+    s.angle,
+    flags,
+    s.tolerance,
+    parseInt(s.color.slice(1), 16),
+    s.reduction,
+    w,
+    h,
+  ])
+  return head
+}
+export interface Outputs {
+  id: number
+  error?: string
+  rendered?: Uint8ClampedArray<ArrayBuffer>
+  before?: Uint8ClampedArray<ArrayBuffer>
+  w: number
+  h: number
+  tw: number
+  th: number
+  inputCoverage: number
+  coverage: number
+  visible: number
+  partial: number
+  png?: Uint8Array<ArrayBuffer>
+}
+export type Request = {
+  id: number
+  settings: Settings
+  source: Source
+  mode: 'draft' | 'detail' | 'export'
+  token: string
+}
+export type Engine = {
+  memory: WebAssembly.Memory
+  reserve: (size: number) => number
+  process: () => number
+}
+
+export function rust(engine: Engine, head: Uint32Array, rgba?: Uint8ClampedArray) {
+  const len = 80 + (rgba?.length ?? 0)
+  const ptr = engine.reserve(len)
+  if (!ptr) throw Error('size')
+  const view = new Uint8Array(engine.memory.buffer, ptr, len)
+  view.set(new Uint8Array(head.buffer), 0)
+  if (rgba) view.set(rgba, 80)
+  const status = engine.process()
+  if (status) throw Error(['', 'range', 'lpi', 'size'][status] ?? 'render')
+  // An allocation during processing can grow memory and detach the input view.
+  head.set(new Uint32Array(engine.memory.buffer, ptr, 20))
+  if (rgba) rgba.set(new Uint8Array(engine.memory.buffer, ptr + 80, rgba.length))
+}
+export function advance(doc: DocumentState, settings: Settings, replace = false): DocumentState {
+  const snapshots = doc.snapshots.slice(0, doc.cursor + (replace ? 0 : 1))
+  snapshots.push(check(settings))
+  if (snapshots.length > 100) snapshots.shift()
+  return { ...doc, snapshots, cursor: snapshots.length - 1 }
+}

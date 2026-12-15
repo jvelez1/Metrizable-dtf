@@ -1,0 +1,88 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { JSDOM } from 'jsdom'
+import { load, pack, inspectSvg, inspect } from '../src/files'
+import { advance, header, heightMM, base, rust } from '../src/model'
+import type { Engine } from '../src/model'
+import { readFileSync } from 'node:fs'
+import { png } from '../src/png'
+
+const { window: w } = new JSDOM('')
+Object.assign(globalThis, { DOMParser: w.DOMParser, XMLSerializer: w.XMLSerializer })
+const sample = (attrs: string, content = '') =>
+  new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" ' + attrs + '>' + content + '</svg>')
+const source = sample(
+  'width="10in" height="2.54cm" viewBox="50 100 1000 100"',
+  '<path fill="#ace" d="M50 100h100v100Z"/>',
+)
+test('physical SVG units and viewBox origin survive resizing', async () => {
+  const doc = await load('test.svg', source)
+  assert.equal(doc.snapshots[0].width, 254)
+  assert.equal(heightMM(doc.snapshots[0], doc.source), 25.4)
+  assert.equal(heightMM({ ...base, width: 300 }, doc.source), 30)
+  assert(inspectSvg(source).normalized.includes('viewBox="50 100 1000 100"'))
+  assert.equal(inspectSvg(sample('width="96" height="48"')).mm, 25.4)
+  assert.equal(inspectSvg(sample('viewBox="0 0 20 20"')).notes[0], 'scale')
+})
+test('untrusted SVG is rejected before render', () => {
+  for (const payload of [
+    '<script/>',
+    '<text>Hi</text>',
+    '<image href="https://invalid"/>',
+    '<path style="fill:url(https://invalid)"/>',
+    '<g onload="void 0"/>',
+    '<g filter="url(#f)"/>',
+    '<g>'.repeat(66) + '</g>'.repeat(66),
+  ]) {
+    assert.throws(() => inspectSvg(sample('viewBox="0 0 1 1"', payload)))
+  }
+  assert.throws(() => inspectSvg(sample('viewBox="0 0 -1 1"')))
+})
+test('portable project round trips original bytes, undo cursor and redo branch, detects tampering', async () => {
+  let doc = await load('diseño.svg', source)
+  doc = advance(doc, { ...base, width: 12 })
+  doc = advance(doc, { ...base, width: 14 })
+  doc.cursor = 1
+  const bytes = new Uint8Array(await (await pack(doc)).arrayBuffer())
+  const again = await load('sample.mdtf', bytes)
+  assert.deepEqual(again, doc)
+  const branch = advance(again, { ...base, width: 16 })
+  assert.deepEqual(
+    branch.snapshots.map((s) => s.width),
+    [254, 12, 16],
+  )
+  for (let i = 0; i < 120; i++) doc = advance(doc, { ...base, width: 100 + i })
+  assert.equal(doc.snapshots.length, 100)
+  bytes[21] ^= 3
+  await assert.rejects(load('sample.mdtf', bytes), /damaged/)
+})
+test('PNG header physics, malformed streams and oversize inputs', () => {
+  const b = png(new Uint8ClampedArray(400 * 2 * 4), 400, 2, 10000)
+  assert.throws(() => inspect('extreme.png', b), /size/)
+  const valid = png(new Uint8ClampedArray(400 * 200 * 4), 400, 200, 10000)
+  assert.equal(inspect('400.png', valid).mm, 40)
+  assert.throws(() => inspect('missing-end.png', valid.slice(0, -12)), /png/)
+  new DataView(valid.buffer).setUint32(16, 100000000)
+  assert.throws(() => inspect('oversize.png', valid), /size/)
+})
+test('actual WASM gives the expected full size and blocks invalid screen pitch', async () => {
+  const { instance } = await WebAssembly.instantiate(readFileSync('src/engine.wasm'))
+  const engine = instance.exports as unknown as Engine
+  const d = inspect('test.svg', source)
+  const h = header({ ...base, width: 254 }, d)
+  rust(engine, h)
+  assert.deepEqual([...h.slice(12, 15)], [3000, 300, 11811])
+  assert.throws(() => rust(engine, header({ ...base, lpi: 150, screen: true }, d)), /lpi/)
+  assert.throws(() => rust(engine, header({ ...base, width: 2000, ppi: 1200 }, d)), /size/)
+})
+test('partially transparent color from resvg is straightened exactly once', async () => {
+  const { initWasm, Resvg } = await import('@resvg/resvg-wasm')
+  await initWasm(readFileSync('node_modules/@resvg/resvg-wasm/index_bg.wasm'))
+  const r = new Resvg(
+    sample('width="1" height="1"', '<rect width="1" height="1" fill="#804020" opacity="0.5"/>'),
+  )
+  const img = r.render()
+  assert.deepEqual([...img.pixels], [64, 32, 16, 128])
+  img.free()
+  r.free()
+})

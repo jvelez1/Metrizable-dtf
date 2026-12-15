@@ -1,0 +1,101 @@
+import { initWasm, Resvg } from '@resvg/resvg-wasm'
+import resvg from '@resvg/resvg-wasm/index_bg.wasm?url&inline'
+import core from './engine.wasm?url&inline'
+import { header, rust } from './model'
+import type { Request, Outputs, Engine } from './model'
+import { png } from './png'
+
+function binary(uri: string) {
+  return Uint8Array.from(atob(uri.slice(uri.indexOf(',') + 1)), (c) => c.charCodeAt(0))
+}
+const engine = WebAssembly.instantiate(binary(core)).then(
+  ({ instance }) => instance.exports as unknown as Engine,
+)
+let ready: Promise<void> | undefined
+type Task = Request & { normalized?: string; endpoint?: string }
+async function pixels(task: Task, w: number, h: number) {
+  if (task.source.type === 'svg') {
+    await (ready ??= initWasm(binary(resvg)))
+    const svg = task.normalized!.replace(/<svg\b/, '<svg width="' + w + '" height="' + h + '"')
+    const r = new Resvg(svg, { font: { loadSystemFonts: false } })
+    try {
+      if (r.width !== w || r.height !== h) throw Error('svg')
+      const img = r.render()
+      try {
+        const data = new Uint8ClampedArray(img.pixels)
+        for (let i = 3; i < data.length; i += 4) {
+          const a = data[i]
+          if (a > 0 && a < 255) for (let k = i - 3; k < i; k++) data[k] = (data[k] * 255) / a
+        }
+        return data
+      } finally {
+        img.free()
+      }
+    } finally {
+      r.free()
+    }
+  }
+  const bitmap = await createImageBitmap(new Blob([task.source.bytes], { type: 'image/png' }), {
+    imageOrientation: 'from-image',
+  })
+  try {
+    const c = new OffscreenCanvas(w, h)
+    const ctx = c.getContext('2d', { willReadFrequently: true, colorSpace: 'srgb' })
+    if (!ctx) throw Error('render')
+    ctx.imageSmoothingQuality = 'high'
+    ctx.drawImage(bitmap, 0, 0, w, h)
+    return ctx.getImageData(0, 0, w, h).data
+  } finally {
+    bitmap.close()
+  }
+}
+async function process(task: Task) {
+  const { source, settings, id, mode } = task
+  const head = header(settings, source)
+  rust(await engine, head)
+  const [tw, th] = head.subarray(12, 14)
+  const scale = mode === 'draft' ? Math.min(1, 1800 / Math.max(tw, th)) : 1
+  const w = Math.max(1, Math.round(tw * scale)),
+    h = Math.max(1, Math.round(th * scale))
+  head[10] = w
+  head[11] = h
+  const rendered = await pixels(task, w, h)
+  const before = mode !== 'export' ? rendered.slice() : undefined
+  if (task.endpoint && mode === 'export') {
+    const res = await fetch(task.endpoint + '/api/render', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + task.token },
+      body: new Blob([head, rendered]),
+    })
+    if (!res.ok) throw Error(res.status === 401 ? 'auth' : 'render')
+    const data = await res.arrayBuffer()
+    if (data.byteLength !== 80 + rendered.byteLength) throw Error('render')
+    head.set(new Uint32Array(data, 0, 20))
+    rendered.set(new Uint8Array(data, 80))
+  } else rust(await engine, head, rendered)
+  const info: Outputs = {
+    id,
+    w,
+    h,
+    tw,
+    th,
+    inputCoverage: head[15] / 10000,
+    coverage: head[16] / 10000,
+    visible: head[17],
+    partial: head[18],
+  }
+  if (mode === 'export') {
+    if (!head[17]) throw Error('empty')
+    info.png = png(rendered, w, h, head[14])
+    self.postMessage(info, { transfer: [info.png.buffer] })
+  } else {
+    info.before = before
+    info.rendered = rendered
+    self.postMessage(info, { transfer: [before!.buffer, rendered.buffer] })
+  }
+}
+self.onmessage = (event: MessageEvent<Task>) => {
+  process(event.data).catch((err) =>
+    self.postMessage({ id: event.data.id, error: err?.message ?? 'render' }),
+  )
+}

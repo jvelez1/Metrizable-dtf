@@ -1,0 +1,258 @@
+// Execute the shipped single-file app and its real inline worker in a DOM harness.
+// Only browser-native UI/device APIs are stubbed. SVG rendering, WASM and PNG encoding are real.
+import { PNG } from 'pngjs'
+import { JSDOM } from 'jsdom'
+import assert from 'node:assert/strict'
+import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
+import { inflateSync } from 'node:zlib'
+import { runInNewContext } from 'node:vm'
+import { setTimeout as wait } from 'node:timers/promises'
+
+const html = readFileSync('dist/index.html', 'utf8')
+const dom = new JSDOM(html, {
+  url: 'file:///tmp/Metrizable.html',
+  runScripts: 'outside-only',
+  pretendToBeVisual: true,
+})
+const { window: w } = dom
+const { document } = w
+const blobs = new Map(),
+  files = new Map(),
+  canvases = new Map()
+w.URL.createObjectURL = (b) => {
+  const key = 'blob:' + blobs.size
+  blobs.set(key, b)
+  return key
+}
+w.URL.revokeObjectURL = (k) => blobs.delete(k)
+w.HTMLAnchorElement.prototype.click = function () {
+  files.set(this.download, blobs.get(this.href))
+}
+w.HTMLDialogElement.prototype.showModal = function () {
+  this.open = true
+}
+w.HTMLDialogElement.prototype.close = function () {
+  this.open = false
+}
+w.HTMLCanvasElement.prototype.getContext = function () {
+  return {
+    putImageData: (buf) => canvases.set(this, buf),
+    getImageData: () => ({ data: [20, 40, 60, 220] }),
+  }
+}
+class ImageData {
+  constructor(data, width, height) {
+    Object.assign(this, { data, width, height })
+  }
+}
+class ResizeObserver {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+async function createImageBitmap(blob) {
+  const decoded = PNG.sync.read(Buffer.from(await blob.arrayBuffer()), { checkCRC: true })
+  return { ...decoded, close() {} }
+}
+class OffscreenCanvas {
+  constructor(width, height) {
+    Object.assign(this, { width, height })
+  }
+  getContext() {
+    let input
+    return {
+      drawImage: (bitmap, x, y, w, h) => {
+        assert.equal(bitmap.width, w)
+        assert.equal(bitmap.height, h)
+        input = bitmap.data
+      },
+      getImageData: () => ({ data: new Uint8ClampedArray(input) }),
+    }
+  }
+}
+class Worker {
+  constructor(url) {
+    const self = {
+      postMessage: (msg) => {
+        if (!this.closed) this.onmessage({ data: msg })
+      },
+    }
+    this.ready = (blobs.get(url) ?? new Blob([decodeURIComponent(url.slice(url.indexOf(',') + 1))]))
+      .text()
+      .then((code) => {
+        runInNewContext(code.replaceAll('import.meta.url', '"blob:unit"'), {
+          self,
+          OffscreenCanvas,
+          createImageBitmap,
+          URL: w.URL,
+          Blob,
+          TextDecoder,
+          TextEncoder,
+          WebAssembly,
+          Uint8Array,
+          Uint32Array,
+          Uint8ClampedArray,
+          ArrayBuffer,
+          DataView,
+          atob,
+          console,
+          Response,
+          Request,
+          fetch: () => {
+            throw Error('Network access')
+          },
+        })
+        return self
+      })
+  }
+  addEventListener() {}
+  async postMessage(data) {
+    const self = await this.ready
+    if (!this.closed) self.onmessage({ data })
+  }
+  terminate() {
+    this.closed = true
+  }
+}
+Object.assign(w, {
+  createImageBitmap,
+  Worker,
+  ImageData,
+  ResizeObserver,
+  Blob,
+  TextEncoder,
+  TextDecoder,
+  structuredClone,
+  DataView,
+  ArrayBuffer,
+  Uint8Array,
+  Uint8ClampedArray,
+  Uint32Array,
+})
+Object.defineProperty(w.crypto, 'subtle', { value: crypto.subtle })
+w.eval(document.querySelector('script[type="module"]').textContent)
+const button = (label) =>
+  [...document.querySelectorAll('button')].find(
+    (x) => x.textContent.trim() === label || x.getAttribute('aria-label') === label,
+  )
+const click = (label) => {
+  const b = button(label)
+  assert(b, label)
+  assert(!b.disabled, label + ' was disabled')
+  b.click()
+}
+async function until(fn) {
+  for (let n = 0; n < 400; n++) {
+    if (fn()) return
+    await wait(15)
+  }
+  throw Error(document.body.textContent.slice(0, 2000))
+}
+await until(() => canvases.size === 2)
+assert(document.body.textContent.includes('Summit Trail Club.svg'))
+const canvas = [...document.querySelectorAll('canvas')]
+assert.notDeepEqual(
+  canvases.get(canvas[0]).data.slice(1000000, 1100000),
+  canvases.get(canvas[1]).data.slice(1000000, 1100000),
+)
+click('Split')
+await wait(1)
+assert(document.querySelector('input.wipe'))
+click('Processed')
+click('EN')
+await wait(1)
+assert.equal(document.documentElement.lang, 'es')
+assert(button('Exportar PNG'))
+click('ES')
+await wait(1)
+const set = (name, value) => {
+  const input = document.querySelector('[aria-label="' + name + '"]')
+  input.value = value
+  input.dispatchEvent(new w.Event('change', { bubbles: true }))
+}
+set('Width', '254,0')
+await wait(2)
+assert.equal(document.querySelector('[aria-label="Width"]').value, '254')
+click('Undo')
+await wait(1)
+assert.equal(document.querySelector('[aria-label="Width"]').value, '280')
+click('Redo')
+await wait(1)
+assert.equal(document.querySelector('[aria-label="Width"]').value, '254')
+click('Black')
+click('White')
+click('Custom')
+click('Glow & neon')
+await until(() => !button('Export PNG').disabled)
+click('Save project')
+await until(() => files.size === 1)
+const [name, project] = [...files][0]
+assert(name.endsWith('.mdtf'))
+const upload = async (blob, name) => {
+  const file = document.querySelector('input[type=file]')
+  Object.defineProperty(file, 'files', {
+    value: [{ size: blob.size, name, arrayBuffer: () => blob.arrayBuffer() }],
+    configurable: true,
+  })
+  file.dispatchEvent(new w.Event('change', { bubbles: true }))
+  await wait(50)
+}
+await upload(new Blob(['<svg xmlns="http://www.w3.org/2000/svg"><script/></svg>']), 'unsafe.svg')
+assert(document.querySelector('.toast').textContent.includes('blocked'))
+await upload(project, name)
+await until(() => button('Replace'))
+click('Replace')
+await wait(1)
+await until(() => !button('Export PNG').disabled)
+assert.equal(document.querySelector('[aria-label="Width"]').value, '254')
+assert.equal(canvases.get(canvas[0]).height, 1800)
+click('Exact preview')
+await wait(5)
+await until(() => canvases.get(canvas[0]).height === 3429 && !button('Export PNG').disabled)
+click('Preflight')
+await wait(10)
+assert(document.body.textContent.includes('Screen cell'))
+click('Export PNG')
+await wait(1)
+click('Download PNG')
+await until(() => files.size === 2)
+const [pngName, pngFile] = [...files][1]
+const bytes = Buffer.from(await pngFile.arrayBuffer())
+assert(pngName.endsWith('.png'))
+assert.equal(bytes.readUInt32BE(16), 3000)
+assert.equal(bytes.readUInt32BE(20), 3429)
+assert.equal(bytes[25], 6)
+let data, ppm
+for (let i = 8; i < bytes.length;) {
+  const n = bytes.readUInt32BE(i),
+    type = bytes.toString('utf8', i + 4, i + 8)
+  if (type === 'pHYs') ppm = bytes.readUInt32BE(i + 8)
+  if (type === 'IDAT') data = inflateSync(bytes.subarray(i + 8, i + 8 + n))
+  i += n + 12
+}
+assert.equal(ppm, 11811)
+assert.equal(data.length, 12001 * 3429)
+assert.equal(data[4], 0)
+const decoded = PNG.sync.read(bytes, { checkCRC: true })
+const pixels = canvases.get(canvas[1]).data
+assert.equal(decoded.data.length, pixels.length)
+assert.equal(Buffer.compare(decoded.data, Buffer.from(pixels)), 0)
+const fixture = new PNG({ width: 12, height: 6 })
+for (let i = 0; i < fixture.data.length; i += 4)
+  fixture.data.set([250, 66, 33, i % 12 === 0 ? 0 : 255], i)
+await upload(new Blob([PNG.sync.write(fixture)]), 'small.png')
+await until(() => button('Replace'))
+click('Replace')
+await wait(10)
+await until(() => !button('Export PNG').disabled)
+assert.equal(canvases.get(canvas[1]).width, 12)
+assert.equal(canvases.get(canvas[1]).height, 6)
+assert.equal(Buffer.compare(fixture.data, Buffer.from(canvases.get(canvas[1]).data)), 0)
+mkdirSync('test-results', { recursive: true })
+writeFileSync('test-results/export.png', bytes)
+console.log(
+  'PASS offline bundle, real SVG worker, split view, EN/ES, sizes, undo/redo, all knockouts, protections, rejected script, .mdtf reload, preflight, small PNG import, transparent PNG equals full preview',
+  bytes.length,
+  'bytes',
+)
+w.close()

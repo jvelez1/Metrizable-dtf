@@ -1,0 +1,19 @@
+[package]
+name = "metrizable-dtf"
+edition = "2021"
+version = "0.1.0"
+publish = false
+
+[lib]
+path = "engine/src/lib.rs"
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "metrizable"
+path = "engine/src/main.rs"
+
+[profile.release]
+opt-level = 3
+lto = true
+strip = true
+panic = "abort"

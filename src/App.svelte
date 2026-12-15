@@ -1,0 +1,1003 @@
+<script lang="ts">
+  import { onMount, tick } from 'svelte'
+  import {
+    FolderOpen,
+    Download,
+    Upload,
+    Undo2,
+    Redo2,
+    Save,
+    Globe,
+    Plus,
+    Minus,
+    Maximize,
+    Hand,
+    Pipette,
+    Scan,
+    ScanLine,
+    Contrast,
+    SlidersHorizontal,
+    ClipboardCheck,
+    ChevronRight,
+    Link2,
+    CircleAlert,
+    LoaderCircle,
+    X,
+    RotateCcw,
+    Image as Picture,
+    FileImage,
+    Columns2,
+    ChevronsLeftRight,
+    ShieldCheck,
+    Layers,
+    Ruler,
+  } from '@lucide/svelte'
+  import Field from './Field.svelte'
+  import Slider from './Slider.svelte'
+  import { base, advance, heightMM, stem } from './model'
+  import type { Settings, DocumentState, Outputs } from './model'
+  import { inspectSvg, load, pack, download } from './files'
+  import { translate, issue } from './strings'
+  import { endpoint, hosted, token, restore, persist } from './service'
+  import Worker from './render.worker?worker&inline'
+  import sample from './summit.svg?raw'
+
+  let lang = 'en'
+  $: t = (s: string) => translate(lang, s)
+  $: message = (code: string) => issue(lang, code)
+  let doc: DocumentState | undefined
+  let normalized: string | undefined
+  let art: HTMLInputElement
+  let file: HTMLInputElement
+  let stage: HTMLDivElement
+  let after: HTMLCanvasElement
+  let before: HTMLCanvasElement
+  let modal: HTMLDialogElement
+  let pending: DocumentState | undefined
+  let modalKind: 'export' | 'replace' = 'export'
+  let settings = base
+  let result: Outputs | undefined
+  let busy = false,
+    exporting = false,
+    error = '',
+    notice = '',
+    problem = '',
+    status = '',
+    sampleActive = true
+  let detail = false,
+    picking = false,
+    dragFiles = false
+  let preview: Worker | undefined, output: Worker | undefined
+  let view = 'Processed',
+    bg = 'Ink',
+    split = 50,
+    tab = 'Prepare'
+  let zoom = 1,
+    panX = 0,
+    panY = 0,
+    sw = 0,
+    sh = 0,
+    startX = 0,
+    startY = 0
+  let panning = false,
+    ticket = 0,
+    saveSeq = 0,
+    loadingSeq = 0
+  let timer: ReturnType<typeof setTimeout>,
+    toastTimer: ReturnType<typeof setTimeout>,
+    saveTimer: ReturnType<typeof setTimeout>
+  let initial = true
+  let revisionAtReview = -1
+  const choices = ['Original', 'Split', 'Processed']
+  const backgrounds = ['Transparent', 'Ink', 'Paper']
+  $: ratio = doc ? doc.source.width / doc.source.height : 1
+  $: mmH = doc ? heightMM(settings, doc.source) : 0
+  $: fitW = Math.max(1, Math.min(sw - 130, (sh - 155) * ratio))
+  $: width = fitW * zoom
+  $: height = width / ratio
+  $: left = (sw - width) / 2 + panX
+  $: top = (sh - height) / 2 + panY - 13
+  $: pxScale = result ? (width * devicePixelRatio) / result.tw : 1
+  $: ppi = doc?.source.type === 'png' ? (doc.source.width * 25.4) / settings.width : Infinity
+  $: warnings = alerts(doc, settings, result, ppi, mmH)
+  $: controls = doc && !busy && !error && result && !exporting
+  $: edited = doc && doc.cursor > 0
+  $: exact = result && result.w === result.tw && result.h === result.th
+  $: markers = Array.from({ length: 11 }, (_, i) => i / 10)
+  $: if (lang) document.documentElement.lang = lang
+
+  function alerts(
+    d: DocumentState | undefined,
+    s: Settings,
+    r: Outputs | undefined,
+    quality: number,
+    h: number,
+  ) {
+    const warnings: string[] = []
+    if (d?.source.notes.includes('scale'))
+      warnings.push('Confirm print width. Source size was inferred.')
+    if (d?.source.notes.includes('icc'))
+      warnings.push('Embedded profile detected. Browser conversion to sRGB is unverified.')
+    if (s.ppi < 300) warnings.push('Export resolution is below the 300 ppi reference.')
+    if (quality < 299.95)
+      warnings.push('Source resolution below 300 ppi. Enlarging cannot recover detail.')
+    if (s.width > 560 || h > 1000)
+      warnings.push('Larger than a 560 × 1,000 mm sheet in this orientation.')
+    if (r?.visible === 0) warnings.push('No ink left')
+    if (r && r.visible === r.w * r.h) warnings.push('No clear pixels detected. Check the background.')
+    if (r && (r.partial > 0 || s.screen))
+      warnings.push('Check partial opacity and screened gaps with your supplier.')
+    return warnings
+  }
+  function toast(text: string) {
+    clearTimeout(toastTimer)
+    notice = text
+    toastTimer = setTimeout(() => (notice = ''), 3600)
+  }
+  async function example() {
+    const d = await load('Summit Trail Club.svg', new TextEncoder().encode(sample))
+    return {
+      ...d,
+      snapshots: [{ ...base, width: 280, screen: true, reduction: 24, angle: 22, fine: true }],
+    }
+  }
+  onMount(() => {
+    let stop = false
+    try {
+      lang = localStorage.getItem('mdtf-lang') === 'es' ? 'es' : 'en'
+    } catch {}
+    async function init() {
+      let d
+      if (hosted)
+        try {
+          d = await restore()
+        } catch (e) {
+          problem = (e as Error).message === 'auth' ? 'auth' : 'save'
+        }
+      if (stop) return
+      if (d) openDocument(d, false, true)
+      else openDocument(await example(), true, true)
+      initial = false
+    }
+    init().catch(() => {
+      error = 'render'
+      initial = false
+    })
+    return () => {
+      stop = true
+      preview?.terminate()
+      output?.terminate()
+      clearTimeout(timer)
+      clearTimeout(toastTimer)
+      clearTimeout(saveTimer)
+    }
+  })
+  function language() {
+    lang = lang === 'en' ? 'es' : 'en'
+    try {
+      localStorage.setItem('mdtf-lang', lang)
+    } catch {}
+  }
+  function openDocument(d: DocumentState, isSample = false, boot = false) {
+    normalized = d.source.type === 'svg' ? inspectSvg(d.source.bytes).normalized : undefined
+    doc = d
+    settings = d.snapshots[d.cursor]
+    sampleActive = isSample
+    fit()
+    detail = false
+    view = 'Processed'
+    tab = 'Prepare'
+    picking = false
+    result = undefined
+    status = boot ? (hosted && !isSample ? 'Saved locally' : '') : 'Unsaved changes'
+    if (!boot) saveLater()
+    render(0)
+  }
+  async function upload(f?: File) {
+    if (!f || exporting || initial) return
+    const seq = ++loadingSeq
+    try {
+      if (f.size > 36 * 1024 * 1024) throw Error('size')
+      const d = await load(f.name, new Uint8Array(await f.arrayBuffer()))
+      if (seq !== loadingSeq) return
+      if (d.source.type === 'png') {
+        const image = await createImageBitmap(new Blob([d.source.bytes], { type: 'image/png' }))
+        image.close()
+      }
+      if (seq !== loadingSeq) return
+      if (doc && (!sampleActive || edited)) {
+        pending = d
+        modalKind = 'replace'
+        modal.showModal()
+      } else openDocument(d)
+    } catch (e) {
+      toast(message((e as Error).message))
+    }
+  }
+  function receive(e: Event) {
+    const input = e.currentTarget as HTMLInputElement
+    upload(input.files?.[0])
+    input.value = ''
+  }
+  function fit() {
+    zoom = 1
+    panX = panY = 0
+  }
+  function scale(v: number, x = sw / 2, y = sh / 2 - 13) {
+    const next = Math.max(0.1, Math.min(100, v))
+    panX = ((panX + sw / 2 - x) * next) / zoom + x - sw / 2
+    panY = ((panY + sh / 2 - 13 - y) * next) / zoom + y - sh / 2 + 13
+    zoom = next
+  }
+  function actual() {
+    if (!result || busy) return
+    if (!exact) {
+      detail = true
+      render(0)
+    }
+    fit()
+    scale(result.tw / (fitW * devicePixelRatio))
+  }
+  function handleWheel(e: WheelEvent) {
+    e.preventDefault()
+    const box = stage.getBoundingClientRect()
+    scale(
+      zoom * Math.exp(-Math.max(-100, Math.min(100, e.deltaY)) * 0.003),
+      e.clientX - box.left,
+      e.clientY - box.top,
+    )
+  }
+  function start(e: PointerEvent) {
+    if (!result || e.button !== 0) return
+    if (picking) {
+      const rect = before.getBoundingClientRect()
+      const x = Math.floor(((e.clientX - rect.left) * before.width) / rect.width),
+        y = Math.floor(((e.clientY - rect.top) * before.height) / rect.height)
+      if (x < 0 || y < 0 || x >= before.width || y >= before.height) {
+        toast(message('sample'))
+        return
+      }
+      const pixel = before.getContext('2d')!.getImageData(x, y, 1, 1).data
+      if (!pixel[3]) {
+        toast(message('sample'))
+        return
+      }
+      const hex = '#' + [...pixel.slice(0, 3)].map((n) => n.toString(16).padStart(2, '0')).join('')
+      change({ color: hex, custom: true })
+      picking = false
+      view = 'Processed'
+      return
+    }
+    stage.setPointerCapture(e.pointerId)
+    panning = true
+    startX = e.clientX - panX
+    startY = e.clientY - panY
+  }
+  function move(e: PointerEvent) {
+    if (panning) {
+      panX = e.clientX - startX
+      panY = e.clientY - startY
+    }
+  }
+  function saveLater() {
+    const n = ++saveSeq
+    clearTimeout(saveTimer)
+    status = 'Unsaved changes'
+    if (!hosted || problem) return
+    status = 'Saving…'
+    saveTimer = setTimeout(async () => {
+      if (!doc) return
+      try {
+        await persist(doc)
+        if (n === saveSeq) status = 'Saved locally'
+      } catch (e) {
+        problem = (e as Error).message === 'conflict' ? 'conflict' : 'save'
+        status = 'Unsaved changes'
+      }
+    }, 350)
+  }
+  function change(delta: Partial<Settings>, replace = false) {
+    if (!doc || exporting || initial) return
+    const s = { ...settings, ...delta }
+    if (JSON.stringify(s) === JSON.stringify(settings)) return
+    doc = advance(doc, s, replace)
+    settings = s
+    saveLater()
+    render()
+  }
+  function historyStep(n: number) {
+    if (!doc || exporting || !doc.snapshots[doc.cursor + n]) return
+    doc = { ...doc, cursor: doc.cursor + n }
+    settings = doc.snapshots[doc.cursor]
+    saveLater()
+    render(0)
+  }
+  function reset() {
+    if (!doc) return
+    change({ ...base, width: doc.snapshots[0].width })
+  }
+  function render(wait = 105) {
+    clearTimeout(timer)
+    const id = ++ticket
+    busy = true
+    error = ''
+    if (preview) {
+      preview.terminate()
+      preview = undefined
+    }
+    timer = setTimeout(() => {
+      if (!doc) return
+      const worker = (preview = new Worker())
+      worker.onerror = () => {
+        if (id === ticket) {
+          error = 'render'
+          busy = false
+        }
+      }
+      worker.onmessage = async ({ data: r }: { data: Outputs }) => {
+        if (id !== ticket) return
+        if (r.error) {
+          worker.terminate()
+          preview = undefined
+          error = r.error
+          busy = false
+          result = undefined
+          return
+        }
+        result = r
+        await tick()
+        if (id !== ticket) return
+        for (const [c, bytes] of [
+          [before, r.before!],
+          [after, r.rendered!],
+        ] as const) {
+          c.width = r.w
+          c.height = r.h
+          c.getContext('2d')!.putImageData(new ImageData(bytes, r.w, r.h), 0, 0)
+        }
+        delete r.before
+        delete r.rendered
+        busy = false
+        worker.terminate()
+        preview = undefined
+      }
+      worker.postMessage({
+        id,
+        source: doc.source,
+        settings,
+        normalized,
+        mode: detail ? 'detail' : 'draft',
+      })
+    }, wait)
+  }
+  function review() {
+    if (!controls) return
+    revisionAtReview = ticket
+    modalKind = 'export'
+    modal.showModal()
+  }
+  function exportPNG() {
+    if (!doc || exporting || busy || revisionAtReview !== ticket) return
+    exporting = true
+    const worker = (output = new Worker())
+    const name = stem(doc.source.name) + '_' + settings.width + 'mm_' + settings.ppi + 'ppi.png'
+    worker.onmessage = ({ data: r }: { data: Outputs }) => {
+      if (r.png && r.id === ticket) {
+        download(new Blob([r.png], { type: 'image/png' }), name)
+        toast('PNG download requested')
+      } else toast(message(r.error || 'render'))
+      cancelExport()
+      modal.close()
+    }
+    worker.onerror = () => {
+      toast(message('render'))
+      cancelExport()
+      modal.close()
+    }
+    worker.postMessage({
+      id: ticket,
+      source: doc.source,
+      settings,
+      normalized,
+      mode: 'export',
+      token,
+      endpoint,
+    })
+  }
+  function cancelExport() {
+    output?.terminate()
+    output = undefined
+    exporting = false
+  }
+  async function save() {
+    if (!doc) return
+    try {
+      const snapshot = doc
+      download(await pack(snapshot), stem(snapshot.source.name) + '.mdtf')
+      if (snapshot === doc && !hosted) status = 'Project download requested'
+      toast('Project download requested')
+    } catch {
+      toast(message('save'))
+    }
+  }
+  function keys(e: KeyboardEvent) {
+    if (modal?.open || (e.target instanceof HTMLInputElement && e.target.type !== 'range')) return
+    const mod = e.metaKey || e.ctrlKey,
+      k = e.key.toLowerCase()
+    if (mod && ['z', 'y', 's', 'o', 'e'].includes(k)) {
+      e.preventDefault()
+      if (k === 's') save()
+      if (k === 'o') file.click()
+      if (k === 'e') review()
+      if (k === 'z' || k === 'y') historyStep(k === 'y' || e.shiftKey ? 1 : -1)
+    } else if (!mod && !e.altKey) {
+      if (k === 'f') fit()
+      if (k === '1') actual()
+      if (k === 'c') view = view === 'Split' ? 'Processed' : 'Split'
+      if (k === 'escape') picking = false
+      if (k === '+' || k === '=') scale(zoom * 1.25)
+      if (k === '-') scale(zoom / 1.25)
+    }
+  }
+  function leave(e: BeforeUnloadEvent) {
+    if (status === 'Unsaved changes' || status === 'Saving…') {
+      e.preventDefault()
+      e.returnValue = true
+    }
+  }
+</script>
+
+<svelte:window
+  on:keydown={keys}
+  on:beforeunload={leave}
+  on:dragover|preventDefault={(e) => {
+    if (e.dataTransfer?.types.includes('Files')) dragFiles = true
+  }}
+  on:dragleave={(e) => {
+    if (!e.relatedTarget) dragFiles = false
+  }}
+  on:drop|preventDefault={(e) => {
+    dragFiles = false
+    if (!modal.open) upload(e.dataTransfer?.files[0])
+  }}
+/>
+<input class="hidden" bind:this={art} type="file" accept=".png,.svg" on:change={receive} />
+<input class="hidden" bind:this={file} type="file" accept=".mdtf,.svg,.png" on:change={receive} />
+
+<header>
+  <div class="brand">
+    <svg width="28" height="27" viewBox="0 0 32 30" aria-hidden="true">
+      <path fill="currentColor" d="M1 26 7 4h6L7 26zm9 0L16 4h6l-6 22zm9 0 6-22h6l-6 22z" />
+    </svg>
+    Metrizable<span>DTF</span>
+  </div>
+  <div class="bar sep">
+    <button
+      class="outline"
+      on:click={() => art.click()}
+      disabled={initial || exporting}
+      title={t('PNG or SVG')}
+    >
+      <Upload />{t('Import')}
+    </button>
+    <button
+      class="icon"
+      aria-label={t('Open project')}
+      title={t('Open project') + ' · ⌘O'}
+      on:click={() => file.click()}
+    >
+      <FolderOpen />
+    </button>
+    <button
+      class="icon"
+      disabled={!doc}
+      aria-label={t('Save project')}
+      title={t('Save project') + ' · ⌘S'}
+      on:click={save}
+    >
+      <Save />
+    </button>
+  </div>
+  <div class="bar sep">
+    <button
+      class="icon"
+      title={t('Undo') + ' · ⌘Z'}
+      aria-label={t('Undo')}
+      disabled={!edited}
+      on:click={() => historyStep(-1)}
+    >
+      <Undo2 />
+    </button>
+    <button
+      class="icon"
+      title={t('Redo')}
+      aria-label={t('Redo')}
+      disabled={!doc || doc.cursor === doc.snapshots.length - 1}
+      on:click={() => historyStep(1)}
+    >
+      <Redo2 />
+    </button>
+  </div>
+  <div class="grow"></div>
+  <div class="bar">
+    <button class="language" on:click={language} title={t('Language')}>
+      <Globe />{lang.toUpperCase()}
+    </button>
+    <button class="primary" on:click={review} disabled={!controls}><Download />{t('Export PNG')}</button>
+  </div>
+</header>
+
+<main>
+  <article>
+    <div class="tools">
+      <div class="filename">
+        <FileImage /><strong>{doc?.source.name ?? 'Metrizable'}</strong>{#if sampleActive}<small>
+            {t('Sample')}
+          </small>{/if}
+      </div>
+      <div class="seg" aria-label={t('Preview')} role="group">
+        {#each choices as mode}
+          <button
+            class:chosen={view === mode}
+            aria-pressed={view === mode}
+            on:click={() => {
+              picking = false
+              view = mode
+            }}
+          >
+            {#if mode === 'Split'}<Columns2 />{/if}{t(mode)}
+          </button>
+        {/each}
+      </div>
+      <div class="bar">
+        <button
+          class="icon"
+          class:enabled={detail}
+          title={detail ? t('Switch to draft') : t('Inspect at full resolution')}
+          aria-label={t('Exact preview')}
+          aria-pressed={detail}
+          on:click={() => {
+            detail = !detail
+            render(0)
+          }}
+        >
+          <ScanLine />
+        </button>
+      </div>
+    </div>
+
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div
+      class="stage"
+      bind:this={stage}
+      bind:clientWidth={sw}
+      bind:clientHeight={sh}
+      class:picking
+      class:panning
+      on:pointerdown={start}
+      on:pointermove={move}
+      on:pointerup={() => (panning = false)}
+      on:pointercancel={() => (panning = false)}
+      on:lostpointercapture={() => (panning = false)}
+      on:wheel|nonpassive={handleWheel}
+    >
+      {#if doc && sw && sh}
+        <div
+          class="rule horizontal"
+          style:left={left + 'px'}
+          style:width={width + 'px'}
+          style:top={top - 31 + 'px'}
+        >
+          {#each markers as m, i}<i style:left={m * 100 + '%'}>
+              {#if width > 430 || i % 2 === 0}<em>{+(settings.width * m).toFixed(1)}</em>{/if}
+            </i>{/each}
+        </div>
+        <div
+          class="rule vertical"
+          style:left={left - 30 + 'px'}
+          style:height={height + 'px'}
+          style:top={top + 'px'}
+        >
+          {#each markers as m, i}<i style:top={m * 100 + '%'}>
+              {#if height > 400 || i % 2 === 0}<em>{+(mmH * m).toFixed(1)}</em>{/if}
+            </i>{/each}
+        </div>
+      {/if}
+      <div
+        class="sheet"
+        class:checker={bg === 'Transparent'}
+        class:paper={bg === 'Paper'}
+        class:pixel={pxScale > 1.5}
+        style:left={left + 'px'}
+        style:top={top + 'px'}
+        style:width={width + 'px'}
+        style:height={height + 'px'}
+        class:waiting={!result}
+      >
+        <canvas bind:this={before} aria-label={t('Original')}></canvas>
+        <div
+          class="back"
+          class:checker={bg === 'Transparent'}
+          class:paper={bg === 'Paper'}
+          style:clip-path={'inset(0 0 0 ' +
+            (picking || view === 'Original' ? 100 : view === 'Split' ? split : 0) +
+            '%)'}
+        >
+          <canvas bind:this={after} aria-label={t('Processed')}></canvas>
+        </div>
+        {#if view === 'Split' && !picking}
+          <div class="divider" style:left={split + '%'}><div><ChevronsLeftRight /></div></div>
+          <input
+            class="wipe"
+            aria-label={t('Drag to compare')}
+            type="range"
+            min="0"
+            max="100"
+            step="0.1"
+            bind:value={split}
+            on:pointerdown|stopPropagation
+          />
+        {/if}
+        <div class="corners"><b></b><b></b><b></b><b></b></div>
+      </div>
+      {#if error}<div class="canvasError" role="alert"><CircleAlert />{message(error)}</div>{/if}
+      {#if picking}<div class="prompt">{t('Pick a color on the artwork')}</div>{/if}
+      <div class="floating" on:pointerdown|stopPropagation>
+        <button
+          class="icon"
+          class:enabled={!picking}
+          title={t('Pan')}
+          aria-label={t('Pan')}
+          on:click={() => (picking = false)}
+        >
+          <Hand />
+        </button>
+        <button
+          class="icon"
+          class:enabled={picking}
+          title={t('Pick from artwork')}
+          aria-label={t('Pick from artwork')}
+          on:click={() => (picking = !picking)}
+        >
+          <Pipette />
+        </button>
+        <div class="line"></div>
+        <button
+          class="icon"
+          title={t('Zoom out')}
+          aria-label={t('Zoom out')}
+          on:click={() => scale(zoom / 1.25)}
+        >
+          <Minus />
+        </button>
+        <button title={t('Actual pixels') + ' · 1'} class="zoom" on:click={actual}>
+          {Math.round(pxScale * 100)}%
+        </button>
+        <button
+          class="icon"
+          title={t('Zoom in')}
+          aria-label={t('Zoom in')}
+          on:click={() => scale(zoom * 1.25)}
+        >
+          <Plus />
+        </button>
+        <button class="icon" title={t('Fit') + ' · F'} aria-label={t('Fit')} on:click={fit}>
+          <Maximize />
+        </button>
+        <div class="line"></div>
+        {#each backgrounds as b}
+          <button
+            class="swatch"
+            class:active={bg === b}
+            title={t(b)}
+            aria-label={t(b)}
+            aria-pressed={bg === b}
+            on:click={() => (bg = b)}
+          >
+            <span class:checker={b === 'Transparent'} class:paper={b === 'Paper'}></span>
+          </button>
+        {/each}
+      </div>
+    </div>
+
+    <footer>
+      <div class="bar">
+        {#if busy}<LoaderCircle class="spin" />{t('Rendering…')}{:else}<span
+            class="dot"
+            class:fault={error || problem}
+          ></span>{t(exact ? 'Full resolution' : 'Draft')}{/if}
+      </div>
+      {#if result}<span>{result.tw.toLocaleString(lang)} × {result.th.toLocaleString(lang)} px</span>
+        <span class="coverage" title={t('Coverage is an alpha estimate, not ink consumption.')}>
+          {t('Alpha coverage')} <b>{result.coverage.toFixed(1)}%</b>
+        </span>
+      {/if}
+      <div class="grow"></div>
+      <span
+        class="local"
+        title={t(hosted ? 'Local session' : 'File mode · download a project to keep edits')}
+      >
+        {t(status || (hosted ? 'Local session' : 'Local file'))}
+      </span>
+    </footer>
+  </article>
+  <aside>
+    <nav>
+      <button class:current={tab === 'Prepare'} on:click={() => (tab = 'Prepare')}>
+        <SlidersHorizontal />{t('Prepare')}
+      </button>
+      <button
+        aria-label={t('Preflight')}
+        class:current={tab === 'Preflight'}
+        on:click={() => (tab = 'Preflight')}
+      >
+        <ClipboardCheck />{t('Preflight')}<span class="count">{warnings.length + (error ? 1 : 0)}</span>
+      </button>
+    </nav>
+    <div class="scroll">
+      {#if tab === 'Prepare'}
+        <section>
+          <h2>
+            <Ruler />{t('Print size')}<span class="grow"></span><button
+              class="icon tiny"
+              title={t('Reset settings')}
+              aria-label={t('Reset settings')}
+              on:click={reset}
+            >
+              <RotateCcw />
+            </button>
+          </h2>
+          <div class="fields">
+            <Field
+              label={t('Width')}
+              value={settings.width}
+              min={1}
+              max={2000}
+              precision={3}
+              unit="mm"
+              change={(width) => change({ width })}
+            />
+            <span class="link" title={t('Aspect ratio locked')}><Link2 /></span>
+            <Field
+              label={t('Height')}
+              value={mmH}
+              min={1}
+              max={2000 / ratio}
+              precision={3}
+              unit="mm"
+              change={(v) => change({ width: Math.min(2000, Math.max(1, +(v * ratio).toFixed(3))) })}
+            />
+          </div>
+          <div class="resolution">
+            <Field
+              label={t('Resolution')}
+              value={settings.ppi}
+              min={72}
+              max={1200}
+              unit="PPI"
+              change={(ppi) => change({ ppi })}
+            />
+          </div>
+        </section>
+        <section>
+          <h2><Contrast />{t('Knockout')}</h2>
+          <div class="knocks">
+            {#each ['Black', 'White', 'Custom'] as option}
+              {@const key = option.toLowerCase() as 'black' | 'white' | 'custom'}
+              <button
+                class:active={settings[key]}
+                aria-pressed={settings[key]}
+                on:click={() => change({ [key]: !settings[key] })}
+              >
+                <span class="color" style:background={key === 'custom' ? settings.color : key}></span>{t(
+                  option,
+                )}
+              </button>
+            {/each}
+          </div>
+          {#if settings.custom}
+            <div class="row colorrow">
+              <label>
+                <input
+                  type="color"
+                  aria-label={t('Color to remove')}
+                  value={settings.color}
+                  on:change={(e) => change({ color: e.currentTarget.value })}
+                />{settings.color.toUpperCase()}
+              </label>
+              <button
+                class="icon"
+                aria-label={t('Pick from artwork')}
+                on:click={() => (picking = !picking)}
+              >
+                <Pipette />
+              </button>
+            </div>
+          {/if}
+          <Slider
+            label={t('Tolerance')}
+            value={settings.tolerance}
+            disabled={!(settings.black || settings.white || settings.custom)}
+            update={(tolerance, r) => change({ tolerance }, r)}
+          />
+        </section>
+        <section>
+          <h2>
+            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+              {#each Array(9) as _, i}<circle
+                  cx={2.5 + (i % 3) * 5.5}
+                  cy={2.5 + Math.floor(i / 3) * 5.5}
+                  fill="currentColor"
+                  r={1 + (i % 3) * 0.45}
+                />{/each}
+            </svg>
+            {t('Halftone')}<span class="grow"></span><button
+              class="toggle"
+              role="switch"
+              aria-label={t('Halftone')}
+              aria-checked={settings.screen}
+              on:click={() => change({ screen: !settings.screen })}
+            ></button>
+          </h2>
+          {#if settings.screen}
+            <div class="fields gap">
+              <Field
+                label={t('Frequency')}
+                unit="LPI"
+                value={settings.lpi}
+                min={1}
+                max={200}
+                change={(lpi) => change({ lpi })}
+              />
+              <Field
+                label={t('Angle')}
+                unit="°"
+                value={settings.angle}
+                min={0}
+                max={180}
+                change={(angle) => change({ angle })}
+              />
+            </div>
+          {/if}
+          <Slider
+            label={t('Coverage reduction')}
+            value={settings.reduction}
+            update={(reduction, r) => change({ reduction }, r)}
+          />
+          {#if settings.screen}
+            <label class="check">
+              <input
+                type="checkbox"
+                checked={settings.smooth}
+                on:change={(e) => change({ smooth: e.currentTarget.checked })}
+              />{t('Smooth edges')}
+            </label>
+            {#if settings.reduction === 0}<p>
+                {t('Dot screen only affects partial opacity. Reduce coverage to screen solid areas.')}
+              </p>{/if}
+          {:else if settings.reduction > 0}<p>{t('Unscreened opacity is reduced continuously.')}</p>{/if}
+        </section>
+        <section>
+          <h2><ShieldCheck />{t('Protection')}</h2>
+          {#each ['fine', 'glow'] as key}
+            {@const label = t(key === 'fine' ? 'Fine detail' : 'Glow & neon')}
+            {@const active = key === 'fine' ? settings.fine : settings.glow}
+            <div class="row protect">
+              {label}<button
+                class="toggle"
+                role="switch"
+                aria-checked={active}
+                aria-label={label}
+                on:click={() => change({ [key]: !active })}
+              ></button>
+            </div>
+          {/each}
+        </section>
+      {:else}
+        <section>
+          <h2><ClipboardCheck />{t('Print checks')}</h2>
+          <div class="row protect">
+            {t('Source')}<b>{doc?.source.type === 'svg' ? 'SVG' : Math.round(ppi) + ' ppi'}</b>
+          </div>
+          <div class="row protect">{t('Print size')}<b>{settings.width} × {+mmH.toFixed(2)} mm</b></div>
+          <div class="row protect">{t('Resolution')}<b>{settings.ppi} ppi</b></div>
+          {#if settings.screen}<div class="row protect">
+              {t('Screen cell')}<b>
+                {(25.4 / settings.lpi).toFixed(3)} mm · {(settings.ppi / settings.lpi).toFixed(2)} px
+              </b>
+            </div>{/if}
+          <div class="row protect">{t('Orientation')}<b>{t('Normal · unmirrored')}</b></div>
+          {#if error}<div class="alert red"><CircleAlert />{message(error)}</div>{/if}
+          {#each warnings as warning}<div class="alert"><CircleAlert />{t(warning)}</div>{/each}
+          {#if !exact}<p>{t('This preview is reduced. Fine dots may be hidden.')}</p>{/if}
+          <button class="outline wide" on:click={actual} disabled={!controls}>
+            <Scan />{t('Inspect at full resolution')}
+          </button>
+        </section>
+        <section>
+          <h2><Layers />{t('DTF for DTI por Metros')}</h2>
+          <p>{t('PNG is RGB. Confirm color conversion and white ink handling with the supplier.')}</p>
+          <p>{t('No supplier sample has been verified.')}</p>
+        </section>
+      {/if}
+    </div>
+    <button class="output" on:click={review} disabled={!controls}>
+      <span class="fileicon"><Picture /></span>
+      <span>
+        <strong>{t('Transparent PNG')}</strong><small>
+          sRGB · {settings.ppi} ppi · {t('Individual design')}
+        </small>
+      </span><ChevronRight />
+    </button>
+  </aside>
+</main>
+{#if dragFiles}<div class="drop"><Upload />{t('Drop a PNG, SVG or project')}</div>{/if}
+{#if notice || problem}<div class="toast" role="status">
+    {notice ? t(notice) : message(problem)}{#if notice}<button
+        class="icon"
+        aria-label={t('Dismiss')}
+        on:click={() => (notice = '')}
+      >
+        <X />
+      </button>{/if}
+  </div>{/if}
+<dialog bind:this={modal} on:cancel={cancelExport}>
+  {#if modalKind === 'replace'}
+    <h3>{t('Replace current artwork?')}</h3>
+    <p>{t('Save a project copy to keep your current artwork and settings.')}</p>
+    <div class="actions">
+      <button on:click={() => modal.close()}>{t('Cancel')}</button><button
+        class="outline"
+        on:click={save}
+      >
+        {t('Save project')}
+      </button>
+      <button
+        class="primary"
+        on:click={() => {
+          if (pending) openDocument(pending)
+          pending = undefined
+          modal.close()
+        }}
+      >
+        {t('Replace')}
+      </button>
+    </div>
+  {:else}
+    <h3>{t('Export review')}</h3>
+    <strong>{doc?.source.name}</strong>
+    <div class="summary">
+      <div class="row">{t('Print size')}<b>{settings.width} × {+mmH.toFixed(3)} mm</b></div>
+      <div class="row">{t('Output')}<b>{result?.tw} × {result?.th} px · {settings.ppi} ppi</b></div>
+      <div class="row">{t('Color')}<b>PNG · sRGB · RGBA8</b></div>
+      <div class="row">{t('Orientation')}<b>{t('Normal · unmirrored')}</b></div>
+      <div class="row">
+        {t('Halftone')}<b>
+          {settings.screen ? settings.lpi + ' LPI · ' + settings.angle + '°' : t('Off')}
+        </b>
+      </div>
+    </div>
+    {#each warnings as warning}<div class="alert"><CircleAlert />{t(warning)}</div>{/each}
+    <p>{t('PNG is RGB. Confirm color conversion and white ink handling with the supplier.')}</p>
+    <p>{t('Check the size in the supplier’s builder after upload.')}</p>
+    <div class="actions">
+      <button
+        on:click={() => {
+          cancelExport()
+          modal.close()
+        }}
+      >
+        {t('Cancel')}
+      </button>
+      <button
+        class="primary"
+        disabled={exporting || !controls || (exact && result?.visible === 0)}
+        on:click={exportPNG}
+      >
+        {#if exporting}<LoaderCircle class="spin" />{t('Processing…')}{:else}<Download />{t(
+            'Download PNG',
+          )}{/if}
+      </button>
+    </div>
+  {/if}
+</dialog>
