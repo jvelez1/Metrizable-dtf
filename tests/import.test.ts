@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { JSDOM } from 'jsdom'
 import { insertChunk as insert } from './png-fixture.mjs'
 import { inspect, inspectSvg, load, pack } from '../src/files'
-import { heightMM } from '../src/model'
+import { heightMM, unconfirmed, widthAt } from '../src/model'
 import { png } from '../src/png'
 
 const { window: w } = new JSDOM('')
@@ -257,4 +257,45 @@ test('effects set to none draw nothing and do not block the file', () => {
     'vector-effect="non-scaling-stroke"',
   ])
     assert.throws(() => path(attrs), /^Error: unsupported$/, attrs)
+})
+// Page sizes written by Affinity 3.3.3 for a 100 mm page at 72 ppi and an A4 page at 300 ppi. See issue #25.
+test('an SVG without a physical unit reports its page in document pixels', async () => {
+  for (const [attrs, px, ppi, mm] of [
+    ['width="100%" height="100%" viewBox="0 0 284 284"', 284, 72, 100.189],
+    ['width="284px" height="284px"', 284, 72, 100.189],
+    ['width="100%" height="100%" viewBox="0 0 2481 3508"', 2481, 300, 210.058],
+    ['width="200" viewBox="0 0 100 50"', 200, 96, 52.917],
+    ['height="50" viewBox="0 0 100 50"', 100, 96, 26.458],
+  ] as const) {
+    const found = inspectSvg(svg(attrs)).px!
+    assert(Math.abs(found - px) < 1e-9, attrs)
+    assert.equal(widthAt(found, ppi), mm, attrs)
+  }
+  for (const attrs of ['width="50mm" height="50mm"', 'height="2in" viewBox="0 0 1 1"', 'width="9000mm" height="9000mm"'])
+    assert.equal((await load('a.svg', svg(attrs))).source.px, undefined, attrs)
+  assert.equal(inspect('a.png', blank(40, 40, 1)).px, undefined)
+})
+// One physical axis fixes the print size, whichever it is. CSS gives the pixels of the other axis 1/96 in.
+test('an SVG with mixed units keeps its physical size and does not ask for a resolution', async () => {
+  for (const [attrs, mm, height] of [
+    ['width="96px" height="50mm"', 25.4, 50],
+    ['width="96" height="2in"', 25.4, 50.8],
+    ['width="50mm" height="96px"', 50, 25.4],
+    ['width="72pt" height="96px"', 25.4, 25.4],
+    ['width="96px" height="50mm" viewBox="0 0 284 284"', 25.4, 50],
+    ['width="100%" height="50mm" viewBox="0 0 200 100"', 100, 50],
+    ['width="50mm" height="100%" viewBox="0 0 200 100"', 50, 25],
+  ] as const) {
+    const doc = await load('a.svg', svg(attrs))
+    assert.equal(doc.source.px, undefined, attrs)
+    assert(!unconfirmed(doc), attrs)
+    assert.equal(doc.snapshots[0].width, mm, attrs)
+    assert.equal(heightMM(doc.snapshots[0], doc.source), height, attrs)
+  }
+  // A unit counts only on a usable length.
+  for (const attrs of ['width="96px" height="0mm"', 'width="96px" height="-5mm"', 'width="xmm" height="96px"']) {
+    const doc = await load('a.svg', svg(attrs + ' viewBox="0 0 96 96"'))
+    assert.equal(Math.round(doc.source.px!), 96, attrs)
+    assert(unconfirmed(doc), attrs)
+  }
 })

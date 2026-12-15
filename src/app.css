@@ -553,7 +553,8 @@ h2 button {
 .input:focus-within {
   border-color: var(--accent);
 }
-.input input {
+.input input,
+.input select {
   font-size: 13px;
   color: var(--light);
   background: transparent;
@@ -564,6 +565,21 @@ h2 button {
   outline: none;
   font-weight: 500;
   min-width: 0;
+}
+.sizing {
+  display: grid;
+  gap: 12px;
+  margin-bottom: 16px;
+  font-size: 12px;
+}
+.sizing p {
+  margin: 0;
+  color: #f3c581;
+  line-height: 1.55;
+}
+.sizing .outline {
+  margin-left: auto;
+  font-size: 12px;
 }
 .link {
   display: grid;
