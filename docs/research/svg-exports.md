@@ -1,0 +1,71 @@
+# Inkscape and Illustrator SVG exports
+
+Research for [issue #17](https://github.com/jvelez1/Metrizable-dtf/issues/17), 15 December 2026. The importer is the unchanged version in 457859d. Nothing here is implemented. The supported subset still needs approval.
+
+## Findings
+
+- One of nine Inkscape exports opens. Three of twelve third-party Illustrator files open.
+- The import rules are the blocker, not the renderer. The app's renderer, resvg 2.6.2, matched Inkscape's own PNG on 19 of 21 files. The other two contain live text. In those 19, at most 0.2% of painted pixels differed clearly.
+- Live text is dropped without an error by the renderer, so refusing it is correct.
+- Saving as plain SVG is not a complete workaround. Inkscape links gradients with `xlink:href="#…"` after an object is rotated, and that link is refused. The message then wrongly says that external references are blocked.
+- All six files that identify Illustrator as their generator start with a `DOCTYPE`, which is refused as active content.
+
+## Inkscape
+
+Inkscape 1.4.4 (dcaf3e7, 2026-05-05) on macOS, command line. Sources are original designs in `svg-exports/inkscape/source`. Lettering uses STIX Two Text, under the SIL Open Font License. "Outlined" means `export-text-to-path`. "Plain" means `export-plain-svg`.
+
+| File in `svg-exports/inkscape` | Settings | Result | Refused because of |
+| --- | --- | --- | --- |
+| `01-inkscape-live-text.svg` | Inkscape SVG | Unsupported | `sodipodi:namedview`, `<text>` |
+| `02-inkscape-outlined.svg` | Inkscape SVG, outlined | Unsupported | `sodipodi:namedview` |
+| `03-plain-outlined.svg` | Plain SVG, outlined | Opens at 80 mm | |
+| `04-inkscape-rotated-gradient.svg` | Inkscape SVG, one object rotated 20° | Unsupported | `sodipodi:namedview`, gradient link |
+| `05-plain-rotated-gradient.svg` | Plain SVG, one object rotated 20° | Unsafe | Gradient link |
+| `06-inkscape-clone.svg` | Inkscape SVG, outlined, one clone | Unsupported | `sodipodi:namedview`, `<use>` |
+| `07-inkscape-mask.svg` | Inkscape SVG, mask | Unsupported | `sodipodi:namedview`, `<mask>` |
+| `08-inkscape-pattern.svg` | Inkscape SVG, outlined, pattern fill | Unsupported | `sodipodi:namedview`, `<pattern>` |
+| `09-inkscape-blur.svg` | Inkscape SVG, blur | Unsupported | `sodipodi:namedview`, `<filter>` |
+
+## Illustrator
+
+**Controlled exports are pending.** Illustrator is not installed on this Mac. No export was imitated.
+
+As partial evidence, these are real files from Wikimedia Commons, marked there as made with Illustrator and published as CC0 or public domain. Their export settings are unknown and they may have been edited later. They are small and mostly old, so the counts do not describe current Illustrator behavior. Three are stored here unchanged.
+
+| File | Version in the file | License | Result | Refused because of |
+| --- | --- | --- | --- | --- |
+| [Hex icon](https://commons.wikimedia.org/wiki/File:Hex_icon_with_lightning_black.svg), Heatherawalls, `hex-icon-16.0.4.svg` | 16.0.4 | CC0 | Unsafe | `DOCTYPE` |
+| [Fruit morphology](https://commons.wikimedia.org/wiki/File:Fruit_morphology_-_Type_bur_with_achenes_and_involucral_bracts_Xanthium.svg), RoRo, `fruit-16.0.0.svg` | 16.0.0 | CC0 | Unsafe | `DOCTYPE` |
+| [Stripes](https://commons.wikimedia.org/wiki/File:600px_vertical_HEX-FF962E_HEX-009349_Black_background.svg), Blackcat, `stripes-12.0.0.svg` | 12.0.0 | CC0 | Unsafe | `DOCTYPE` with `ENTITY` |
+| [Horizontal stripes](https://commons.wikimedia.org/wiki/File:600px_Horizontal_Red_HEX-F31021_Aquamarine_HEX-02898F.svg) | 12.0.0 | CC0 | Unsafe | `DOCTYPE` with `ENTITY` |
+| [Leitner system](https://commons.wikimedia.org/wiki/File:Leitner_system_no_text.svg) | 15.0.2 | CC0 | Unsafe | `DOCTYPE` with `ENTITY`, `<text>` |
+| [Couleurs sable](https://commons.wikimedia.org/wiki/File:Couleurs-sable.svg) | 12.0.0 | Public domain | Unsafe | `DOCTYPE` with `ENTITY`, linked `<image>` |
+| [190 years US–Thai relations](https://commons.wikimedia.org/wiki/File:190_years_us_thai_relations.svg) | Not stated | Public domain | Unsupported | `<style>` with color classes |
+| [Baby](https://commons.wikimedia.org/wiki/File:Baby_%2875158%29_-_The_Noun_Project.svg) | Not stated | CC0 | Unsupported | `<switch>`, `<foreignObject>` |
+| [Bitcoin iPhone](https://commons.wikimedia.org/wiki/File:Bitcoin-iphone.svg) | Not stated | CC0 | Unsupported | `<switch>`, `<use>`, `<text>`, `<filter>`, `<mask>` |
+| [MSC Cruises flag](https://commons.wikimedia.org/wiki/File:House_Flag_of_MSC_Cruises.svg) | Not stated | CC0 | Opens | |
+| [GamePro](https://commons.wikimedia.org/wiki/File:GAMEPRO.svg) | Not stated | Public domain | Opens | |
+| [Imperial seal](https://commons.wikimedia.org/wiki/File:B%E1%BA%AFc_th%C3%A0nh_t%E1%BB%95ng_tr%E1%BA%A5n_chi_%E1%BA%A5n_(%E5%8C%97%E5%9F%8E%E7%B8%BD%E9%8E%AE%E4%B9%8B%E5%8D%B0).svg) | Not stated | Public domain | Opens | |
+
+None of these files gives a physical size in mm or inches. The three that open ask the operator to confirm the size.
+
+## Proposed subset, for approval
+
+| Group | Change | Samples that would open |
+| --- | --- | --- |
+| A, recommended now | Ignore editor-only elements, attributes and metadata in the copy sent to the renderer. Allow links between gradients in the same file. Accept a `DOCTYPE` without an internal subset. Accept `<style>` limited to simple class colors and strokes, with the existing link and script checks applied inside it. | Inkscape 1 → 4 of 9. Third-party 3 → 6 of 12. |
+| B, separate decision | Same-file clones, masks, patterns and blur. Each needs limits, because nested clones and large blurs can exhaust memory. | Inkscape 4 → 8 of 9 |
+| C, keep refusing | Live text, linked or embedded images, scripts, event handlers, `@import`, remote fonts, `ENTITY`, `<foreignObject>` and `<switch>`. Explain how to export again. | |
+
+Counts are derived from the listed causes. They have not been tested with a changed importer. The saved project would still contain the original bytes.
+
+## Pending
+
+- Controlled exports from a current Illustrator, with both **Save As** and **Export As**, and each styling option.
+- Illustrator's physical size. A pixel width may mean 72 px per inch instead of the 96 px the importer assumes, which would make the artwork 25% too small. This needs a measured artboard.
+- Inkscape's **Optimized SVG**. It failed here because macOS ends Inkscape's bundled Python at startup with exit code 137.
+- Files saved by Inkscape on Windows. A stored export path with backslashes is refused as unsafe.
+
+## Method
+
+Each file ran through the unchanged `inspect` function. A separate scan listed every refused construct, because the importer stops at the first. For the renderer check, each original file was drawn 600 px wide by resvg and by Inkscape. A pixel counted as clearly different when its opacity or a premultiplied color channel differed by more than 48 of 255.
