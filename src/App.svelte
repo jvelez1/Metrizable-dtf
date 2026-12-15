@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte'
+  import { onMount } from 'svelte'
   import {
     FolderOpen,
     Download,
@@ -53,7 +53,14 @@
   let after: HTMLCanvasElement
   let before: HTMLCanvasElement
   let modal: HTMLDialogElement
-  let pending: DocumentState | undefined
+  type Candidate = {
+    document: DocumentState
+    normalized?: string
+    preview: Outputs | { blocked: string }
+  }
+  let pending: Candidate | undefined
+  let importing: Worker | undefined
+  let loading = false
   let modalKind: 'export' | 'replace' = 'export'
   let settings = base
   let result: Outputs | undefined
@@ -100,7 +107,7 @@
   $: pxScale = result ? (width * devicePixelRatio) / result.tw : 1
   $: ppi = doc?.source.type === 'png' ? (doc.source.width * 25.4) / settings.width : Infinity
   $: warnings = alerts(doc, settings, result, ppi, mmH)
-  $: controls = doc && !busy && !error && result && !exporting
+  $: controls = doc && !loading && !busy && !error && result && !exporting
   $: edited = doc && doc.cursor > 0
   $: exact = result && result.w === result.tw && result.h === result.th
   $: markers = Array.from({ length: 11 }, (_, i) => i / 10)
@@ -155,8 +162,11 @@
           problem = (e as Error).message === 'auth' ? 'auth' : 'save'
         }
       if (stop) return
-      if (d) openDocument(d, false, true)
-      else openDocument(await example(), true, true)
+      const start = d ?? (await example())
+      if (stop) return
+      openDocument(start, normalize(start), !d)
+      status = hosted && d ? 'Saved locally' : ''
+      render(0)
       initial = false
     }
     init().catch(() => {
@@ -165,6 +175,8 @@
     })
     return () => {
       stop = true
+      ++loadingSeq
+      importing?.terminate()
       preview?.terminate()
       output?.terminate()
       clearTimeout(timer)
@@ -178,8 +190,8 @@
       localStorage.setItem('mdtf-lang', lang)
     } catch {}
   }
-  function openDocument(d: DocumentState, isSample = false, boot = false) {
-    normalized = d.source.type === 'svg' ? inspectSvg(d.source.bytes).normalized : undefined
+  function openDocument(d: DocumentState, svg: string | undefined, isSample = false) {
+    normalized = svg
     doc = d
     settings = d.snapshots[d.cursor]
     sampleActive = isSample
@@ -188,30 +200,73 @@
     view = 'Processed'
     tab = 'Prepare'
     picking = false
-    result = undefined
-    status = boot ? (hosted && !isSample ? 'Saved locally' : '') : 'Unsaved changes'
-    if (!boot) saveLater()
-    render(0)
   }
+
+  function accept(candidate: Candidate) {
+    // Commit the name, pixels and editable state together. Retire outstanding edits
+    // to the old preview only now, so a failed or cancelled import leaves it intact.
+    stopPreview()
+    openDocument(candidate.document, candidate.normalized)
+    busy = false
+    if ('blocked' in candidate.preview) {
+      before.width = after.width = 0
+      result = undefined
+      error = candidate.preview.blocked
+    } else {
+      error = ''
+      paint(candidate.preview)
+    }
+    saveLater()
+  }
+
+  function normalize(d: DocumentState) {
+    return d.source.type === 'svg' ? inspectSvg(d.source.bytes).normalized : undefined
+  }
+
   async function upload(f?: File) {
-    if (!f || exporting || initial) return
+    if (!f || exporting || initial || modal.open) return
     const seq = ++loadingSeq
+    importing?.terminate()
+    importing = undefined
+    loading = true
+    notice = ''
+    function finish() {
+      importing?.terminate()
+      importing = undefined
+      loading = false
+    }
+    function fail(code: string) {
+      if (seq !== loadingSeq) return
+      finish()
+      toast(message(code))
+    }
     try {
       if (f.size > 36 * 1024 * 1024) throw Error('size')
       const d = await load(f.name, new Uint8Array(await f.arrayBuffer()))
       if (seq !== loadingSeq) return
-      if (d.source.type === 'png') {
-        const image = await createImageBitmap(new Blob([d.source.bytes], { type: 'image/png' }))
-        image.close()
+      const svg = normalize(d)
+      const worker = (importing = new Worker())
+      worker.onerror = () => fail('render')
+      worker.onmessage = ({ data }: MessageEvent<Candidate['preview']>) => {
+        if (seq !== loadingSeq) return
+        if ('error' in data && data.error) return fail(data.error)
+        finish()
+        const candidate = { document: d, normalized: svg, preview: data }
+        if (doc && (!sampleActive || doc.snapshots.length > 1)) {
+          pending = candidate
+          modalKind = 'replace'
+          modal.showModal()
+        } else accept(candidate)
       }
-      if (seq !== loadingSeq) return
-      if (doc && (!sampleActive || edited)) {
-        pending = d
-        modalKind = 'replace'
-        modal.showModal()
-      } else openDocument(d)
+      worker.postMessage({
+        id: seq,
+        source: d.source,
+        settings: d.snapshots[d.cursor],
+        normalized: svg,
+        mode: 'import',
+      })
     } catch (e) {
-      toast(message((e as Error).message))
+      fail((e as Error).message)
     }
   }
   function receive(e: Event) {
@@ -316,15 +371,31 @@
     if (!doc) return
     change({ ...base, width: doc.snapshots[0].width })
   }
-  function render(wait = 105) {
+  function paint(r: Outputs) {
+    for (const [c, bytes] of [
+      [before, r.before!],
+      [after, r.rendered!],
+    ] as const) {
+      c.width = r.w
+      c.height = r.h
+      c.getContext('2d')!.putImageData(new ImageData(bytes, r.w, r.h), 0, 0)
+    }
+    delete r.before
+    delete r.rendered
+    result = r
+  }
+
+  function stopPreview() {
     clearTimeout(timer)
-    const id = ++ticket
+    preview?.terminate()
+    preview = undefined
+    return ++ticket
+  }
+
+  function render(wait = 105) {
+    const id = stopPreview()
     busy = true
     error = ''
-    if (preview) {
-      preview.terminate()
-      preview = undefined
-    }
     timer = setTimeout(() => {
       if (!doc) return
       const worker = (preview = new Worker())
@@ -334,7 +405,7 @@
           busy = false
         }
       }
-      worker.onmessage = async ({ data: r }: { data: Outputs }) => {
+      worker.onmessage = ({ data: r }: { data: Outputs }) => {
         if (id !== ticket) return
         if (r.error) {
           worker.terminate()
@@ -344,19 +415,7 @@
           result = undefined
           return
         }
-        result = r
-        await tick()
-        if (id !== ticket) return
-        for (const [c, bytes] of [
-          [before, r.before!],
-          [after, r.rendered!],
-        ] as const) {
-          c.width = r.w
-          c.height = r.h
-          c.getContext('2d')!.putImageData(new ImageData(bytes, r.w, r.h), 0, 0)
-        }
-        delete r.before
-        delete r.rendered
+        paint(r)
         busy = false
         worker.terminate()
         preview = undefined
@@ -702,7 +761,7 @@
 
     <footer>
       <div class="bar">
-        {#if busy}<LoaderCircle class="spin" />{t('Rendering…')}{:else}<span
+        {#if busy || loading}<LoaderCircle class="spin" />{t('Rendering…')}{:else}<span
             class="dot"
             class:fault={error || problem}
           ></span>{t(exact ? 'Full resolution' : 'Draft')}{/if}
@@ -941,7 +1000,9 @@
         <X />
       </button>{/if}
   </div>{/if}
-<dialog bind:this={modal} on:cancel={cancelExport}>
+<dialog bind:this={modal} on:cancel={cancelExport} on:close={() => {
+  if (!modal.open) pending = undefined
+}}>
   {#if modalKind === 'replace'}
     <h3>{t('Replace current artwork?')}</h3>
     <p>{t('Save a project copy to keep your current artwork and settings.')}</p>
@@ -955,7 +1016,7 @@
       <button
         class="primary"
         on:click={() => {
-          if (pending) openDocument(pending)
+          if (pending) accept(pending)
           pending = undefined
           modal.close()
         }}

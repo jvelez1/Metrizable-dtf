@@ -111,6 +111,8 @@ class Worker {
   addEventListener() {}
   async postMessage(data) {
     const self = await this.ready
+    // Simulate renderer rejection after the editor has successfully inspected a valid SVG.
+    if (data.source.name === 'render-failure.svg') data = { ...data, normalized: '<svg' }
     if (!this.closed) self.onmessage({ data })
   }
   terminate() {
@@ -202,8 +204,57 @@ const upload = async (blob, name) => {
 }
 await upload(new Blob(['<svg xmlns="http://www.w3.org/2000/svg"><script/></svg>']), 'unsafe.svg')
 assert(document.querySelector('.toast').textContent.includes('blocked'))
+const oldPixels = canvases.get(canvas[1])
+const currentName = () => document.querySelector('.filename strong').textContent
+const validSvg = (width) =>
+  new Blob([`<svg xmlns="http://www.w3.org/2000/svg" width="${width}mm" height="${width}mm"><rect width="100%" height="100%" fill="red"/></svg>`])
+await upload(validSvg(12), 'render-failure.svg')
+await until(() => document.querySelector('.toast')?.textContent.includes('Could not render'))
+assert.equal(currentName(), 'Summit Trail Club.svg')
+assert.equal(canvases.get(canvas[1]), oldPixels)
+assert(!document.querySelector('dialog').open)
+assert(!button('Export PNG').disabled)
+click('Undo')
+await wait(1)
+assert.equal(button('Glow & neon').getAttribute('aria-checked'), 'false')
+click('Redo')
+await until(() => !button('Export PNG').disabled)
+assert.equal(button('Glow & neon').getAttribute('aria-checked'), 'true')
+
+// Intact chunk boundaries and dimensions, invalid PNG bit depth.
+const png = PNG.sync.write(new PNG({ width: 20, height: 20 }))
+png[24] = 0
+const unreadable = new Blob([png])
+for (const [language, msg] of [['EN', 'Unable to read this PNG.'], ['ES', 'No se puede leer este PNG.']]) {
+  await upload(unreadable, 'broken.png')
+  await until(() => document.querySelector('.toast')?.textContent.includes(msg))
+  assert.equal(currentName(), 'Summit Trail Club.svg')
+  assert(!document.querySelector('dialog').open)
+  click(language)
+  await wait(1)
+}
+
+// A blocked output size must not let an unreadable source replace the document.
+await upload(validSvg(700), 'render-failure.svg')
+await until(() => document.querySelector('.toast')?.textContent.includes('Could not render'))
+assert.equal(currentName(), 'Summit Trail Club.svg')
+assert(!document.querySelector('dialog').open)
+
+await upload(validSvg(700), 'oversized.svg')
+await until(() => document.querySelector('dialog').open && button('Replace'))
+click('Replace')
+await until(() => document.querySelector('.canvasError')?.textContent.includes('25 MP'))
+assert.equal(currentName(), 'oversized.svg')
+assert.equal(document.querySelector('[aria-label="Width"]').value, '700')
+assert(canvas.every((c) => c.width === 0))
+assert(button('Export PNG').disabled)
+set('Width', '25.4')
+await until(() => !button('Export PNG').disabled)
+assert.equal(canvases.get(canvas[0]).width, 300)
+assert.deepEqual([...canvases.get(canvas[0]).data.slice(0, 4)], [255, 0, 0, 255])
+console.log('PASS failed SVG keeps history, PNG decode errors in EN/ES, oversized artwork recovers')
 await upload(project, name)
-await until(() => button('Replace'))
+await until(() => document.querySelector('dialog').open && button('Replace'))
 click('Replace')
 await wait(1)
 await until(() => !button('Export PNG').disabled)
@@ -244,7 +295,7 @@ const fixture = new PNG({ width: 12, height: 6 })
 for (let i = 0; i < fixture.data.length; i += 4)
   fixture.data.set([250, 66, 33, i % 12 === 0 ? 0 : 255], i)
 await upload(new Blob([PNG.sync.write(fixture)]), 'small.png')
-await until(() => button('Replace'))
+await until(() => document.querySelector('dialog').open && button('Replace'))
 click('Replace')
 await wait(10)
 await until(() => !button('Export PNG').disabled)

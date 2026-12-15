@@ -4,7 +4,7 @@ import { chromium } from 'playwright'
 import { mkdirSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { resolve } from 'node:path'
-import { crc32 } from 'node:zlib'
+import { insertChunk as chunk } from './png-fixture.mjs'
 import { PNG } from 'pngjs'
 import assert from 'node:assert/strict'
 
@@ -83,17 +83,6 @@ try {
     for (let y = 0; y < height; y++)
       for (let x = 0; x < width; x++) p.data.set(color(x, y), (y * width + x) * 4)
     return PNG.sync.write(p)
-  }
-  const chunk = (file, type, data, at = 33) => {
-    const body = Buffer.concat([Buffer.from(type), Buffer.from(data)])
-    const word = (n) => Buffer.from([n >>> 24, n >>> 16, n >>> 8, n])
-    return Buffer.concat([
-      file.subarray(0, at),
-      word(data.length),
-      body,
-      word(crc32(body)),
-      file.subarray(at),
-    ])
   }
   const svg = (attrs, content) => `<svg xmlns="http://www.w3.org/2000/svg" ${attrs}>${content}</svg>`
   const density = [0, 0, 0x2e, 0x23, 0, 0, 0x2e, 0x23, 1] // 11,811 px/m
@@ -176,11 +165,69 @@ try {
   assert.deepEqual(outside, [])
   pass('unsafe, linked, oversized and wrong-type files are refused with the design intact and no request')
 
+  // Issue #15. Trigger a real resvg error only after the valid file has passed inspection.
+  await page.evaluate(() => {
+    const post = Worker.prototype.postMessage
+    Worker.prototype.postMessage = function (task, ...rest) {
+      if (task?.source?.name === 'failed-render.svg') {
+        Worker.prototype.postMessage = post
+        task = { ...task, normalized: '<svg' }
+      }
+      return post.call(this, task, ...rest)
+    }
+  })
+  await choose('failed-render.svg', offset)
+  await page.locator('.toast', { hasText: 'Could not render' }).waitFor()
+  assert.equal(await artwork(), 'offset.svg')
+  assert.equal(await value('Width'), '254')
+  await button('Dismiss').click()
+  assert.equal(Buffer.compare(before, (await canvas(1)).data), 0)
+  assert.equal(await page.locator('dialog').isVisible(), false)
+  await button('Undo').click()
+  await ready()
+  assert.equal(await value('Width'), '127')
+  await button('Redo').click()
+  await ready()
+  assert.equal(await value('Width'), '254')
+  pass('a failed SVG render preserves the artwork, settings, pixels and undo/redo history')
+
+  const broken = raster(20, 20, () => [0, 0, 0, 255])
+  broken[24] = 0 // Invalid bit depth. The metadata inspector still sees dimensions and IEND.
+  await choose('broken.png', broken)
+  await page.locator('.toast', { hasText: 'Unable to read this PNG.' }).waitFor()
+  await button('Dismiss').click()
+  await button('EN').click()
+  await choose('broken.png', broken)
+  await page.locator('.toast', { hasText: 'No se puede leer este PNG.' }).waitFor()
+  await button('Cerrar').click()
+  await button('ES').click()
+  assert.equal(await artwork(), 'offset.svg')
+  assert.equal(await value('Width'), '254')
+  pass('PNG decode failure is reported in English and Spanish without replacing the design')
+
   await page.getByLabel('Width', { exact: true }).fill('1500')
   await page.getByLabel('Width', { exact: true }).press('Enter')
   await page.locator('.canvasError', { hasText: '25 MP' }).waitFor()
   assert(await button('Export PNG').isDisabled())
   await set('Width', 254)
+  const large = chunk(
+    raster(2000, 2000, () => [20, 160, 60, 255]),
+    'pHYs',
+    [0, 0, 0x0b, 0x13, 0, 0, 0x0b, 0x13, 1], // 2,835 px/m ≈ 72 ppi
+  )
+  await choose('large.png', large)
+  await button('Replace').click()
+  await page.locator('.canvasError', { hasText: '25 MP' }).waitFor()
+  assert.equal(await artwork(), 'large.png')
+  assert.equal(await value('Width'), '705.467')
+  assert(await button('Export PNG').isDisabled())
+  assert.deepEqual(await page.locator('.sheet canvas').evaluateAll((cs) => cs.map((c) => c.width)), [0, 0])
+  await set('Width', 25.4)
+  image = await canvas(0)
+  assert.deepEqual([image.w, image.h], [300, 300])
+  assert.deepEqual(image.at(150, 150), [20, 160, 60, 255])
+  pass('72 ppi import clears both old canvases, keeps physical width and recovers in place')
+
   await open('limit.png', raster(5000, 5000, () => [1, 2, 3, 255]))
   assert.match(await page.locator('footer').textContent(), /5,000 × 5,000 px/)
   await button('Preflight').click()
