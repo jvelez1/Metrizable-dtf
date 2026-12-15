@@ -1,6 +1,22 @@
 # MCP 01 · conexión con una muestra sintética
 
-**Prueba de conexión superada en Podman con datos sintéticos.** El adaptador experimental sigue en revisión. Prueba del 15 de diciembre de 2026 sobre la base de `main` en `911b74b`, con el [plan](../planning/mcp.md) y el incremento de esta rama. macOS 26.6.2 arm64, Rust 1.85.0, Node 22.23.3 y cliente Podman 6.1.0. [Procedimiento reproducible](../../mcp/README.md).
+## MCP 01.1 · imagen 0.1.1 pendiente de aceptación
+
+La rama sustituye el adaptador manual y tinyjson por [rmcp 3.15.0](https://github.com/modelcontextprotocol/rust-sdk/releases/tag/rmcp-v3.15.0) con las funciones de servidor y stdio. El [manifiesto del SDK](https://github.com/modelcontextprotocol/rust-sdk/blob/64dcfe7ca0ced60b010613888101f01bbfc8cf04/Cargo.toml) exige Rust 1.88 como mínimo. Solo el [constructor de MCP](../../mcp/Containerfile) cambia a Rust 1.100.1. El cálculo sigue en el núcleo de RomyDTF, con los mismos valores fijos.
+
+- [x] Revisión de la API del SDK en su etiqueta oficial, formato Rust, metadatos del manifiesto sin dependencias y sintaxis de scripts. La prueba nueva rechaza el binario 0.1.0.
+- [x] Prueba de scripts con un sustituto temporal de la CLI de Podman. Verificó el contexto mínimo, la recuperación y comparación del archivo de versiones, el rechazo de diferencias, la etiqueta nueva y el rechazo de argumentos. No ejecutó contenedores.
+- [x] Verificación del editor con `npm run verify`. Pasaron 12 pruebas Rust y 33 TypeScript, la comprobación de Svelte y el paquete offline. La prueba auxiliar de sockets quedó excluida.
+- [ ] Ejecutar [la verificación](../../mcp/README.md) en el Mac. Este entorno no resuelve index.crates.io y deniega la conexión a la máquina Podman. Aquí no se ha compilado el SDK.
+- [ ] Revisar el nuevo `mcp/Cargo.lock` generado por el constructor, añadirlo a la rama y comprobar la reconstrucción bloqueada. Revisar las licencias transitivas.
+- [ ] Confirmar protocolo, límite de entrada, salida limpia y reinicio en la imagen 0.1.1. Verificar que Codex descubre y llama a la herramienta y Claude Code la descubre. Registrar el ID de la imagen y resultados por separado.
+- [ ] Verificar la retirada del contenedor y el error si falta la imagen sin borrar imágenes del usuario. Mantener la PR en borrador hasta revisar la evidencia.
+
+El [transporte del SDK](https://github.com/modelcontextprotocol/rust-sdk/blob/64dcfe7ca0ced60b010613888101f01bbfc8cf04/crates/rmcp/src/transport/async_rw.rs) se limita a 64 KiB por línea. La prueba espera cada respuesta antes de cerrar stdin. Un JSON incompleto se ignora y una petición demasiado larga con identificador recuperable debe producir -32600. El SDK decide la profundidad de JSON y el ciclo de vida. No se conserva el límite manual de 32 niveles. La muestra sigue aislada de pestañas, documentos y claves. MCP 02 queda fuera de esta prueba.
+
+## Historial · adaptador experimental 0.1.0
+
+Estos resultados corresponden únicamente al binario anterior. Prueba del 15 de diciembre de 2026 sobre la base de `main` en `911b74b`, con el [plan](../planning/mcp.md) y el incremento de esta rama. macOS 26.6.2 arm64, Rust 1.85.0, Node 22.23.3 y cliente Podman 6.1.0. [Procedimiento reproducible](../../mcp/README.md).
 
 | Comprobación | Resultado |
 |---|---|
@@ -13,7 +29,7 @@
 | Lanzador y aislamiento | Un sustituto local de la CLI de Podman comprobó los argumentos de ejecución y el contexto mínimo. Se compiló ese contexto para el Mac y se repitieron los tests de protocolo y clientes. Esta prueba no valida la imagen Linux, la red ni los permisos del contenedor. |
 | Podman desde el entorno de revisión | La conexión con la máquina fue denegada por el entorno de ejecución. La compilación y el lanzamiento devolvieron 125. El lanzamiento dejó stdout vacío. La comprobación previa de verify.sh detuvo el flujo antes de construir. |
 
-## Resultado del operador en Podman
+### Resultado del operador en Podman con 0.1.0
 
 El operador compartió la salida de `./mcp/verify.sh` para la prueba de la PR #32. La rama contenía `ae56d9f` en la fecha del informe. La salida identifica la imagen `localhost/romy-dtf-mcp-probe:0.1.0` con ID `448e0a478ea8d0cc32d39e340a853d46a28b622969282499a073a2eb2412975b`. El script exige una conexión rootless antes de construir.
 
@@ -21,15 +37,3 @@ El operador compartió la salida de `./mcp/verify.sh` para la prueba de la PR #3
 - [x] Codex app-server descubrió y ejecutó `romy_dtf_sample` en el contenedor. Verificó la muestra de 254 × 127 mm a 300 ppi y el resultado de 3000 × 1500 px.
 - [x] Claude Code se conectó y descubrió la herramienta. La prueba de Claude no ejecuta la llamada.
 - [ ] Comprobar si quedan contenedores después del cierre y el fallo controlado cuando falta la imagen en un entorno desechable. El informe del operador no incluye estas comprobaciones.
-
-## Diferencia con el plan y recomendación
-
-La prueba utiliza [tinyjson 2.5.1](../../THIRD_PARTY.md) para interpretar JSON. El [adaptador](../../mcp/src/main.rs) implementa a mano la negociación, el ciclo de vida y el despacho de herramientas. La única operación llama a la función de medidas existente en Rust con valores fijos. El adaptador no dispone de acceso al editor, sus claves ni sus proyectos. La prueba demuestra interoperabilidad para esa operación.
-
-Se obtuvo el código de la [versión oficial rmcp 3.15.0](https://github.com/modelcontextprotocol/rust-sdk/releases/tag/rmcp-v3.15.0) por Git. Cargo confirmó en el [manifiesto](https://github.com/modelcontextprotocol/rust-sdk/blob/64dcfe7ca0ced60b010613888101f01bbfc8cf04/Cargo.toml) Rust 1.88 como mínimo y licencia Apache-2.0. El registro de crates no resolvió desde el entorno de revisión y faltaban dependencias. El SDK no se compiló. La imagen de prueba utiliza Rust 1.85 en su propio [Containerfile](../../mcp/Containerfile).
-
-**Propuesta antes de MCP 02.** Sustituir el adaptador de prueba por el SDK oficial manteniendo la misma muestra. Preparar un compilador compatible solo en la imagen de MCP, fijar dependencias y revisar licencias. Mantener el editor y WASM en su configuración actual. Evitar mantener dos implementaciones del protocolo.
-
-1. Verificar el paquete publicado y sus dependencias, activar solo las funciones necesarias para servidor y stdio. Revisar la memoria del contenedor y configurar límites de entrada deliberadamente. El [transporte de referencia](https://github.com/modelcontextprotocol/rust-sdk/blob/64dcfe7ca0ced60b010613888101f01bbfc8cf04/crates/rmcp/src/transport/async_rw.rs) admite por defecto líneas de hasta 16 MiB frente a los 64 KiB de la prueba.
-2. Conservar el contrato de la herramienta y repetir las pruebas nativas y de Podman con los dos clientes. Documentar diferencias justificadas en errores y cierre de sesión. Eliminar el adaptador manual y su dependencia directa al verificar la sustitución.
-3. Revisar las pruebas antes de habilitar datos reales. El SDK no concede permisos ni resuelve la privacidad, la selección de pestaña o los conflictos de edición.
