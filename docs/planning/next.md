@@ -2,9 +2,11 @@
 
 [Plan](../../PLAN.md) · [Acceptance evidence](../../CHECKPOINTS.md) · [Architecture](architecture.md) · [Effects Studio](effects.md) · [Full roadmap](roadmap.md)
 
-**Decision record · 15 December 2026.** The reduced software MVP is complete at [25e6d2a](https://github.com/jvelez1/romy-dtf/commit/25e6d2a). No next feature, implementation order, redesign or supplier action has been approved. Keep one reviewable increment at a time. This is the place to resume the discussion.
+**Decision record · 15 December 2026.** The reduced software MVP is complete at [25e6d2a](https://github.com/jvelez1/romy-dtf/commit/25e6d2a). Local MCP was selected for [detailed planning](mcp.md). Work is limited to the [synthetic MCP 01 probe](../acceptance/mcp-01.md). Editor access, redesign and supplier actions still require separate approval. Keep one reviewable increment at a time. This is the place to resume the discussion.
 
 The working constraints remain local processing on Apple Silicon, rootless Podman, an offline editor, portable projects and outsourced printing. A designer should be able to prepare and inspect a transparent PNG without an AI model or printer. Frequent AI-assisted work makes automation a primary design consideration for the next release.
+
+**Current focus.** The [MCP milestones](mcp.md) refine the initial ordering below. Test connectivity with synthetic data, then inspect one explicitly shared tab before moving to external writes. Keep the alternatives below for future decisions.
 
 ## Three ways to resume
 
@@ -69,4 +71,4 @@ This order expresses a preference. It does not impose MCP as a dependency for pr
 
 ## Resume prompt
 
-> Lee PLAN.md, CHECKPOINTS.md y docs/planning/next.md. Comprueba el estado actual del repositorio. Resume lo que ya funciona, qué falta verificar y las tres opciones para continuar. Propón un único paso pequeño con su prueba de aceptación. Espera mi elección antes de implementar, enviar imágenes o abrir nuevos trabajos.
+> Lee PLAN.md, CHECKPOINTS.md y docs/planning/mcp.md. Comprueba el estado actual del repositorio y las ramas activas. Retoma el primer hito de MCP que siga pendiente. Resume su alcance y prueba de aceptación. Espera aprobación antes de implementar, cambiar configuraciones o enviar imágenes.

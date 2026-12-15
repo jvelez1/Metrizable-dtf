@@ -1,0 +1,47 @@
+#!/bin/sh
+# A separate probe image. No editor launch, updates or persistent client setup.
+set -eu
+cd "$(dirname "$0")/.."
+for tool in node codex claude podman; do
+  command -v "$tool" >/dev/null || { echo "Missing $tool on PATH" >&2; exit 1; }
+done
+podman --connection podman-machine-default info --format '{{.Host.Security.Rootless}}' | grep -qx true || {
+  echo 'A running rootless podman-machine-default connection is required.' >&2
+  exit 1
+}
+./mcp/build.sh
+node mcp/test.mjs
+node mcp/clients.mjs
+
+# Test the real launcher with only its image tag replaced. Never remove a user's image.
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/romy-lifecycle.XXXXXXXX")
+trap 'rm -rf "$scratch"' EXIT
+missing="localhost/romy-dtf-mcp-probe:missing-${scratch##*.}"
+image_status=0
+podman --connection podman-machine-default image exists "$missing" || image_status=$?
+[ "$image_status" -eq 1 ] || { echo 'Cannot confirm the test tag is absent.' >&2; exit 1; }
+sed "s|localhost/romy-dtf-mcp-probe:0[.]1[.]1$|$missing|" mcp/stdio.sh > "$scratch/absent.sh"
+grep -Fq "$missing" "$scratch/absent.sh"
+status=0
+sh "$scratch/absent.sh" </dev/null >"$scratch/out" 2>"$scratch/err" || status=$?
+if [ "$status" -ne 125 ] || [ -s "$scratch/out" ] || ! grep -Fq "${missing##*:}" "$scratch/err"; then
+  echo "Unexpected missing-image result (status $status)" >&2
+  cat "$scratch/err" >&2
+  exit 1
+fi
+echo 'PASS missing probe image fails with clean stdout'
+
+# Allow asynchronous --rm cleanup. Never stop or remove unrelated containers.
+attempt=0
+while :; do
+  remaining=$(podman --connection podman-machine-default ps --all --quiet \
+    --filter ancestor=localhost/romy-dtf-mcp-probe:0.1.1)
+  [ -n "$remaining" ] || break
+  if [ "$attempt" -ge 10 ]; then
+    echo "Probe containers still present: $remaining" >&2
+    exit 1
+  fi
+  attempt=$((attempt + 1))
+  sleep 1
+done
+echo 'PASS no probe containers remain'

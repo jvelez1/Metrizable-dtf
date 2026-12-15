@@ -84,6 +84,8 @@ Use HTTP requests plus server-sent events for committed changes, diagnostics and
 
 ## Proposed command and MCP tool catalog
 
+The [MCP delivery plan](mcp.md) narrows the initial tools to inspection of a deliberately shared browser tab. It uses short requests while the current host has four connection slots. The long-term event stream and headless workflows below require separate acceptance.
+
 Expose a versioned subset from the same registry. Names are provisional. Each row lists the domain action, MCP spelling and the principal arguments and results. Default to read-only access. Reuse shared validation in HTTP and CLI. Test the smallest useful subset before expanding.
 
 | Domain | Tools | Input and output |
