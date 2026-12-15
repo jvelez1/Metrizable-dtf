@@ -1,8 +1,8 @@
 // Issue #5 acceptance: authorization of the local service, and native export against file-mode WASM.
 // Run after `npm run verify` with: node --import tsx tests/backend.mjs
 // By default it starts the service's own socket loop from engine/src/main.rs on a free loopback port.
-// For the real container set ROMY_DTF_KEY_FILE to its launch key file. The script saves projects, so it
-// refuses a container that already holds one. Use an isolated volume.
+// For the real container set ROMY_DTF_KEY_FILE to its launch key file, and ROMY_DTF_PORT if it is not 3847.
+// The script saves projects, so it refuses a container that already holds one. Use an isolated volume.
 import { chromium } from 'playwright'
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
@@ -27,7 +27,7 @@ const key = container ? readFileSync(container, 'utf8').trim() : randomBytes(32)
 const written = []
 let server,
   browser,
-  port = 3847
+  port = Number(process.env.ROMY_DTF_PORT ?? 3847)
 if (!container) {
   writeFileSync(join(dir, 'key'), key, { mode: 0o600 })
   server = spawn(
@@ -162,20 +162,31 @@ try {
     socket.destroy()
   }
   const status = async () => (await raw(`GET /health HTTP/1.1\r\nHost: ${host}\r\n\r\n`)) ?? 503
-  const recovers = async () => {
-    for (let n = 0; (await status()) !== 200; n++) {
-      assert(n < 100, 'connections were not released')
+  // Port forwarding can deliver connections and closures late.
+  const reaches = async (expected) => {
+    for (let n = 0; (await status()) !== expected; n++) {
+      assert(n < 100, 'expected ' + expected)
       await wait(50)
     }
   }
+  const recovers = () => reaches(200)
   await recovers()
   assert.equal(Buffer.compare((await current()).body, kept.body), 0)
   const idle = Array.from({ length: 4 }, () => net.connect(port, '127.0.0.1').on('error', () => {}))
-  await wait(300)
-  assert.equal(await status(), 503)
+  await reaches(503)
   idle.forEach((socket) => socket.destroy())
   await recovers()
   assert.equal(Buffer.compare((await current()).body, kept.body), 0)
+  // A client that has its answer but has not hung up must not occupy a slot.
+  const answered = []
+  for (let n = 0; n < 8; n++) {
+    const socket = net.connect({ port, host: '127.0.0.1', allowHalfOpen: true }).on('error', () => {})
+    answered.push(socket)
+    socket.write(`GET /health HTTP/1.1\r\nHost: ${host}\r\n\r\n`)
+    const reply = await new Promise((done) => socket.once('data', done))
+    assert.match(reply.toString(), /^HTTP\/1\.1 200/, 'request ' + (n + 1))
+  }
+  answered.forEach((socket) => socket.destroy())
   pass('interrupted saves change nothing · a fifth connection gets 503 and the service recovers')
 
   // 3. The native command against the same command in WASM, reply header included.
@@ -257,7 +268,7 @@ try {
   browser = await chromium.launch({
     executablePath: process.env.CHROMIUM_PATH,
     // Keeps the published name and port in Host and Origin. The fixed port stays free.
-    args: container ? [] : [`--host-resolver-rules=MAP localhost:3847 127.0.0.1:${port}`],
+    args: [`--host-resolver-rules=MAP localhost:3847 127.0.0.1:${port}`],
   })
   const problems = []
   const tab = async (url, { fails = false } = {}) => {

@@ -68,7 +68,8 @@ fn fetch(state: &State, method: &str, url: &str, body: Vec<u8>) -> Reply {
     }
 }
 
-fn route<T: Read>(input: T, state: &State) -> Reply {
+// Sets unread to the body bytes still on the connection, or leaves it when the length is unknown.
+fn route<T: Read>(input: T, state: &State, unread: &mut usize) -> Reply {
     let mut reader = BufReader::new(input);
     let mut total = 0;
     let mut line = String::new();
@@ -120,6 +121,8 @@ fn route<T: Read>(input: T, state: &State) -> Reply {
         }
         total += n;
     }
+    let n: usize = len.unwrap_or(0);
+    *unread = n.saturating_sub(reader.buffer().len());
     let h = host.unwrap_or_default();
     if h != "127.0.0.1:3847" && h != "localhost:3847" && h != "127.0.0.1:8080" {
         return error(403);
@@ -141,7 +144,6 @@ fn route<T: Read>(input: T, state: &State) -> Reply {
     if auth != Some(format!("Bearer {}", state.token)) {
         return error(401);
     }
-    let n = len.unwrap_or(0);
     let limit = if path == "/api/render" {
         MAX_BYTES
     } else {
@@ -154,6 +156,7 @@ fn route<T: Read>(input: T, state: &State) -> Reply {
     if reader.read_exact(&mut data).is_err() {
         return error(400);
     }
+    *unread = 0;
     fetch(state, &method, &path, data)
 }
 
@@ -165,12 +168,21 @@ fn respond(mut stream: &TcpStream, reply: Reply) {
 
 // A request can be refused before its body is read. Closing with unread input resets the
 // connection and can discard the reply, so the editor never learns that its key expired.
-fn discard(mut stream: &TcpStream) {
+// Stops at the end of the body, so an answered client never holds its slot.
+fn discard(mut stream: &TcpStream, mut unread: usize) {
+    if unread == 0 {
+        return;
+    }
     let _ = stream.shutdown(Shutdown::Write);
     let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
     let end = Instant::now() + Duration::from_secs(10);
-    let mut unread = [0; 65536];
-    while Instant::now() < end && matches!(stream.read(&mut unread), Ok(n) if n > 0) {}
+    let mut bytes = [0; 65536];
+    while unread > 0 && Instant::now() < end {
+        match stream.read(&mut bytes) {
+            Ok(n) if n > 0 => unread = unread.saturating_sub(n),
+            _ => break,
+        }
+    }
 }
 
 fn main() -> std::io::Result<()> {
@@ -215,9 +227,10 @@ fn serve(listener: TcpListener, state: Arc<State>) {
         let count = count.clone();
         let state = state.clone();
         std::thread::spawn(move || {
-            let reply = route(&socket, &state);
+            let mut unread = usize::MAX;
+            let reply = route(&socket, &state, &mut unread);
             respond(&socket, reply);
-            discard(&socket);
+            discard(&socket, unread);
             count.fetch_sub(1, Ordering::AcqRel);
         });
     }
@@ -226,6 +239,10 @@ fn serve(listener: TcpListener, state: Arc<State>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn route<T: Read>(input: T, state: &State) -> Reply {
+        super::route(input, state, &mut 0)
+    }
 
     /// The same socket loop as the container, for tests/backend.mjs. It needs no secret mount
     /// or fixed port, and the released binary gains no extra settings. Ends when stdin closes.
