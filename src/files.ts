@@ -189,7 +189,9 @@ export async function pack(doc: DocumentState) {
       name: doc.source.name,
       snapshots: doc.snapshots,
       cursor: doc.cursor,
-      confirmed: doc.confirmed, // Omitted from the file until it is set.
+      // Older v1 readers require a boolean. Keep the undo position separately.
+      confirmed: typeof doc.confirmed === 'number' ? doc.cursor >= doc.confirmed : doc.confirmed,
+      confirmationStep: typeof doc.confirmed === 'number' ? doc.confirmed : undefined,
     }),
   )
   const header = new Uint8Array(10)
@@ -214,7 +216,13 @@ export async function load(name: string, bytes: Uint8Array<ArrayBuffer>): Promis
   if (!digest.every((x, i) => bytes[bytes.length - 32 + i] === x)) throw Error('damaged')
   const n = new DataView(bytes.buffer, bytes.byteOffset).getUint32(6)
   if (n > 128000 || n + 42 >= bytes.length) throw Error('project')
-  let meta: { name: string; snapshots: Settings[]; cursor: number; confirmed?: number | boolean }
+  let meta: {
+    name: string
+    snapshots: Settings[]
+    cursor: number
+    confirmed?: number | boolean
+    confirmationStep?: number
+  }
   try {
     meta = JSON.parse(decoder.decode(bytes.subarray(10, 10 + n)))
     meta.snapshots = meta.snapshots.map(check)
@@ -223,7 +231,8 @@ export async function load(name: string, bytes: Uint8Array<ArrayBuffer>): Promis
   }
   const { snapshots } = meta
   // Projects saved before the confirmation became an undo step only say whether it exists.
-  const confirmed = typeof meta.confirmed === 'boolean' ? (meta.confirmed ? 0 : undefined) : meta.confirmed
+  const legacy = typeof meta.confirmed === 'boolean' ? (meta.confirmed ? 0 : undefined) : meta.confirmed
+  const confirmed = meta.confirmationStep === undefined ? legacy : meta.confirmationStep
   if (
     typeof meta.name !== 'string' ||
     !Array.isArray(snapshots) ||
@@ -231,6 +240,7 @@ export async function load(name: string, bytes: Uint8Array<ArrayBuffer>): Promis
     !Number.isInteger(meta.cursor) ||
     meta.cursor < 0 ||
     meta.cursor >= snapshots.length ||
+    (meta.confirmationStep !== undefined && meta.confirmed !== (meta.cursor >= meta.confirmationStep)) ||
     (confirmed !== undefined &&
       (!Number.isInteger(confirmed) || confirmed < 0 || confirmed >= snapshots.length))
   )

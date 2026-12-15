@@ -1122,7 +1122,7 @@
   {:else if modalKind === 'recover'}
     <h3>{t('Recover the saved project')}</h3>
     <p>{t('The saved file is damaged or needs a newer version. Download it before starting again.')}</p>
-    <p>{t('After that, your next change replaces it.')}</p>
+    <p>{t('Check that the download finished. Starting again can replace the file immediately.')}</p>
     <div class="actions">
       <button on:click={() => modal.close()}>{t('Cancel')}</button>
       <button class="outline" on:click={rescue}>{t('Download file')}</button>

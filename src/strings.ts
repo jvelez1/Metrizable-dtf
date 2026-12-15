@@ -117,7 +117,8 @@ const es: Record<string, string> = {
   'Recover the saved project': 'Recuperar el proyecto guardado',
   'The saved file is damaged or needs a newer version. Download it before starting again.':
     'El archivo guardado está dañado o necesita una versión más reciente. Descárgalo antes de empezar de nuevo.',
-  'After that, your next change replaces it.': 'Después, tu próximo cambio lo reemplazará.',
+  'Check that the download finished. Starting again can replace the file immediately.':
+    'Comprueba que la descarga haya terminado. Empezar de nuevo puede reemplazar el archivo de inmediato.',
   'Download file': 'Descargar archivo',
   'Start again': 'Empezar de nuevo',
   Dismiss: 'Cerrar',

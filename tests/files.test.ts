@@ -123,7 +123,12 @@ test('confirming an inferred size is an undo step', async () => {
   assert(unconfirmed(undone))
   // Undo and redo survive saving at either step.
   for (const d of [yes, undone]) {
-    const again = await load('a.mdtf', new Uint8Array(await (await pack(d)).arrayBuffer()))
+    const bytes = new Uint8Array(await (await pack(d)).arrayBuffer())
+    const size = new DataView(bytes.buffer).getUint32(6)
+    const meta = JSON.parse(new TextDecoder().decode(bytes.subarray(10, 10 + size)))
+    assert.equal(meta.confirmed, d.cursor === 1) // v1 readers require a boolean.
+    assert.equal(meta.confirmationStep, 1)
+    const again = await load('a.mdtf', bytes)
     assert.deepEqual(again, d)
     assert(unconfirmed({ ...again, cursor: 0 }) && !unconfirmed({ ...again, cursor: 1 }))
   }
