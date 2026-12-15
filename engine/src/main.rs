@@ -3,11 +3,11 @@
 use romy_dtf::{execute, MAX_BYTES};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const MAX_PROJECT: usize = 36 * 1024 * 1024;
 type Reply = (u16, &'static str, Vec<u8>);
@@ -96,13 +96,18 @@ fn route<T: Read>(input: T, state: &State) -> Reply {
             let Some((name, value)) = line.split_once(':') else {
                 return error(400);
             };
+            // Folded lines and "Content-Length : 1" would otherwise pass as unknown headers.
+            if name.contains(|c: char| c.is_ascii_whitespace()) {
+                return error(400);
+            }
             let value = value.trim().to_owned();
             match name.to_ascii_lowercase().as_str() {
                 "host" if host.is_none() => host = Some(value),
                 "origin" if origin.is_none() => origin = Some(value),
                 "authorization" if auth.is_none() => auth = Some(value),
                 "content-length" if len.is_none() => {
-                    let Ok(l) = value.parse::<usize>() else {
+                    let digits = value.bytes().all(|b| b.is_ascii_digit());
+                    let Some(l) = value.parse().ok().filter(|_| digits) else {
                         return error(400);
                     };
                     len = Some(l)
@@ -152,10 +157,20 @@ fn route<T: Read>(input: T, state: &State) -> Reply {
     fetch(state, &method, &path, data)
 }
 
-fn respond(mut stream: TcpStream, reply: Reply) {
+fn respond(mut stream: &TcpStream, reply: Reply) {
     let (code, mime, data) = reply;
     let _=write!(stream,"HTTP/1.1 {code} Response\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\nCross-Origin-Resource-Policy: same-origin\r\nConnection: close\r\n\r\n",data.len());
     let _ = stream.write_all(&data);
+}
+
+// A request can be refused before its body is read. Closing with unread input resets the
+// connection and can discard the reply, so the editor never learns that its key expired.
+fn discard(mut stream: &TcpStream) {
+    let _ = stream.shutdown(Shutdown::Write);
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
+    let end = Instant::now() + Duration::from_secs(10);
+    let mut unread = [0; 65536];
+    while Instant::now() < end && matches!(stream.read(&mut unread), Ok(n) if n > 0) {}
 }
 
 fn main() -> std::io::Result<()> {
@@ -170,7 +185,9 @@ fn main() -> std::io::Result<()> {
             Err(std::io::Error::other("health"))
         };
     }
-    let token = fs::read_to_string("/run/secrets/romy-dtf")?.trim().to_owned();
+    let token = fs::read_to_string("/run/secrets/romy-dtf")?
+        .trim()
+        .to_owned();
     if token.len() != 64 || !token.bytes().all(|c| c.is_ascii_hexdigit()) {
         return Err(std::io::Error::other("Missing launch secret"));
     }
@@ -181,13 +198,17 @@ fn main() -> std::io::Result<()> {
         directory: "/data".to_string(),
         revision: Mutex::new(u64::from_le_bytes(seed) >> 1),
     });
+    serve(TcpListener::bind("0.0.0.0:8080")?, state);
+    Ok(())
+}
+
+fn serve(listener: TcpListener, state: Arc<State>) {
     let count = Arc::new(AtomicUsize::new(0));
-    let listener = TcpListener::bind("0.0.0.0:8080")?;
     for socket in listener.incoming().flatten() {
         let _ = socket.set_read_timeout(Some(Duration::from_secs(30)));
         let _ = socket.set_write_timeout(Some(Duration::from_secs(60)));
         if count.load(Ordering::Acquire) >= 4 {
-            respond(socket, error(503));
+            respond(&socket, error(503));
             continue;
         }
         count.fetch_add(1, Ordering::AcqRel);
@@ -195,16 +216,33 @@ fn main() -> std::io::Result<()> {
         let state = state.clone();
         std::thread::spawn(move || {
             let reply = route(&socket, &state);
-            respond(socket, reply);
+            respond(&socket, reply);
+            discard(&socket);
             count.fetch_sub(1, Ordering::AcqRel);
         });
     }
-    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The same socket loop as the container, for tests/backend.mjs. It needs no secret mount
+    /// or fixed port, and the released binary gains no extra settings. Ends when stdin closes.
+    #[test]
+    #[ignore = "started by tests/backend.mjs"]
+    fn local_server() {
+        let state = State {
+            token: fs::read_to_string(std::env::var("ROMY_DTF_TEST_KEY").unwrap()).unwrap(),
+            directory: std::env::var("ROMY_DTF_TEST_DATA").unwrap(),
+            revision: Mutex::new(1000),
+        };
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        println!("\nlistening {}", listener.local_addr().unwrap().port());
+        std::thread::spawn(move || serve(listener, Arc::new(state)));
+        std::io::copy(&mut std::io::stdin(), &mut std::io::sink()).unwrap();
+    }
+
     #[test]
     fn native_render_over_http() {
         let state = State {
@@ -243,6 +281,160 @@ mod tests {
         let (code, _, reply) = route(&bytes[..], &state);
         assert_eq!(code, 200);
         assert_eq!(&reply[80..], &[0, 0, 0, 0, 255, 170, 0, 160]);
+    }
+
+    // Every refusal leaves the saved bytes, the revision and the directory as they were.
+    #[test]
+    fn refused_requests_preserve_the_project() {
+        let dir = std::env::temp_dir().join(format!("romy-dtf-refused-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let saved = b"MDTF1\nsaved project bytes".to_vec();
+        fs::write(dir.join("current.mdtf"), &saved).unwrap();
+        let state = State {
+            directory: dir.to_string_lossy().to_string(),
+            token: "a1".repeat(32),
+            revision: Mutex::new(10),
+        };
+        let body = "MDTF1\nreplacement project";
+        let host = "Host: 127.0.0.1:3847\r\n";
+        let auth = format!("Authorization: Bearer {}\r\n", state.token);
+        let size = format!("Content-Length: {}\r\n", body.len());
+        let all = format!("{host}{auth}{size}");
+        let path = "POST /api/current/10 HTTP/1.1";
+        let key = &state.token;
+        let cases = [
+            // Credentials
+            (401, path, format!("{host}{size}")),
+            (401, path, format!("{host}{size}Authorization: Bearer \r\n")),
+            (401, path, format!("{host}{size}Authorization: {key}\r\n")),
+            (
+                401,
+                path,
+                format!("{host}{size}Authorization: Basic {key}\r\n"),
+            ),
+            (
+                401,
+                path,
+                format!("{host}{size}Authorization: Bearer {}\r\n", &key[1..]),
+            ),
+            (
+                401,
+                path,
+                format!("{host}{size}Authorization: Bearer {key}0\r\n"),
+            ),
+            (401, path, format!("{host}{size}Cookie: key={key}\r\n")),
+            (
+                401,
+                "POST /api/current/10?key=KEY HTTP/1.1",
+                format!("{host}{size}"),
+            ),
+            (400, path, format!("{all}{auth}")),
+            // Host and Origin
+            (403, path, format!("{auth}{size}")),
+            (403, path, format!("Host: example.org\r\n{auth}{size}")),
+            (403, path, format!("Host: 127.0.0.1\r\n{auth}{size}")),
+            (
+                403,
+                path,
+                format!("Host: 127.0.0.1:3847.example.org\r\n{auth}{size}"),
+            ),
+            (400, path, format!("{all}{host}")),
+            (403, path, format!("{all}Origin: null\r\n")),
+            (403, path, format!("{all}Origin: http://example.org\r\n")),
+            (
+                403,
+                path,
+                format!("{all}Origin: https://127.0.0.1:3847\r\n"),
+            ),
+            (403, path, format!("{all}Origin: http://localhost:3847\r\n")),
+            (
+                403,
+                path,
+                format!("{all}Origin: http://127.0.0.1:3847.example.org\r\n"),
+            ),
+            // Size and framing
+            (
+                413,
+                path,
+                format!("{host}{auth}Content-Length: {}\r\n", MAX_PROJECT + 1),
+            ),
+            (
+                400,
+                path,
+                format!("{host}{auth}Content-Length: {}\r\n", body.len() + 1),
+            ),
+            (400, path, format!("{host}{auth}Content-Length: -1\r\n")),
+            (400, path, format!("{host}{auth}Content-Length: +26\r\n")),
+            (400, path, format!("{host}{auth}Content-Length: 1e1\r\n")),
+            (400, path, format!("{host}{auth}Content-Length:\r\n")),
+            (
+                400,
+                path,
+                format!("{host}{auth}Content-Length: 99999999999999999999\r\n"),
+            ),
+            (400, path, format!("{host}{auth}Content-Length : 26\r\n")),
+            (400, path, format!("{all}{size}")),
+            (400, path, format!("{all}Transfer-Encoding: chunked\r\n")),
+            (400, path, format!("{all}Transfer-Encoding : chunked\r\n")),
+            (400, path, format!("{all} folded: value\r\n")),
+            (400, path, format!("{all}no separator\r\n")),
+            (400, path, format!("{all}X: {}\r\n", "a".repeat(5000))),
+            (400, path, format!("{all}{}", "X: a\r\n".repeat(2000))),
+            (400, "POST /api/current/10 HTTP/1.0", all.clone()),
+            (400, "POST /api/current/10", all.clone()),
+            (400, "", all.clone()),
+            // Project validation, revision and routes
+            (422, path, format!("{host}{auth}")),
+            (422, path, format!("{host}{auth}Content-Length: 19\r\n")),
+            (409, "POST /api/current/9 HTTP/1.1", all.clone()),
+            (409, "POST /api/current/11 HTTP/1.1", all.clone()),
+            (409, "POST /api/current/ HTTP/1.1", all.clone()),
+            (
+                409,
+                "POST /api/current/../current.mdtf HTTP/1.1",
+                all.clone(),
+            ),
+            (404, "POST /api/current HTTP/1.1", all.clone()),
+            (404, "PUT /api/current/10 HTTP/1.1", all.clone()),
+            (404, "DELETE /api/current HTTP/1.1", all.clone()),
+            (
+                404,
+                "GET /api/../../run/secrets/romy-dtf HTTP/1.1",
+                all.clone(),
+            ),
+        ];
+        for (status, line, headers) in cases {
+            let reply = route(format!("{line}\r\n{headers}\r\n{body}").as_bytes(), &state);
+            let label = format!("{line} {headers:.200}");
+            // A refusal carries nothing but its status, so it cannot echo a key or a path.
+            assert_eq!(
+                (reply.0, reply.2),
+                (status, status.to_string().into_bytes()),
+                "{label}"
+            );
+            assert_eq!(
+                fs::read(dir.join("current.mdtf")).unwrap(),
+                saved,
+                "{label}"
+            );
+            assert_eq!(*state.revision.lock().unwrap(), 10, "{label}");
+            assert_eq!(fs::read_dir(&dir).unwrap().count(), 1, "{label}");
+        }
+        let foreign = body.replace("MDTF1", "MDTF2");
+        let reply = route(format!("{path}\r\n{all}\r\n{foreign}").as_bytes(), &state);
+        assert_eq!(reply.0, 422);
+        assert_eq!(fs::read(dir.join("current.mdtf")).unwrap(), saved);
+
+        // A write that fails keeps the project and its revision, and works once it can proceed.
+        fs::create_dir(dir.join("saving.tmp")).unwrap();
+        let valid = format!("{path}\r\n{all}\r\n{body}");
+        assert_eq!(route(valid.as_bytes(), &state).0, 500);
+        assert_eq!(fs::read(dir.join("current.mdtf")).unwrap(), saved);
+        assert_eq!(*state.revision.lock().unwrap(), 10);
+        fs::remove_dir(dir.join("saving.tmp")).unwrap();
+        assert_eq!(route(valid.as_bytes(), &state).0, 200);
+        assert_eq!(fs::read(dir.join("current.mdtf")).unwrap(), body.as_bytes());
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
