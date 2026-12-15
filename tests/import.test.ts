@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { JSDOM } from 'jsdom'
-import { crc32 } from 'node:zlib'
+import { insertChunk as insert } from './png-fixture.mjs'
 import { inspect, inspectSvg, load, pack } from '../src/files'
 import { heightMM } from '../src/model'
 import { png } from '../src/png'
@@ -12,16 +12,13 @@ const svg = (attrs: string, content = '<path d="M0 0h1v1z"/>') =>
   new TextEncoder().encode(`<svg xmlns="http://www.w3.org/2000/svg" ${attrs}>${content}</svg>`)
 const blank = (width: number, height: number, ppm = 10000) =>
   png(new Uint8ClampedArray(width * height * 4), width, height, ppm)
-// Insert a chunk, after IHDR by default.
-function insert(file: Uint8Array, type: string, data: number[], at = 33) {
-  const body = Buffer.from([...Buffer.from(type), ...data])
-  const ends = Buffer.alloc(8)
-  ends.writeUInt32BE(data.length)
-  ends.writeUInt32BE(crc32(body), 4)
-  return new Uint8Array(
-    Buffer.concat([file.subarray(0, at), ends.subarray(0, 4), body, ends.subarray(4), file.subarray(at)]),
-  )
-}
+
+test('PNG fixture chunks include a valid checksum for the type and payload', () => {
+  // Standard PNG pHYs chunk for 300 ppi on both axes.
+  const data = [0, 0, 46, 35, 0, 0, 46, 35, 1]
+  const block = insert(new Uint8Array(), 'pHYs', data, 0)
+  assert.equal(block.toString('hex'), '000000097048597300002e2300002e230178a53f76')
+})
 
 test('SVG physical sizes accept valid number forms and only warn when scale is inferred', () => {
   for (const [attrs, mm, notes] of [

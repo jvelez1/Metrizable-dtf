@@ -4,7 +4,7 @@ import { chromium } from 'playwright'
 import { mkdirSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { resolve } from 'node:path'
-import { crc32 } from 'node:zlib'
+import { insertChunk as chunk } from './png-fixture.mjs'
 import { PNG } from 'pngjs'
 import assert from 'node:assert/strict'
 
@@ -83,17 +83,6 @@ try {
     for (let y = 0; y < height; y++)
       for (let x = 0; x < width; x++) p.data.set(color(x, y), (y * width + x) * 4)
     return PNG.sync.write(p)
-  }
-  const chunk = (file, type, data, at = 33) => {
-    const body = Buffer.concat([Buffer.from(type), Buffer.from(data)])
-    const word = (n) => Buffer.from([n >>> 24, n >>> 16, n >>> 8, n])
-    return Buffer.concat([
-      file.subarray(0, at),
-      word(data.length),
-      body,
-      word(crc32(body)),
-      file.subarray(at),
-    ])
   }
   const svg = (attrs, content) => `<svg xmlns="http://www.w3.org/2000/svg" ${attrs}>${content}</svg>`
   const density = [0, 0, 0x2e, 0x23, 0, 0, 0x2e, 0x23, 1] // 11,811 px/m
