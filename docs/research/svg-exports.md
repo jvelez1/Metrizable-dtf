@@ -4,15 +4,15 @@ Research for [issue #17](https://github.com/jvelez1/Metrizable-dtf/issues/17), 1
 
 ## Findings
 
-- One of nine Inkscape exports opens. Three of twelve third-party Illustrator files open.
-- The import rules are the blocker, not the renderer. The app's renderer, resvg 2.6.2, matched Inkscape's own PNG on 19 of 21 files. The other two contain live text. In those 19, at most 0.2% of painted pixels differed clearly.
+- Two of eleven Inkscape exports open. Three of twelve third-party Illustrator files open.
+- The import rules are the blocker, not the renderer. The app's renderer, resvg 2.6.2, matched Inkscape's own PNG on 21 of 23 files. The other two contain live text. In those 21, at most 0.2% of painted pixels differed clearly.
 - Live text is dropped without an error by the renderer, so refusing it is correct.
-- Saving as plain SVG is not a complete workaround. Inkscape links gradients with `xlink:href="#…"` after an object is rotated, and that link is refused. The message then wrongly says that external references are blocked.
+- Saving as plain or optimized SVG is not a complete workaround. Inkscape links gradients with `xlink:href="#…"` after an object is rotated, and that link is refused. The message then wrongly says that external references are blocked.
 - All six files that identify Illustrator as their generator start with a `DOCTYPE`, which is refused as active content.
 
 ## Inkscape
 
-Inkscape 1.4.4 (dcaf3e7, 2026-05-05) on macOS, command line. Sources are original designs in `svg-exports/inkscape/source`. Lettering uses STIX Two Text, under the SIL Open Font License. "Outlined" means `export-text-to-path`. "Plain" means `export-plain-svg`.
+Inkscape 1.4.4 (dcaf3e7, 2026-05-05) on macOS, command line. Sources are original designs in `svg-exports/inkscape/source`. Lettering uses STIX Two Text, under the SIL Open Font License. "Outlined" means `export-text-to-path`. "Plain" means `export-plain-svg`. "Optimized" means `org.inkscape.output.scour_inkscape` with default options, run on files 02 and 04.
 
 | File in `svg-exports/inkscape` | Settings | Result | Refused because of |
 | --- | --- | --- | --- |
@@ -25,6 +25,10 @@ Inkscape 1.4.4 (dcaf3e7, 2026-05-05) on macOS, command line. Sources are origina
 | `07-inkscape-mask.svg` | Inkscape SVG, mask | Unsupported | `sodipodi:namedview`, `<mask>` |
 | `08-inkscape-pattern.svg` | Inkscape SVG, outlined, pattern fill | Unsupported | `sodipodi:namedview`, `<pattern>` |
 | `09-inkscape-blur.svg` | Inkscape SVG, blur | Unsupported | `sodipodi:namedview`, `<filter>` |
+| `10-optimized-outlined.svg` | Optimized SVG, outlined | Opens at 80 mm | |
+| `11-optimized-rotated-gradient.svg` | Optimized SVG, one object rotated 20° | Unsafe | Gradient link |
+
+Optimized exports need Inkscape opened as an app, for example with `open -n -W -a Inkscape --args …`. Started directly from Terminal, the export fails because macOS only lets the bundled Python run when Inkscape is the responsible app.
 
 ## Illustrator
 
@@ -53,8 +57,8 @@ None of these files gives a physical size in mm or inches. The three that open a
 
 | Group | Change | Samples that would open |
 | --- | --- | --- |
-| A, recommended now | Ignore editor-only elements, attributes and metadata in the copy sent to the renderer. Allow links between gradients in the same file. Accept a `DOCTYPE` without an internal subset. Accept `<style>` limited to simple class colors and strokes, with the existing link and script checks applied inside it. | Inkscape 1 → 4 of 9. Third-party 3 → 6 of 12. |
-| B, separate decision | Same-file clones, masks, patterns and blur. Each needs limits, because nested clones and large blurs can exhaust memory. | Inkscape 4 → 8 of 9 |
+| A, recommended now | Ignore editor-only elements, attributes and metadata in the copy sent to the renderer. Allow links between gradients in the same file. Accept a `DOCTYPE` without an internal subset. Accept `<style>` limited to simple class colors and strokes, with the existing link and script checks applied inside it. | Inkscape 2 → 6 of 11. Third-party 3 → 6 of 12. |
+| B, separate decision | Same-file clones, masks, patterns and blur. Each needs limits, because nested clones and large blurs can exhaust memory. | Inkscape 6 → 10 of 11 |
 | C, keep refusing | Live text, linked or embedded images, scripts, event handlers, `@import`, remote fonts, `ENTITY`, `<foreignObject>` and `<switch>`. Explain how to export again. | |
 
 Counts are derived from the listed causes. They have not been tested with a changed importer. The saved project would still contain the original bytes.
@@ -63,7 +67,6 @@ Counts are derived from the listed causes. They have not been tested with a chan
 
 - Controlled exports from a current Illustrator, with both **Save As** and **Export As**, and each styling option.
 - Illustrator's physical size. A pixel width may mean 72 px per inch instead of the 96 px the importer assumes, which would make the artwork 25% too small. This needs a measured artboard.
-- Inkscape's **Optimized SVG**. It failed here because macOS ends Inkscape's bundled Python at startup with exit code 137.
 - Files saved by Inkscape on Windows. A stored export path with backslashes is refused as unsafe.
 
 ## Method
