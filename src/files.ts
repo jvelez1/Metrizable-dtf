@@ -1,6 +1,6 @@
 import { base, check, importWidth, MAX_INPUT } from './model'
 import type { Source, DocumentState, Settings } from './model'
-import { inspectAttribute, inspectStylesheet, unsafe } from './css'
+import { flat, inspectAttribute, inspectStylesheet, unsafe } from './css'
 const encoder = new TextEncoder()
 const decoder = new TextDecoder('utf-8', { fatal: true })
 const signature = encoder.encode('MDTF1\n')
@@ -79,9 +79,13 @@ export function inspectSvg(bytes: Uint8Array) {
       throw Error('unsupported')
     let depth = 0
     for (let p = node.parentElement; p; p = p.parentElement) if (++depth > 64) throw Error('size')
-    if (node.localName === 'style') inspectStylesheet(node)
+    if (node.localName === 'style') {
+      inspectStylesheet(node)
+      node.textContent = flat(node.textContent!)
+    }
     for (const attr of [...node.attributes]) {
-      const v = attr.value
+      // The renderer drops lengths with outer spaces and splits class names only at a space.
+      const v = attr.localName === 'id' ? attr.value : (attr.value = flat(attr.value))
       if (editor.test(attr.namespaceURI ?? '')) {
         node.removeAttributeNode(attr)
         continue

@@ -179,3 +179,25 @@ test('styles written by Inkscape and Affinity still draw', () => {
   const blended = '<rect width="10" height="10" fill="#4080c0"/><rect width="10" height="10" style="fill:#c08040;mix-blend-mode:multiply"/>'
   near(pixel(blended), [48, 64, 48, 255], 'multiply')
 })
+test('white space written as XML entities separates classes and values like a plain space', () => {
+  const rules = '<style>.a{fill:#f00}.b{opacity:.5}.c{display:none}</style>'
+  const box = (attrs: string) => `<rect width="10" height="10" ${attrs}/>`
+  for (const s of ['&#9;', '&#10;', '&#13;', '&#x9;&#xA;', '  ', ' &#10; ']) {
+    near(pixel(`${rules}${box(`class="a${s}b"`)}`), [255, 0, 0, 128], `two classes ${s}`)
+    near(pixel(`${rules}${box(`class="${s}a${s}"`)}`), [255, 0, 0, 255], `outer ${s}`)
+    assert.equal(pixel(`${rules}${box(`class="a${s}c"`)}`)[3], 0, `hidden ${s}`)
+    near(pixel(box(`fill="url(${s}#g${s})"`)), [0, 170, 0, 255], `link ${s}`)
+    near(pixel(`<style>.a{fill:url(${s}#g${s})}</style>${box('class="a"')}`), [0, 170, 0, 255], `rule ${s}`)
+    near(pixel(`<rect x="${s}4" width="6${s}" height="10" fill="${s}#f00" opacity=".5${s}"/>`), [255, 0, 0, 128], `length ${s}`)
+  }
+  // Text after a comment in a style block reaches the renderer.
+  near(pixel(`<style>.b{fill:#00f}<!-- x -->.a{fill:#f00}</style>${box('class="a"')}`), [255, 0, 0, 255], 'comment')
+  // A browser does not treat these as separators, and the renderer sometimes does.
+  for (const s of ['&#160;', '&#x2003;', '&#x2028;'])
+    for (const body of [box(`fill="url(${s}#g)"`), box(`style="fill:${s}#f00"`), `<style>.a{fill:${s}#f00}</style>`])
+      assert.throws(() => inspectSvg(file(body)), /^Error: (paint|unsafe)$/, body)
+  const bytes = file(box('class="a&#9;b"'))
+  const copy = bytes.slice()
+  assert.match(inspectSvg(bytes).normalized, /class="a b"/)
+  assert.deepEqual(bytes, copy)
+})

@@ -84,15 +84,16 @@ for (const name of 'mask filter vector-effect marker marker-start marker-mid mar
 const inert =
   /^(-inkscape-[a-z-]+|font(-[a-z]+)*|text(-[a-z]+)*|(line-height|letter-spacing|word-spacing|writing-mode|direction|unicode-bidi|white-space)|(dominant|alignment)-baseline|baseline-shift|shape-(padding|margin|inside|subtract)|solid-(color|opacity)|(color|image)-rendering|color-interpolation-filters|enable-background|overflow|clip|pointer-events)$/
 
+// XML white space, also when written as &#9; or &#10;. Wider Unicode spaces are not separators in CSS.
+export const flat = (v: string) => v.replace(/[ \t\r\n]+/g, ' ').replace(/^ | $/g, '')
 export const unsafe = (v: string) =>
   /javascript:|data:|file:|@import|image-set\(|src\(|\\|\/\*/i.test(v) ||
   /url\s*\(/i.test(v.replace(/url\(\s*['"]?#[\w.-]+['"]?\s*\)/gi, ''))
 
-// Attributes are not trimmed, because the renderer does not trim them either.
 export function inspectAttribute(name: string, value: string) {
   if (name === 'style') inspectDeclarations(value)
   else if (Object.hasOwn(rules, name)) {
-    if (!rules[name](value)) throw Error(rules[name] === none ? 'unsupported' : 'paint')
+    if (!rules[name](value) || /[^\S ]/.test(value)) throw Error(rules[name] === none ? 'unsupported' : 'paint')
   } else if (/\b(var|calc|env|min|max|clamp)\(/i.test(value)) throw Error('paint')
 }
 // The renderer loses the declaration after an empty one, so only a final semicolon may be left over.
@@ -101,15 +102,15 @@ function inspectDeclarations(css: string) {
   if (!parts[parts.length - 1].trim()) parts.pop()
   for (const part of parts) {
     const colon = part.indexOf(':')
-    const name = part.slice(0, Math.max(0, colon)).trim()
-    const value = part.slice(colon + 1).trim()
+    const name = flat(part.slice(0, Math.max(0, colon)))
+    const value = flat(part.slice(colon + 1))
     if (Object.hasOwn(rules, name)) inspectAttribute(name, value)
     else if (!inert.test(name) || !/^(?:[^'"!{}]|'[^']*'|"[^"]*")+$/.test(value)) throw Error('paint')
   }
 }
 // Class rules only. Every declaration follows the same rules as an inline style.
 export function inspectStylesheet(style: Element) {
-  const css = style.textContent ?? ''
+  const css = flat(style.textContent ?? '')
   if (css.includes('@') || unsafe(css)) throw Error('unsafe')
   const blocks = css.split('}')
   if (blocks.length > 2001) throw Error('size')
@@ -125,7 +126,7 @@ export function inspectStylesheet(style: Element) {
     if (
       body === undefined ||
       extra !== undefined ||
-      !classes.split(',').every((c) => /^\.[\w-]+$/.test(c.trim()))
+      !classes.split(',').every((c) => /^\.[\w-]+$/.test(flat(c)))
     )
       throw Error('paint')
     inspectDeclarations(body)
