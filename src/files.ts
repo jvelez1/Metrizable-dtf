@@ -18,10 +18,49 @@ function dimension(raw: string | null): number {
   return Number(m[1]) * unit[m[2]?.toLowerCase() || 'px']
 }
 const supported = new Set(
-  'svg g defs path rect circle ellipse line polyline polygon linearGradient radialGradient stop clipPath title desc metadata'.split(
+  'svg g defs path rect circle ellipse line polyline polygon linearGradient radialGradient stop clipPath style title desc'.split(
     ' ',
   ),
 )
+// Namespaces of data that only Inkscape, Illustrator or Affinity read back.
+const editor =
+  /^https?:\/\/(www\.inkscape\.org|(inkscape|sodipodi)\.sourceforge\.net|ns\.adobe\.com|www\.serif\.com|www\.affinity\.studio)\//
+const doctype = /<!DOCTYPE\s+svg(\s+(PUBLIC\s+("[^"]*"|'[^']*')|SYSTEM)\s+("[^"]*"|'[^']*'))?\s*>/i
+const unsafe = (v: string) =>
+  /javascript:|data:|file:|@import|image-set\(|src\(|\\|\/\*/i.test(v) ||
+  /url\s*\(/i.test(v.replace(/url\(\s*['"]?#[\w.-]+['"]?\s*\)/gi, ''))
+// Class rules with paint properties only. The renderer ignores !important, so it is refused.
+function inspectCss(style: Element) {
+  const css = style.textContent ?? ''
+  if (css.includes('@') || unsafe(css)) throw Error('unsafe')
+  const rules = css.split('}')
+  if (rules.length > 2001) throw Error('size')
+  if (
+    style.childElementCount ||
+    [...style.attributes].some((a) => !/^(id|type|space)$/.test(a.localName)) ||
+    !/^(text\/css)?$/.test(style.getAttribute('type') ?? '') ||
+    rules.pop()!.trim()
+  )
+    throw Error('unsupported')
+  for (const rule of rules) {
+    const [classes, body, extra] = rule.split('{')
+    if (
+      body === undefined ||
+      extra !== undefined ||
+      !classes.split(',').every((c) => /^\.[\w-]+$/.test(c.trim())) ||
+      !body
+        .split(';')
+        .every(
+          (d) =>
+            !d.trim() ||
+            /^(fill|stroke|stop|clip)(-[a-z]+)*\s*:[^:!]+$|^(opacity|color|display|visibility)\s*:[^:!]+$/.test(
+              d.trim(),
+            ),
+        )
+    )
+      throw Error('unsupported')
+  }
+}
 function utf8(bytes: Uint8Array) {
   try {
     return decoder.decode(bytes)
@@ -45,8 +84,10 @@ function sideways(exif: DataView) {
 }
 export function inspectSvg(bytes: Uint8Array) {
   if (bytes.length > 4_000_000) throw Error('size')
-  const text = utf8(bytes)
-  if (/<!DOCTYPE|<!ENTITY|<\?xml-stylesheet|<script\b/i.test(text)) throw Error('unsafe')
+  // The parser never sees the DOCTYPE, so it cannot load a DTD.
+  const text = utf8(bytes).replace(doctype, '')
+  if (/<\?xml-stylesheet|<script\b/i.test(text)) throw Error('unsafe')
+  if (/<!DOCTYPE|<!ENTITY/i.test(text)) throw Error('entity')
   const doc = new DOMParser().parseFromString(text, 'image/svg+xml')
   const svg = doc.documentElement
   if (
@@ -55,9 +96,14 @@ export function inspectSvg(bytes: Uint8Array) {
     doc.querySelector('parsererror')
   )
     throw Error('svg')
-  const nodes = svg.querySelectorAll('*')
-  if (nodes.length > 12000) throw Error('size')
-  for (const node of [svg, ...nodes]) {
+  if (svg.querySelectorAll('*').length > 12000) throw Error('size')
+  for (const node of svg.querySelectorAll('*'))
+    if (
+      editor.test(node.namespaceURI ?? '') ||
+      (node.localName === 'metadata' && node.namespaceURI === svg.namespaceURI)
+    )
+      node.remove()
+  for (const node of [svg, ...svg.querySelectorAll('*')]) {
     if (node.localName === 'text' || node.localName === 'tspan') throw Error('text')
     if (
       !supported.has(node.localName) ||
@@ -67,14 +113,15 @@ export function inspectSvg(bytes: Uint8Array) {
       throw Error('unsupported')
     let depth = 0
     for (let p = node.parentElement; p; p = p.parentElement) if (++depth > 64) throw Error('size')
-    for (const attr of node.attributes) {
+    if (node.localName === 'style') inspectCss(node)
+    for (const attr of [...node.attributes]) {
       const v = attr.value
-      if (
-        /^on|^href$|^src$|^base$/i.test(attr.localName) ||
-        /javascript:|data:|file:|@import|image-set\(|src\(|\\|\/\*/i.test(v)
-      )
-        throw Error('unsafe')
-      if (/url\s*\(/i.test(v.replace(/url\(\s*['"]?#[\w.-]+['"]?\s*\)/gi, ''))) throw Error('unsafe')
+      if (editor.test(attr.namespaceURI ?? '')) {
+        node.removeAttributeNode(attr)
+        continue
+      }
+      const link = attr.localName === 'href' && /Gradient$/.test(node.localName) && /^#[\w.-]+$/.test(v)
+      if ((/^on|^href$|^src$|^base$/i.test(attr.localName) && !link) || unsafe(v)) throw Error('unsafe')
       if (
         /^(mask|filter|vector-effect|marker.*)$/i.test(attr.localName) ||
         /\b(mask|filter|vector-effect|marker[^:]*):/i.test(v)
