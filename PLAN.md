@@ -9,6 +9,7 @@
 | What did the references teach us and why this stack? | [Research and alternatives](docs/planning/research.md) and [component notices](THIRD_PARTY.md) |
 | How do state, geometry, rendering, deployment and automation fit together? | [Technical architecture and contracts](docs/planning/architecture.md) |
 | What determines whether an output is usable? | [Artwork, garment and production specification](docs/planning/production.md) |
+| Which effects can we prepare for outsourced DTF? | [Effects Studio, digital finishes and acceptance criteria](docs/planning/effects.md) |
 | What might we build next and how do we accept it? | [Phases 0–12, quality gates and decisions](docs/planning/roadmap.md) |
 
 ## Product direction
@@ -21,6 +22,7 @@ Give a designer or print operator an editable, physically sized design that can 
 - No required account, outbound rendering, hosted database, remote authentication, API subscription, external fonts, analytics or AI at runtime. Prepare dependencies beforehand. Keep projects, previews, credentials and exports local.
 - Own the implementation and visual identity. Use other products as references. Verify permissions before incorporating third-party material. Keep control of substantial corrections, destructive operations, external transfers and purchases with the operator.
 - Start with one SVG or PNG and export one transparent PNG for manual placement in the supplier’s builder. No printer or RIP has been validated. Avoid claims about color matching, reduced ink consumption, breathability or print quality without evidence.
+- Printing is outsourced. All planned DTF styles must be reproducible as ordinary color and transparency in a single PNG. Gold and chrome are simulated. Specialty materials and physical finishing workflows are excluded from the current product.
 - Work one agreed checkpoint at a time. Report changes, test evidence, limitations and the next decision. Pause before a new feature. Publication of source code gives no permission to send project assets.
 
 ### How the scope changed
@@ -46,6 +48,7 @@ P0 is the reduced MVP including acceptance work. P1 describes the proposed first
 | Design | Original plus reversible settings, undo/redo | Named inputs, layers, physical units, alignment, basic expressions and suppressible operations | Relational geometry, booleans, offsets, distributions, variants, advanced solver if justified | Multiplayer only after separate review |
 | Garments | Preview swatches only | Measured templates, swatches, size variants, anchors, front/back placements and bounds | Multi-surface personalization, custom libraries, calibrated mockups | Simulation |
 | Processing | Color knockout, tolerance, coverage reduction, round alpha screen, angle, LPI, smoothing, detail/glow heuristics | Reusable presets, per-color and tonal controls, highlights, alternate patterns, measurable feature limits | Editable masks, stochastic and custom screens, calibrated dot gain, spot separations | Device-specific experimental models |
+| [Digital effects](docs/planning/effects.md) | No additions to MVP | Simulated Gold and Chrome, color maps, vintage wear and reusable recipes | Liquid metal, light, relief and textile illustrations, masks and variants | Optional fabric preview research |
 | Color and output | RGB/HEX, sRGB transparent PNG, unmirrored, density metadata, essential checks | Palettes and HSL, calibrated conversions where available, SVG/TIFF, profile rules and reports | Lab matching, ICC proofing, CMYK/spot workflows, PDF and DXF | Additional device integrations by demand |
 | Storage and automation | Portable project, one hosted autosave slot, conflict detection, shared Rust render operation | Project catalog, revisioned commands, CLI, local MCP subset, event stream, persistent jobs | Streamable HTTP if needed, CSV, batch exports, gang sheets, nesting, cost estimates | Optional local language model and assistant panel |
 | Production | DTF artwork handoff | Verified profiles where evidence exists, process-specific preflight | DTG, screen printing, sublimation, vinyl, digital workflows | Laser and engraving profiles, further manufacturing processes |
