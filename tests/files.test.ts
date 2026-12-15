@@ -2,7 +2,18 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { JSDOM } from 'jsdom'
 import { load, pack, inspectSvg, inspect } from '../src/files'
-import { advance, confirm, header, heightMM, importWidth, unconfirmed, base, rust } from '../src/model'
+import {
+  advance,
+  confirm,
+  header,
+  heightMM,
+  importWidth,
+  unconfirmed,
+  base,
+  rust,
+  shapes,
+  finest,
+} from '../src/model'
 import type { Engine } from '../src/model'
 import { readFileSync } from 'node:fs'
 import { png } from '../src/png'
@@ -63,6 +74,22 @@ test('portable project round trips original bytes, undo cursor and redo branch, 
   const sealed = new Uint8Array(await (await pack(invalid)).arrayBuffer())
   await assert.rejects(load('sample.mdtf', sealed), /project/)
 })
+test('a screen shape is stored only when it is not the circle', async () => {
+  const doc = await load('a.svg', source)
+  const reopen = async (shape: unknown) => {
+    const snapshots = [{ ...base, shape } as typeof base]
+    const bytes = new Uint8Array(await (await pack({ ...doc, snapshots })).arrayBuffer())
+    return (await load('a.mdtf', bytes)).snapshots[0]
+  }
+  for (const [i, shape] of shapes.entries()) {
+    const [saved] = advance(doc, { ...base, shape }, true).snapshots
+    assert.equal('shape' in saved, i > 0)
+    assert.deepEqual(await reopen(shape), saved)
+    assert.equal(header(saved, doc.source)[19], i)
+  }
+  assert.deepEqual(await reopen(undefined), base) // As written by earlier versions.
+  for (const bad of ['star', '', 1, null]) await assert.rejects(reopen(bad), /project/)
+})
 test('imported width outlives the history and an inferred size can be confirmed', async () => {
   let doc = await load('pixels.svg', sample('width="960" height="480"'))
   assert.equal(doc.snapshots[0].width, 254)
@@ -102,6 +129,46 @@ test('actual WASM gives the expected full size and blocks invalid screen pitch',
   assert.deepEqual([...h.slice(12, 15)], [3000, 300, 11811])
   assert.throws(() => rust(engine, header({ ...base, lpi: 150, screen: true }, d)), /lpi/)
   assert.throws(() => rust(engine, header({ ...base, width: 2000, ppi: 1200 }, d)), /size/)
+})
+test('thinnest ink and gap match what the engine draws', async () => {
+  const { instance } = await WebAssembly.instantiate(readFileSync('src/engine.wasm'))
+  const engine = instance.exports as unknown as Engine
+  // One 300 px cell per inch, sampled along a line through it. Steps are in pixels.
+  const size = 600
+  const run = (shape: (typeof shapes)[number], reduction: number, dx: number, dy: number, gap: boolean) => {
+    const settings = { ...base, width: 50.8, lpi: 1, angle: 0, screen: true, smooth: false, shape, reduction }
+    const px = new Uint8ClampedArray(size * size * 4).fill(255)
+    rust(engine, header(settings, { width: size, height: size } as never, size, size), px)
+    let [x, y] = gap && shape !== 'square' && shape !== 'ellipse' ? [300, 300] : [150, 150]
+    const ink = () => px[(y * size + x) * 4 + 3] > 0
+    while (gap && ink()) [x, y] = [x + dx, y + dy]
+    if (gap) while (!ink()) [x, y] = [x - dx, y - dy]
+    if (gap) [x, y] = [x + dx, y + dy]
+    else while (ink()) [x, y] = [x - dx, y - dy]
+    if (!gap) [x, y] = [x + dx, y + dy]
+    let n = 0
+    for (; ink() !== gap; n++) [x, y] = [x + dx, y + dy]
+    return [(n * Math.hypot(dx, dy)) / 300, finest(settings)[+gap] / 25.4]
+  }
+  for (const reduction of [24, 40, 60])
+    for (const [shape, dx, dy, gap] of [
+      ['circle', 1, 0, false],
+      ['circle', 1, 1, true],
+      ['square', 1, 0, false],
+      ['square', 1, 0, true],
+      ['diamond', 1, 1, false],
+      ['diamond', 1, 1, true],
+      ['ellipse', 0, 1, false],
+      ['ellipse', 0, 1, true],
+      ['lines', 0, 1, false],
+      ['lines', 0, 1, true],
+      ['crosshatch', 1, 0, true],
+    ] as const) {
+      // A diamond that already joins its neighbors has no end in this direction.
+      if (!gap && reduction < 50 && shape === 'diamond') continue
+      const [drawn, told] = run(shape, reduction, dx, dy, gap)
+      assert(Math.abs(drawn - told) < 0.012, `${shape} ${reduction}% ${gap}: ${drawn} ${told}`)
+    }
 })
 test('partially transparent color from resvg is straightened exactly once', async () => {
   const { initWasm, Resvg } = await import('@resvg/resvg-wasm')

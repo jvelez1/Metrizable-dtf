@@ -373,6 +373,13 @@ try {
     glow = [485, 20, 940, 455],
     line = [396, 50, 408, 400]
   await toggle('Halftone').click()
+  await ready()
+  const unscreened = mean(await canvas(1), ...solid)
+  assert.equal(unscreened, 100) // Opaque areas show no shape yet, so the editor offers a reduction.
+  await button('Use 24%').click()
+  await ready()
+  assert(Math.abs(mean(await canvas(1), ...solid) - 76) < 1)
+  assert.equal(await button('Use 24%').count(), 0)
   await slide('Coverage reduction', 40)
   assert.equal(await value('Frequency'), '35')
   let screened
@@ -393,6 +400,53 @@ try {
       assert.equal(soft > 0, smooth, label)
     }
   pass('35 LPI keeps 60% tone within one point at 0, 22 and 45° with smoothing on and off')
+  // The loop ends at 45° with hard edges.
+  const shape = (name) => page.getByRole('radio', { name, exact: true })
+  const round = Buffer.from(screened.data)
+  const seen = [round]
+  for (const name of ['Square', 'Diamond', 'Rhombus', 'Ellipse', 'Lines', 'Crosshatch']) {
+    await shape(name).check()
+    await ready()
+    const image = await canvas(1)
+    assert(Math.abs(mean(image, ...solid) - 60) < 1, name)
+    assert(Math.abs(mean(image, ...glow) - 0.6 * mean(source, ...glow)) < 1, name)
+    const data = Buffer.from(image.data)
+    assert(!seen.some((other) => other.equals(data)), name)
+    seen.push(data)
+    await page.locator('.stage').screenshot({ path: `test-results/shape-${name}.png` })
+  }
+  // Arrow keys move through the shapes. At 22° the crosshatch offers its usual angle.
+  await shape('Crosshatch').press('ArrowLeft')
+  await ready()
+  assert(await shape('Lines').isChecked())
+  await button('Preflight').click()
+  // 60% ink and 40% gap of a 25.4 / 35 mm cell.
+  await page.getByText('0.44 mm · 5.1 px').waitFor()
+  await page.getByText('0.29 mm · 3.4 px').waitFor()
+  await button('Prepare').click()
+  await shape('Crosshatch').check()
+  await set('Angle', 22)
+  await button('Use 45° for a classic crosshatch').click()
+  await ready()
+  assert.equal(await value('Angle'), '45')
+  assert(Buffer.from((await canvas(1)).data).equals(seen.at(-1)))
+  const warning = page.getByText('This shape shifts tones')
+  await set('Frequency', 60)
+  await button('Preflight').click()
+  assert.equal(await warning.count(), 0)
+  await button('Prepare').click()
+  await set('Angle', 90)
+  await button('Preflight').click()
+  assert.equal(await warning.count(), 1)
+  await button('Prepare').click()
+  for (let i = 0; i < 2; i++) await button('Undo').click()
+  await ready()
+  assert(Buffer.from((await canvas(1)).data).equals(seen.at(-1)))
+  await page.screenshot({ path: 'test-results/shape-inspector.png' })
+  await shape('Circle').check()
+  await ready()
+  assert(Buffer.from((await canvas(1)).data).equals(round))
+  pass('six more shapes keep the tone, warn when aligned and coarse, undo, and the circle returns unchanged')
   const thin = mean(screened, ...line)
   await toggle('Fine detail').click()
   await ready()
@@ -442,6 +496,22 @@ try {
   await slide('Coverage reduction', 25)
   assert.equal(Buffer.compare((await canvas(1)).data, burst.data), 0)
   pass('60 rapid edits settle on the same pixels as a single edit')
+
+  // 9. An enlarged draft would turn dots into blocks, so a close look renders every output pixel.
+  await button('Exact preview').click() // Off.
+  await set('Width', 280)
+  const size = async () => (await canvas(1)).w
+  assert.equal(await size(), 1800)
+  for (let i = 0; i < 8; i++) await button('Zoom in').click()
+  await page.waitForFunction(() => document.querySelectorAll('canvas')[1].width === 3307)
+  await ready()
+  await shape('Diamond').check()
+  await ready()
+  assert.equal(await size(), 3307) // Edits up close stay exact.
+  await button('Fit').click()
+  await slide('Coverage reduction', 30)
+  assert.equal(await size(), 1800)
+  pass('zooming into a screen shows real dots, and the fitted view keeps the faster draft')
 
   assert.deepEqual(outside, [])
   assert.deepEqual(errors, [])

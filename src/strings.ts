@@ -25,6 +25,14 @@ const es: Record<string, string> = {
   Custom: 'Personalizado',
   Tolerance: 'Tolerancia',
   Halftone: 'Semitono',
+  Shape: 'Forma',
+  Circle: 'Círculo',
+  Square: 'Cuadrado',
+  Diamond: 'Rombo',
+  Rhombus: 'Rombo alargado',
+  Ellipse: 'Elipse',
+  Lines: 'Líneas',
+  Crosshatch: 'Líneas cruzadas',
   Frequency: 'Frecuencia',
   Angle: 'Ángulo',
   'Coverage reduction': 'Reducción de cobertura',
@@ -90,8 +98,16 @@ const es: Record<string, string> = {
     'No se detectan píxeles transparentes. Revisa el fondo.',
   'Check partial opacity and screened gaps with your supplier.':
     'Consulta la opacidad parcial y los huecos de trama con tu proveedor.',
-  'Dot screen only affects partial opacity. Reduce coverage to screen solid areas.':
-    'El semitono afecta a la opacidad parcial. Reduce la cobertura para tramar zonas sólidas.',
+  'This shape shifts tones at 0° and 90° with this frequency. Try 22°.':
+    'Con esta frecuencia, la forma altera los tonos a 0° y 90°. Prueba con 22°.',
+  'Solid areas show no pattern at 0% coverage reduction.':
+    'Con 0 % de reducción de cobertura, las zonas sólidas no muestran la trama.',
+  'Use 24%': 'Usar 24 %',
+  'Use 45° for a classic crosshatch': 'Usar 45° para un rayado clásico',
+  'Thinnest ink': 'Trazo más fino',
+  'Thinnest gap': 'Hueco más fino',
+  'Measured in solid areas without protection. Ask your supplier for their limits.':
+    'Medidas en zonas sólidas sin protección. Consulta los límites de tu proveedor.',
   'Unscreened opacity is reduced continuously.':
     'Sin semitono, la opacidad se reduce de forma continua.',
   'Confirm print width. Source size was inferred.':

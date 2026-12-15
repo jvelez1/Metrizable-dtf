@@ -6,7 +6,7 @@
 
 Printing is outsourced. Design for the standard full-color DTF order the operator can place today. The deliverable is **one transparent PNG per design** for manual placement in the supplier’s builder. Every approved visual effect must work as ordinary color and alpha in that file. Keep processing local. No artwork upload, supplier API, printer, RIP control or equipment purchase is part of this feature.
 
-This is a post-MVP proposal. The existing editor already handles knockout, coverage, a circular alpha screen, and detail and glow protection. Protecting an existing glow does not create one. Existing projects keep their current appearance. The effects catalog below is proposed work.
+This is a post-MVP proposal. The existing editor already handles knockout, coverage, an alpha screen with seven shapes, and detail and glow protection. Protecting an existing glow does not create one. Existing projects keep their current appearance. The effects catalog below is proposed work.
 
 **Example order.** A designer imports one transparent logo, sets its width to 280 mm and wants two versions for black shirts. They try Gold and Chrome, adjust the light bands and compare both over black and transparency. Each version can be saved as an editable project copy and exported separately at 300 ppi, about 3,307 px wide. The highlights are fixed in the image. Moving the shirt will not move them. The background swatch is excluded. Confirm size again in the builder.
 

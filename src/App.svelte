@@ -34,8 +34,20 @@
   } from '@lucide/svelte'
   import Field from './Field.svelte'
   import Slider from './Slider.svelte'
-  import { base, advance, confirm, heightMM, importWidth, stem, unconfirmed, widthAt } from './model'
-  import type { Settings, DocumentState, Outputs } from './model'
+  import {
+    base,
+    advance,
+    confirm,
+    draftScale,
+    finest,
+    heightMM,
+    importWidth,
+    shapes,
+    stem,
+    unconfirmed,
+    widthAt,
+  } from './model'
+  import type { Settings, Shape, DocumentState, Outputs } from './model'
   import { inspectSvg, isProject, load, pack, download } from './files'
   import { translate, issue } from './strings'
   import { endpoint, hosted, token, restore, persist, unreadable, startAgain } from './service'
@@ -44,6 +56,16 @@
 
   let lang = 'en'
   $: t = (s: string) => translate(lang, s)
+  const icons: Record<Shape, string> = {
+    circle: 'M8 3a5 5 0 1 0 .01 0z',
+    square: 'M3.5 3.5h9v9h-9z',
+    diamond: 'M8 2l6 6-6 6-6-6z',
+    rhombus: 'M1 8l7-4 7 4-7 4z',
+    ellipse: 'M8 4a6.5 4 0 1 0 .01 0z',
+    lines: 'M2 3h12v2H2zM2 7h12v2H2zM2 11h12v2H2z',
+    crosshatch: 'M2 4h12v1.6H2zM2 10.4h12V12H2zM4 2h1.6v12H4zM10.4 2H12v12h-1.6z',
+  }
+  $: shapeName = (s: Shape = 'circle') => t(s[0].toUpperCase() + s.slice(1))
   $: message = (code: string) => issue(lang, code)
   let doc: DocumentState | undefined
   let normalized: string | undefined
@@ -64,7 +86,7 @@
   let loading = false
   let modalKind: 'export' | 'replace' | 'recover' = 'export'
   let rescued = false
-  let settings = base
+  let settings: Settings = base
   let result: Outputs | undefined
   let busy = false,
     exporting = false,
@@ -119,6 +141,12 @@
   $: controls = doc && !loading && !busy && !error && result && !exporting
   $: edited = doc && doc.cursor > 0
   $: exact = result && result.w === result.tw && result.h === result.th
+  // An enlarged draft turns dots into blocks. Up close, render the screen at full resolution.
+  $: zoomed =
+    settings.screen &&
+    result &&
+    width * devicePixelRatio > 1.5 * result.tw * draftScale(result.tw, result.th)
+  $: if (zoomed && !exact && !busy && !error && !exporting) render()
   $: markers = Array.from({ length: 11 }, (_, i) => i / 10)
   $: if (lang) document.documentElement.lang = lang
 
@@ -142,6 +170,9 @@
     if (r && r.visible === r.w * r.h) warnings.push('No clear pixels detected. Check the background.')
     if (r && (r.partial > 0 || s.screen))
       warnings.push('Check partial opacity and screened gaps with your supplier.')
+    // With up to 6 samples per cell, aligned cells miss the requested tone by 5 to 24 points.
+    if (s.screen && s.shape && s.angle % 90 === 0 && s.ppi / s.lpi <= 6)
+      warnings.push('This shape shifts tones at 0° and 90° with this frequency. Try 22°.')
     return warnings
   }
   function toast(text: string) {
@@ -467,7 +498,7 @@
         source: doc.source,
         settings,
         normalized,
-        mode: detail ? 'detail' : 'draft',
+        mode: detail || zoomed ? 'detail' : 'draft',
       })
     }, wait)
   }
@@ -993,6 +1024,28 @@
             ></button>
           </h2>
           {#if settings.screen}
+            <div class="field">
+              <span class="row">{t('Shape')}<b>{shapeName(settings.shape)}</b></span>
+              <div class="shapes" role="radiogroup" aria-label={t('Shape')}>
+                {#each shapes as shape}<label title={shapeName(shape)}>
+                    <input
+                      type="radio"
+                      name="shape"
+                      aria-label={shapeName(shape)}
+                      checked={shape === (settings.shape ?? 'circle')}
+                      on:change={() => change({ shape: shape === 'circle' ? undefined : shape })}
+                    />
+                    <svg viewBox="0 0 16 16" aria-hidden="true"><path d={icons[shape]} /></svg>
+                  </label>{/each}
+              </div>
+            </div>
+            {#if settings.reduction === 0}<div class="alert">
+                <CircleAlert /><span>
+                  {t('Solid areas show no pattern at 0% coverage reduction.')}
+                </span><button class="outline" on:click={() => change({ reduction: 24 })}>
+                  {t('Use 24%')}
+                </button>
+              </div>{/if}
             <div class="fields gap">
               <Field
                 label={t('Frequency')}
@@ -1011,6 +1064,12 @@
                 change={(angle) => change({ angle })}
               />
             </div>
+            {#if settings.shape === 'crosshatch' && settings.angle !== 45}<button
+                class="outline wide"
+                on:click={() => change({ angle: 45 })}
+              >
+                {t('Use 45° for a classic crosshatch')}
+              </button>{/if}
           {/if}
           <Slider
             label={t('Coverage reduction')}
@@ -1025,9 +1084,6 @@
                 on:change={(e) => change({ smooth: e.currentTarget.checked })}
               />{t('Smooth edges')}
             </label>
-            {#if settings.reduction === 0}<p>
-                {t('Dot screen only affects partial opacity. Reduce coverage to screen solid areas.')}
-              </p>{/if}
           {:else if settings.reduction > 0}<p>{t('Unscreened opacity is reduced continuously.')}</p>{/if}
         </section>
         <section>
@@ -1059,6 +1115,14 @@
                 {(25.4 / settings.lpi).toFixed(3)} mm · {(settings.ppi / settings.lpi).toFixed(2)} px
               </b>
             </div>{/if}
+          {#if settings.screen && settings.reduction % 100}
+            {#each finest(settings) as mm, i}<div class="row protect">
+                {t(i ? 'Thinnest gap' : 'Thinnest ink')}<b>
+                  {mm.toFixed(2)} mm · {((mm * settings.ppi) / 25.4).toFixed(1)} px
+                </b>
+              </div>{/each}
+            <p>{t('Measured in solid areas without protection. Ask your supplier for their limits.')}</p>
+          {/if}
           <div class="row protect">{t('Orientation')}<b>{t('Normal · unmirrored')}</b></div>
           {#if error}<div class="alert red"><CircleAlert />{message(error)}</div>{/if}
           {#each warnings as warning}<div class="alert">
@@ -1152,7 +1216,9 @@
       <div class="row">{t('Orientation')}<b>{t('Normal · unmirrored')}</b></div>
       <div class="row">
         {t('Halftone')}<b>
-          {settings.screen ? settings.lpi + ' LPI · ' + settings.angle + '°' : t('Off')}
+          {settings.screen
+            ? shapeName(settings.shape) + ' · ' + settings.lpi + ' LPI · ' + settings.angle + '°'
+            : t('Off')}
         </b>
       </div>
     </div>

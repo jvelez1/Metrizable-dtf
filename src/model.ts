@@ -15,7 +15,12 @@ export const base = {
   glow: false,
   smooth: true,
 }
-export type Settings = typeof base
+// In the order of the engine's shape numbers.
+export const shapes = ['circle', 'square', 'diamond', 'rhombus', 'ellipse', 'lines', 'crosshatch'] as const
+export type Shape = (typeof shapes)[number]
+// Only a shape other than the circle is stored. Projects without one keep their exact bytes
+// and still open in versions that only know the circle.
+export type Settings = typeof base & { shape?: Shape }
 export type Source = {
   name: string
   type: 'svg' | 'png'
@@ -41,9 +46,42 @@ export const unconfirmed = (doc: DocumentState) =>
   doc.source.notes.includes('scale') &&
   !(doc.cursor >= doc.confirmed!) && // Also true without a confirmation.
   doc.snapshots[doc.cursor].width === importWidth(doc.source)
+// Drafts are rendered at a bounded size and then enlarged on screen.
+export const draftScale = (w: number, h: number) => Math.min(1, 1800 / Math.max(w, h))
 export const widthAt = (px: number, ppi: number) => Math.round((px * 25400) / ppi) / 1000
 export const heightMM = (s: Settings, source: Source) =>
   Math.round(((s.width * source.height) / source.width) * 1000) / 1000
+// Long radius, in cells, of the ellipse that covers this fraction of a cell. Inverts the engine's rank.
+function radius(coverage: number, stretch: number) {
+  const segment = (r: number, side: number) =>
+    r > side ? r * r * Math.acos(side / r) - side * Math.sqrt(r * r - side * side) : 0
+  let low = 0,
+    high = stretch
+  for (let i = 0; i < 40; i++) {
+    const r = (low + high) / 2
+    const area = Math.PI * r * r - 2 * segment(r, 0.5) - 2 * segment(r, stretch / 2)
+    if (area < coverage * stretch) low = r
+    else high = r
+  }
+  return low
+}
+// Thinnest ink and gap of a solid area in mm. Separate dots and holes count by the largest disc
+// that fits inside, continuous lines and channels by their narrowest point.
+export function finest({ shape, lpi, reduction }: Settings) {
+  const gap = reduction / 100,
+    ink = 1 - gap
+  const diamond = (c: number, stretch: number) => Math.sqrt((2 * c * stretch) / (1 + stretch ** 2))
+  const cells = {
+    circle: () => [2 * radius(ink, 1), Math.SQRT2 - 2 * radius(ink, 1)],
+    square: () => [Math.sqrt(ink), 1 - Math.sqrt(ink)],
+    diamond: () => [diamond(ink, 1), diamond(gap, 1)],
+    rhombus: () => [diamond(ink, 1.75), diamond(gap, 1.75)],
+    ellipse: () => [radius(ink, 1.5) / 0.75, 1 - radius(ink, 1.5) / 0.75],
+    lines: () => [ink, gap],
+    crosshatch: () => [1 - Math.sqrt(gap), Math.sqrt(gap)],
+  }[shape ?? 'circle']()
+  return cells.map((c) => (Math.min(1, Math.max(0, c)) * 25.4) / lpi)
+}
 export const stem = (name: string) =>
   name
     .replace(/\.[^.]*$/, '')
@@ -51,10 +89,12 @@ export const stem = (name: string) =>
     .slice(0, 96) || 'Artwork'
 
 export function check(s: Settings): Settings {
-  const valid = { ...base }
-  if (!s || typeof s !== 'object' || Object.keys(s).length !== Object.keys(base).length)
+  if (!s || typeof s !== 'object') throw Error('project')
+  const { shape = 'circle', ...rest } = s
+  const valid: Settings = { ...base }
+  if (Object.keys(rest).length !== Object.keys(base).length || !shapes.includes(shape))
     throw Error('project')
-  for (const field of Object.keys(valid) as (keyof Settings)[]) {
+  for (const field of Object.keys(base) as (keyof typeof base)[]) {
     if (typeof s[field] !== typeof base[field]) throw Error('project')
     Object.assign(valid, { [field]: s[field] })
   }
@@ -73,6 +113,7 @@ export function check(s: Settings): Settings {
     !/^#[a-f0-9]{6}$/i.test(s.color)
   )
     throw Error('range')
+  if (shape !== 'circle') valid.shape = shape
   return valid
 }
 
@@ -101,6 +142,7 @@ export function header(s: Settings, source: Source, w = 0, h = 0) {
     w,
     h,
   ])
+  head[19] = shapes.indexOf(s.shape ?? 'circle')
   return head
 }
 export interface Outputs {
