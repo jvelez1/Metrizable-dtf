@@ -1,6 +1,6 @@
 # Metrizable-dtf · checkpoints
 
-**Paused after step 5.** No new feature has started. The next suggested step is to verify the existing build in a real browser. Each row is a stopping point. Proceed one agreed step at a time and report the evidence and any limitations before opening another feature.
+**Paused at step 6, before Podman.** The real browser check passed and awaits review. Step 7 has not started. Each row is a stopping point. Proceed one agreed step at a time and report the evidence and any limitations before opening another feature.
 
 | Step | Scope | Status and evidence |
 | --- | --- | --- |
@@ -9,7 +9,7 @@
 | 3 | Prepare artwork | Implemented black, white and picked-color knockout, tolerance, coverage reduction, round halftone screen, fine detail and glow controls. Synthetic tests passed. Actual transfer behavior remains unknown. |
 | 4 | Editable project | Implemented portable save and reopen, checksums, undo/redo and one hosted autosave slot. Tests cover a corrupted file, history, sequential saves and a stale revision. |
 | 5 | Preflight and PNG | Implemented size, source resolution and opacity warnings. A 254 mm test produced 3,000 × 3,429 px with alpha at 300 ppi. The offline full-resolution preview and decoded export matched pixel for pixel on that fixture. |
-| 6 | Real browser check | In progress. Import, sizing and processing passed in Chromium, see issue #2 below. Open the offline build in a Mac browser. Check both languages, choose a real SVG and PNG, resize, compare, save, reopen and inspect a downloaded file. Check controls at laptop width. Stop for review. |
+| 6 | Real browser check | Passed in Chromium, awaiting review. Import, sizing and processing are under issue #2 below. Project recovery, warnings and the downloaded PNG are under issue #3. Issue #1, the offline launch and language review, is still open. |
 | 7 | Local Podman acceptance | Pending. Launcher and Containerfile exist. Only script syntax and simulated first start, restart and rebuild paths have been checked. Build on Apple Silicon, open the authenticated editor, verify native export, restart, replace the container, check restored edits, test a stale tab and reopen offline. Stop for review. |
 | 8 | External supplier proof | Optional after review. Confirm the builder's accepted color workflow, inspect uploaded dimensions with explicit consent and assess a small physical print before marking any settings verified. No upload or purchase authorized. |
 
@@ -46,11 +46,43 @@ Dot positions and some edge pixels differ slightly from e982020, so a saved proj
 **Open findings, not changed here**
 
 - Known limitation, left unchanged by decision. A large PNG tagged 72 ppi exceeds the output limit as soon as it opens at 300 ppi. 2,000 × 2,000 px is about 705 mm. The original file and its physical size are kept, and the operator enters a smaller width. Until then the previous design stays dimmed behind the message. Automatic size suggestions will have a dedicated issue.
-- A PNG that passes inspection but cannot be decoded shows the general render message. An SVG is only rendered after it replaces the current design. Both need a change in `App.svelte`.
+- Fixed later in #18. A PNG that passed inspection but could not be decoded showed the general render message, and an SVG was only rendered after it replaced the current design.
 - Common Inkscape and Illustrator exports can be refused because of editor namespaces or `<style>` blocks. This is the documented static subset.
 - Pixels where the removed color blends into another color keep a trace of it at zero tolerance. Raise the tolerance.
 - The Podman image build passed its Rust, type and TypeScript stages. The virtual machine, with 2 GB shared by other containers, then ran out of memory in the DOM harness. Issue #4 needs more memory available.
 - Headless Chromium only. Safari, Firefox, native file dialogs and physical prints were not tested.
+
+## Issue #3 · project recovery and the downloaded PNG
+
+Tested on 15 December 2026 on an Apple M5 Pro with macOS 26.6.2, from main at e3c4bd4 plus the fixes below. The offline bundle ran in headless Chromium 148 with public-safe fixtures. `npm run verify` and all three browser scripts passed, which also covers the browser confirmation left pending in #18. `npm run test:browser` repeats the browser part. The new script is [tests/project.mjs](tests/project.mjs). Awaiting review.
+
+| Check | Result |
+| --- | --- |
+| Project round trip | After edits, undo, redo and a branch, a saved `.mdtf` reopened in a new tab with the same source bytes, dimensions, settings, pixels, undo position and redo step. Saving it again gave an identical file. Checked with an SVG and a PNG. |
+| Damaged projects | Thirteen altered, cut or invalid files were refused. The design, settings, pixels and history stayed. |
+| File mode | It stores no artwork in the browser, never reports a local save and warns before closing with unsaved edits. |
+| Warnings | Source resolution, inferred size, partial opacity, opaque background and empty artwork appear when due, in preflight and in the export review. Empty artwork is never downloaded. |
+| Screening limit | 150 LPI at 300 ppi blocks export, also after saving and reopening. 100 LPI is accepted. |
+| Cancel and retry | Cancel and Escape stop an export without a download. The next export succeeds. |
+| Summit at 254 mm, 300 ppi | 3,000 × 3,429 px, RGBA8, sRGB, 11,811 px/m on both axes. pngjs, macOS `sips` and ImageMagick agree. |
+| Exact preview | Every channel matches. Four colored corners confirm the orientation. Each swatch and view exports the same bytes, so no background or guide reaches the file. |
+| Browser downloads | Checked with a one-off script that left downloads to Chromium itself. It is not part of the repeatable tests. Files reached the disk, repeated saves were numbered and an export still downloaded seven seconds after the click. |
+
+**Defects found and fixed**
+
+| Before | Now |
+| --- | --- |
+| ⌘S, ⌘O and ⌘E did nothing while a number field had focus, so ⌘S let the browser save the web page and left the typed value out. | The value is applied first, then the project is saved. ⌘Z also works after using a checkbox. |
+| A project opened without edits said "Unsaved changes" and asked for confirmation on closing. | It stays clean until it is edited. |
+| Some damaged projects were reported as an SVG, size, numeric or render problem. | They are reported as an invalid project. |
+| Reset went back to the oldest undo step, so after more than 100 edits it applied a wrong width (#19). | It restores the imported width, also after reopening, and can be undone. |
+| The inferred-size warning could not be cleared (#20). | Entering a different width or selecting **Confirm size** clears it. |
+
+A confirmed size is saved in the project and is not an undo step. Undoing back to the guessed width brings the warning back unless it was confirmed. Older projects still open, and a project without a confirmation keeps the same file format.
+
+**Open findings, not changed here**
+
+- Headless Chromium only. Safari, Firefox, the visible macOS file dialogs and physical prints were not tested.
 
 ## Later decisions
 

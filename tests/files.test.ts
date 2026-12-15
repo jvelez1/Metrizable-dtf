@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { JSDOM } from 'jsdom'
 import { load, pack, inspectSvg, inspect } from '../src/files'
-import { advance, header, heightMM, base, rust } from '../src/model'
+import { advance, header, heightMM, importWidth, unconfirmed, base, rust } from '../src/model'
 import type { Engine } from '../src/model'
 import { readFileSync } from 'node:fs'
 import { png } from '../src/png'
@@ -55,6 +55,31 @@ test('portable project round trips original bytes, undo cursor and redo branch, 
   assert.equal(doc.snapshots.length, 100)
   bytes[21] ^= 3
   await assert.rejects(load('sample.mdtf', bytes), /damaged/)
+  bytes[0] ^= 1
+  await assert.rejects(load('sample.mdtf', bytes), /project/)
+  await assert.rejects(load('sample.mdtf', new Uint8Array()), /project/)
+  // A valid checksum does not make the settings valid.
+  const invalid = { ...again, snapshots: [{ ...base, lpi: 999 }], cursor: 0 }
+  const sealed = new Uint8Array(await (await pack(invalid)).arrayBuffer())
+  await assert.rejects(load('sample.mdtf', sealed), /project/)
+})
+test('imported width outlives the history and an inferred size can be confirmed', async () => {
+  let doc = await load('pixels.svg', sample('width="960" height="480"'))
+  assert.equal(doc.snapshots[0].width, 254)
+  assert(unconfirmed(doc))
+  const edited = advance(doc, { ...base, width: 200 })
+  assert(!unconfirmed(edited))
+  assert(unconfirmed({ ...edited, cursor: 0 }))
+  const reopen = async (d: typeof doc) =>
+    load('a.mdtf', new Uint8Array(await (await pack(d)).arrayBuffer()))
+  assert(unconfirmed(await reopen(doc)))
+  assert(!(await (await pack(doc)).text()).includes('confirmed')) // Same file as before this field.
+  assert.deepEqual(await reopen({ ...doc, confirmed: true }), { ...doc, confirmed: true })
+  assert(!unconfirmed(await reopen({ ...doc, confirmed: true })))
+  await assert.rejects(reopen({ ...doc, confirmed: 1 as unknown as boolean }), /project/)
+  for (let i = 0; i < 120; i++) doc = advance(doc, { ...base, width: 100 + i })
+  assert.equal(doc.snapshots[0].width, 120)
+  assert.equal(importWidth((await reopen(doc)).source), 254)
 })
 test('PNG header physics, malformed streams and oversize inputs', () => {
   const b = png(new Uint8ClampedArray(400 * 2 * 4), 400, 2, 10000)

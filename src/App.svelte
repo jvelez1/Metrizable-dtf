@@ -34,9 +34,9 @@
   } from '@lucide/svelte'
   import Field from './Field.svelte'
   import Slider from './Slider.svelte'
-  import { base, advance, heightMM, stem } from './model'
+  import { base, advance, heightMM, importWidth, stem, unconfirmed } from './model'
   import type { Settings, DocumentState, Outputs } from './model'
-  import { inspectSvg, load, pack, download } from './files'
+  import { inspectSvg, isProject, load, pack, download } from './files'
   import { translate, issue } from './strings'
   import { endpoint, hosted, token, restore, persist } from './service'
   import Worker from './render.worker?worker&inline'
@@ -56,6 +56,7 @@
   type Candidate = {
     document: DocumentState
     normalized?: string
+    saved: boolean
     preview: Outputs | { blocked: string }
   }
   let pending: Candidate | undefined
@@ -95,6 +96,7 @@
     saveTimer: ReturnType<typeof setTimeout>
   let initial = true
   let revisionAtReview = -1
+  const inferred = 'Confirm print width. Source size was inferred.'
   const choices = ['Original', 'Split', 'Processed']
   const backgrounds = ['Transparent', 'Ink', 'Paper']
   $: ratio = doc ? doc.source.width / doc.source.height : 1
@@ -121,8 +123,7 @@
     h: number,
   ) {
     const warnings: string[] = []
-    if (d?.source.notes.includes('scale'))
-      warnings.push('Confirm print width. Source size was inferred.')
+    if (d && unconfirmed(d)) warnings.push(inferred)
     if (d?.source.notes.includes('icc'))
       warnings.push('Embedded profile detected. Browser conversion to sRGB is unverified.')
     if (s.ppi < 300) warnings.push('Export resolution is below the 300 ppi reference.')
@@ -216,7 +217,9 @@
       error = ''
       paint(candidate.preview)
     }
-    saveLater()
+    // A project just read from disk has nothing to save until it is edited.
+    if (candidate.saved && !hosted) status = ''
+    else saveLater()
   }
 
   function normalize(d: DocumentState) {
@@ -242,7 +245,8 @@
     }
     try {
       if (f.size > 36 * 1024 * 1024) throw Error('size')
-      const d = await load(f.name, new Uint8Array(await f.arrayBuffer()))
+      const bytes = new Uint8Array(await f.arrayBuffer())
+      const d = await load(f.name, bytes)
       if (seq !== loadingSeq) return
       const svg = normalize(d)
       const worker = (importing = new Worker())
@@ -251,7 +255,12 @@
         if (seq !== loadingSeq) return
         if ('error' in data && data.error) return fail(data.error)
         finish()
-        const candidate = { document: d, normalized: svg, preview: data }
+        const candidate = {
+          document: d,
+          normalized: svg,
+          saved: isProject(bytes),
+          preview: data,
+        }
         if (doc && (!sampleActive || doc.snapshots.length > 1)) {
           pending = candidate
           modalKind = 'replace'
@@ -369,7 +378,12 @@
   }
   function reset() {
     if (!doc) return
-    change({ ...base, width: doc.snapshots[0].width })
+    change({ ...base, width: importWidth(doc.source) })
+  }
+  function confirmSize() {
+    if (!doc || exporting) return
+    doc = { ...doc, confirmed: true }
+    saveLater()
   }
   function paint(r: Outputs) {
     for (const [c, bytes] of [
@@ -430,7 +444,7 @@
     }, wait)
   }
   function review() {
-    if (!controls) return
+    if (!controls || busy) return
     revisionAtReview = ticket
     modalKind = 'export'
     modal.showModal()
@@ -480,9 +494,16 @@
     }
   }
   function keys(e: KeyboardEvent) {
-    if (modal?.open || (e.target instanceof HTMLInputElement && e.target.type !== 'range')) return
     const mod = e.metaKey || e.ctrlKey,
-      k = e.key.toLowerCase()
+      k = e.key.toLowerCase(),
+      command = mod && ['s', 'o', 'e'].includes(k)
+    // Otherwise the browser saves or opens a web page instead of the project.
+    if (command) e.preventDefault()
+    if (modal?.open) return
+    if (e.target instanceof HTMLInputElement && e.target.type === 'text') {
+      if (!command) return
+      e.target.blur() // Commit the typed value first.
+    }
     if (mod && ['z', 'y', 's', 'o', 'e'].includes(k)) {
       e.preventDefault()
       if (k === 's') save()
@@ -967,7 +988,14 @@
             </div>{/if}
           <div class="row protect">{t('Orientation')}<b>{t('Normal · unmirrored')}</b></div>
           {#if error}<div class="alert red"><CircleAlert />{message(error)}</div>{/if}
-          {#each warnings as warning}<div class="alert"><CircleAlert />{t(warning)}</div>{/each}
+          {#each warnings as warning}<div class="alert">
+              <CircleAlert /><span>{t(warning)}</span>{#if warning === inferred}<button
+                  class="outline"
+                  on:click={confirmSize}
+                >
+                  {t('Confirm size')}
+                </button>{/if}
+            </div>{/each}
           {#if !exact}<p>{t('This preview is reduced. Fine dots may be hidden.')}</p>{/if}
           <button class="outline wide" on:click={actual} disabled={!controls}>
             <Scan />{t('Inspect at full resolution')}
@@ -1038,7 +1066,15 @@
         </b>
       </div>
     </div>
-    {#each warnings as warning}<div class="alert"><CircleAlert />{t(warning)}</div>{/each}
+    {#each warnings as warning}<div class="alert">
+        <CircleAlert /><span>{t(warning)}</span>{#if warning === inferred}<button
+            class="outline"
+            disabled={exporting}
+            on:click={confirmSize}
+          >
+            {t('Confirm size')}
+          </button>{/if}
+      </div>{/each}
     <p>{t('PNG is RGB. Confirm color conversion and white ink handling with the supplier.')}</p>
     <p>{t('Check the size in the supplier’s builder after upload.')}</p>
     <div class="actions">
