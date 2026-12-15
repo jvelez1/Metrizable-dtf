@@ -4,10 +4,58 @@
   import { currentRevision } from './service'
   import Review from './Review.svelte'
   import { PlugZap } from '@lucide/svelte'
-  import { exchange, nonce, snapshot, thumbnail, type Shared } from './share'
+  import { translate } from './strings'
+  import { checks, messages, exchange, nonce, snapshot, thumbnail, type Shared } from './share'
   export let canvas: HTMLCanvasElement
   export let commit: (doc: DocumentState, key: string, id: string, revision: string) => Promise<void>
+  export let generate: (signal: AbortSignal) => Promise<() => void>
+  let controller: AbortController | undefined
   let working = false
+  let exportError = false
+  async function approvePNG() {
+    if (
+      !panel.open ||
+      working ||
+      state.pending ||
+      state.busy ||
+      blocked ||
+      !key ||
+      state.seq !== baseSeq ||
+      !proposal.includes(' export requested ')
+    )
+      return
+    const id = proposal.split(' ')[0],
+      session = key,
+      job = new AbortController()
+    working = true
+    exportError = false
+    clearTimeout(timer)
+    let pulse: ReturnType<typeof setInterval> | undefined
+    try {
+      await exchange(session, 'export_begin', id)
+      if (session !== key || state.seq !== baseSeq || state.busy) throw Error('stale')
+      controller = job
+      pulse = setInterval(() => {
+        void exchange(session, 'export_tick', id).catch(() => job.abort())
+      }, 4000)
+      const downloadPNG = await generate(job.signal)
+      clearInterval(pulse)
+      controller = undefined
+      if (job.signal.aborted || session !== key || state.seq !== baseSeq) throw Error('stale')
+      await exchange(session, 'export_generated', id)
+      if (session === key) downloadPNG()
+      panel.close()
+    } catch {
+      exportError = !job.signal.aborted
+      await exchange(session, job.signal.aborted ? 'export_cancelled' : 'export_failed', id).catch(() => {})
+    } finally {
+      clearInterval(pulse)
+      controller = undefined
+      working = false
+      proposal = ''
+      if (session === key) timer = setTimeout(() => step('sync'), 100)
+    }
+  }
   async function apply(doc: DocumentState, reviewed: string) {
     if (
       working ||
@@ -74,6 +122,7 @@
   $: tr = (en: string, es: string) => (lang === 'es' ? es : en)
   $: if (key && (owner !== state.doc.source || blocked)) stop('conflict')
   function stop(reason = '') {
+    controller?.abort()
     const old = key
     clearTimeout(timer)
     key = code = proposal = imageStatus = ''
@@ -152,7 +201,36 @@
     if (!active) stop()
   }}
 >
-  {#if proposal}
+  {#if proposal.includes(' export ')}
+    <h3 id="share-heading">{tr('Review PNG download', 'Revisar descarga del PNG')} · MCP</h3>
+    {@const s = state.doc.snapshots[state.doc.cursor]}
+    <strong>{s.width} mm · {s.ppi} ppi · {state.result?.tw} × {state.result?.th} px</strong>
+    <p>
+      {tr(
+        'The PNG stays in your browser downloads. Your AI client receives only the status.',
+        'El PNG se descarga desde el navegador. El cliente de IA solo recibe el estado.',
+      )}
+    </p>
+    {#each checks(state.doc, s, state.result) as i}
+      <p>{translate(lang, messages[i])}</p>
+    {/each}
+    <div class="actions">
+      {#if controller}
+        <button class="outline" on:click={() => controller?.abort()}>
+          {tr('Cancel export', 'Cancelar exportación')}
+        </button>
+      {:else}
+        <button disabled={working} on:click={decline}>{tr('Decline', 'Rechazar')}</button>
+        <button
+          class="primary"
+          disabled={working || state.busy || !!state.error || !state.result || state.pending}
+          on:click={approvePNG}
+        >
+          {tr('Download PNG', 'Descargar PNG')}
+        </button>
+      {/if}
+    </div>
+  {:else if proposal}
     <h3 id="share-heading">
       {proposal.includes(' undo ')
         ? tr('Review undo', 'Revisar deshacer')
@@ -177,6 +255,12 @@
         'Se excluyen los nombres, el original y el historial. Abrir otro diseño cierra la sesión.',
       )}
     </p>
+    {#if exportError}<p role="alert">
+        {tr(
+          'Export failed. Check the revision and print settings.',
+          'Falló la exportación. Revisa la versión y los ajustes de impresión.',
+        )}
+      </p>{/if}
     <div class="summary" role="status">
       {#if active}
         <strong>

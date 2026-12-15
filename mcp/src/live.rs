@@ -25,6 +25,7 @@ const TOOLS:&[(&str,&str,&str)]=&[
     ("history_undo","undo","Ask the operator to undo one history step. Requires approval in the editor."),
     ("history_redo","redo","Ask the operator to redo one history step. Requires approval in the editor."),
     ("commands_propose","propose","Propose a single reversible set of edits for operator review. Only specify requested fields. Width is in mm. Never confirms or saves."),
+    ("export_create","export","Request a transparent PNG in the editor. Requires separate operator approval. Poll request_status. Generated does not confirm download or production readiness. No file is sent to the client."),
     ("preflight_run","preflight","Inspect DTF reference warnings, including whether exact pixel checks are pending. The supplier is unverified."),
 ];
 
@@ -251,7 +252,8 @@ impl ServerHandler for Live {
         if status != 200 {
             let code = std::str::from_utf8(&bytes).unwrap_or("");
             return Ok(failure(match code {
-                "history_unavailable"
+                "check_export_in_editor"
+                | "history_unavailable"
                 | "draft_pending"
                 | "review_pending"
                 | "invalid_patch"

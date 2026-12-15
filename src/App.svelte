@@ -120,6 +120,7 @@
   let timer: ReturnType<typeof setTimeout>,
     toastTimer: ReturnType<typeof setTimeout>,
     saveTimer: ReturnType<typeof setTimeout>
+  let documentEpoch = 0
   let initial = true
   let revisionAtReview = -1
   // Document resolution of an SVG without a print size. 0 is not chosen yet, -1 uses the other field.
@@ -226,6 +227,7 @@
   }
   function openDocument(d: DocumentState, svg: string | undefined, isSample = false) {
     normalized = svg
+    documentEpoch++
     doc = d
     settings = d.snapshots[d.cursor]
     sampleActive = isSample
@@ -520,38 +522,49 @@
     modalKind = 'export'
     modal.showModal()
   }
-  function exportPNG() {
-    if (!doc || exporting || busy || revisionAtReview !== ticket) return
-    exporting = true
+  let cancelOutput: (()=>void)|undefined
+  async function generate(signal:AbortSignal){
+    if (!doc || exporting || busy || loading || signal.aborted) throw Error('render')
     const worker = (output = new Worker())
+    exporting = true
     const name = stem(doc.source.name) + '_' + settings.width + 'mm_' + settings.ppi + 'ppi.png'
-    worker.onmessage = ({ data: r }: { data: Outputs }) => {
-      if (r.png && r.id === ticket) {
-        download(new Blob([r.png], { type: 'image/png' }), name)
+    try {
+      const file = await new Promise<Blob>((resolve,reject)=>{
+        cancelOutput=()=>reject(Error('cancelled'))
+        signal.addEventListener('abort',cancelOutput,{once:true})
+        worker.onmessage = ({ data: r }: { data: Outputs }) => {
+          if (r.png && r.id === ticket) resolve(new Blob([r.png], { type: 'image/png' }))
+          else reject(Error(r.error || 'render'))
+        }
+        worker.onerror = () => reject(Error('render'))
+        worker.postMessage({id: ticket,source: doc!.source,settings,normalized,mode:'export',token,endpoint})
+      })
+      return ()=>{
+        if(signal.aborted) return
+        download(file,name)
         toast('PNG download requested')
-      } else toast(message(r.error || 'render'))
-      cancelExport()
-      modal.close()
+      }
+    } finally {
+      if(cancelOutput) signal.removeEventListener('abort',cancelOutput)
+      cancelOutput=undefined
+      worker.terminate()
+      output=undefined
+      exporting=false
     }
-    worker.onerror = () => {
-      toast(message('render'))
-      cancelExport()
-      modal.close()
+  }
+  async function exportPNG() {
+    if (!doc || exporting || busy || revisionAtReview !== ticket) return
+    try {
+      const savePNG=await generate(new AbortController().signal)
+      savePNG()
+    } catch (e) {
+      const code=(e as Error).message
+      if(code!=='cancelled')toast(message(code))
     }
-    worker.postMessage({
-      id: ticket,
-      source: doc.source,
-      settings,
-      normalized,
-      mode: 'export',
-      token,
-      endpoint,
-    })
+    modal.close()
   }
   function cancelExport() {
-    output?.terminate()
-    output = undefined
-    exporting = false
+    cancelOutput?.()
   }
   async function save() {
     if (!doc) return
@@ -672,8 +685,8 @@
   <div class="grow"></div>
   <div class="bar">
     {#if hosted && doc && !initial}
-      {#key doc.source}
-        <Share commit={commitReview} canvas={after} {lang} blocked={!!problem} state={{doc, sample: sampleActive, result, busy: busy || loading || exporting, error, pending: status === 'Saving…' || status === 'Unsaved changes', seq: saveSeq+1}}/>
+      {#key documentEpoch}
+        <Share {generate} commit={commitReview} canvas={after} {lang} blocked={!!problem} state={{doc, sample: sampleActive, result, busy: busy || loading || exporting, error, pending: status === 'Saving…' || status === 'Unsaved changes', seq: saveSeq+1}}/>
       {/key}
     {/if}
     <button class="language" on:click={language} title={t('Language')}>

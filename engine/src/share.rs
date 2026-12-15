@@ -136,6 +136,12 @@ fn parse(text: &str) -> Option<Snapshot> {
 }
 
 impl Snapshot {
+    fn exportable(&self) -> bool {
+        self.save != 2
+            && matches!(self.render, 1 | 2)
+            && self.warnings & (1 | (1 << 5) | (7 << 9)) == 0
+    }
+
     fn json(&self, id: &str, age: u128, op: &str) -> String {
         let [w, h, ppi, lpi, angle, flags, tolerance, rgb, reduction, shape] = self.settings;
         let width = w as f64 / 1000.;
@@ -294,6 +300,38 @@ impl Bridge {
             if link.key.is_empty() {
                 return error(403);
             }
+            if matches!(
+                op,
+                "export_begin"
+                    | "export_tick"
+                    | "export_generated"
+                    | "export_failed"
+                    | "export_cancelled"
+            ) {
+                let Some(s) = &link.snapshot else {
+                    return error(403);
+                };
+                let Some(p) = link.proposal.as_mut().filter(|p| {
+                    p.action == "export"
+                        && p.id == input
+                        && p.fresh(now)
+                        && p.base == format!("{} {} {}", link.id, s.seq, revision)
+                }) else {
+                    return invalid("stale");
+                };
+                if s.revision != revision || !s.exportable() {
+                    return invalid("conflict");
+                }
+                p.status = match (op, p.status) {
+                    ("export_begin", "requested") | ("export_tick", "rendering") => "rendering",
+                    ("export_generated", "rendering") => "generated",
+                    ("export_failed", "rendering") => "failed",
+                    ("export_cancelled", "rendering") => "cancelled",
+                    _ => return invalid("stale"),
+                };
+                link.updated = now;
+                return ok(p.status.into());
+            }
             if op == "decline" {
                 let Some(p) = link.proposal.as_mut().filter(|p| p.id == input) else {
                     return invalid("stale");
@@ -393,7 +431,7 @@ impl Bridge {
             let Some(p) = link.proposal.as_mut().filter(|p| p.id == input) else {
                 return invalid("stale");
             };
-            if matches!(p.status, "review" | "requested")
+            if matches!(p.status, "review" | "requested" | "rendering")
                 && (!p.fresh(now) || snapshot.revision != revision)
             {
                 p.status = "expired"
@@ -419,7 +457,10 @@ impl Bridge {
             }
             return ok(p.receipt());
         }
-        if matches!(op, "propose" | "undo" | "redo") {
+        if matches!(op, "propose" | "undo" | "redo" | "export") {
+            if op == "export" && !snapshot.exportable() {
+                return invalid("check_export_in_editor");
+            }
             let action = if op == "propose" { "edit" } else { op };
             if action != "edit" && !extra.is_empty() {
                 return error(422);
@@ -433,7 +474,17 @@ impl Bridge {
                 return invalid("draft_pending");
             }
             if let Some(p) = &link.proposal {
-                if p.base == current && p.fresh(now) && matches!(p.status, "review" | "requested") {
+                if p.base == current
+                    && p.action == "export"
+                    && op == "export"
+                    && p.status == "generated"
+                {
+                    return ok(p.receipt());
+                }
+                if p.base == current
+                    && p.fresh(now)
+                    && matches!(p.status, "review" | "requested" | "rendering")
+                {
                     return if p.fields == extra && p.action == action {
                         ok(p.receipt())
                     } else {
@@ -639,6 +690,36 @@ mod tests {
                 .contains("applied")
         );
         std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn export_approval_guards_output_and_retries() {
+        let (mut b, now, a, c, base) = setup();
+        for warning in [1, 32, 512] {
+            b.0.as_mut().unwrap().snapshot.as_mut().unwrap().warnings = warning;
+            assert_eq!(
+                b.handle(false, &c, "export", base.as_bytes(), 42, now).0,
+                409
+            );
+        }
+        b.0.as_mut().unwrap().snapshot.as_mut().unwrap().warnings = 0;
+        assert_eq!(
+            b.handle(false, &c, "export", base.as_bytes(), 42, now).0,
+            200
+        );
+        let id = b.0.as_ref().unwrap().proposal.as_ref().unwrap().id.clone();
+        let call = |b: &mut Bridge, e: bool, op: &str, r| {
+            b.handle(e, if e { &a } else { &c }, op, id.as_bytes(), r, now)
+                .0
+        };
+        assert_ne!(call(&mut b, false, "export_begin", 42), 200);
+        assert_eq!(call(&mut b, true, "export_generated", 42), 409);
+        assert_eq!(call(&mut b, true, "export_begin", 42), 200);
+        assert_eq!(call(&mut b, true, "export_tick", 42), 200);
+        assert_eq!(call(&mut b, true, "export_generated", 43), 409);
+        assert_eq!(call(&mut b, true, "export_generated", 42), 200);
+        assert_eq!(call(&mut b, true, "export_begin", 42), 409);
+        let retry = b.handle(false, &c, "export", base.as_bytes(), 42, now);
+        assert!(String::from_utf8(retry.2).unwrap().contains("generated"));
     }
     #[test]
     fn update_and_revoke() {

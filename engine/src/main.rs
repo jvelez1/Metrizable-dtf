@@ -319,6 +319,37 @@ mod tests {
         std::io::copy(&mut std::io::stdin(), &mut std::io::sink()).unwrap();
     }
 
+    // Exercise the HTTP parser and real persistence on hosts where opening a socket
+    // is not available. Only compiled into the test executable.
+    #[test]
+    #[ignore = "started by tests/mcp-host.mjs"]
+    fn stdio_fixture() {
+        let state = State {
+            token: "fixture".into(),
+            directory: std::env::var("ROMY_DTF_TEST_DATA").unwrap(),
+            bridge: Mutex::default(),
+            revision: Mutex::new(1000),
+        };
+        let mut input = std::io::stdin().lock();
+        let mut output = std::io::stdout().lock();
+        writeln!(output, "\nREADY").unwrap();
+        output.flush().unwrap();
+        let mut size = [0; 4];
+        while input.read_exact(&mut size).is_ok() {
+            let n = u32::from_le_bytes(size) as usize;
+            assert!(n <= MAX_BYTES.max(MAX_PROJECT) + 16384);
+            let mut request = vec![0; n];
+            input.read_exact(&mut request).unwrap();
+            let (code, _, data) = route(request.as_slice(), &state);
+            output.write_all(&code.to_le_bytes()).unwrap();
+            output
+                .write_all(&(data.len() as u32).to_le_bytes())
+                .unwrap();
+            output.write_all(&data).unwrap();
+            output.flush().unwrap();
+        }
+    }
+
     #[test]
     fn native_render_over_http() {
         let state = State {
