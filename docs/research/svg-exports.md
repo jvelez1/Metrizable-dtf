@@ -1,4 +1,4 @@
-# Inkscape and Illustrator SVG exports
+# Inkscape, Affinity and Illustrator SVG exports
 
 Research for [issue #17](https://github.com/jvelez1/Metrizable-dtf/issues/17), 15 December 2026. The importer is the unchanged version in 457859d. Nothing here is implemented. Group A below was approved as the scope of issue #17 on 15 December 2026.
 
@@ -29,6 +29,18 @@ Inkscape 1.4.4 (dcaf3e7, 2026-05-05) on macOS, command line. Sources are origina
 | `11-optimized-rotated-gradient.svg` | Optimized SVG, one object rotated 20° | Unsafe | Gradient link |
 
 Optimized exports need Inkscape opened as an app, for example with `open -n -W -a Inkscape --args …`. Started directly from Terminal, the export fails because macOS only lets the bundled Python run when Inkscape is the responsible app.
+
+## Affinity
+
+Affinity 3.3.3 (5004) on macOS. Added because the project owner works with it. The design in `svg-exports/affinity/source` is original, 100 × 100 mm, and was exported by hand from the app with the default SVG preset, as reported by the operator.
+
+| File in `svg-exports/affinity` | Result | Refused because of |
+| --- | --- | --- |
+| `01-default-live-text.svg` | Unsafe | `DOCTYPE`, `<text>` |
+
+- The file has no editor-only elements, clones or linked gradients. Colors are written as `rgb()` in `style` attributes, which the importer already accepts.
+- **The physical size is lost.** The file says `width="100%"` with a `284 × 284` viewBox, which is 100 mm at 72 px per inch, rounded up. Without the two refused constructs, the current importer would open it at 280 mm, 2.8 times too large, with the scale warning.
+- An outlined export and one with the viewBox option turned off are pending.
 
 ## Illustrator
 
@@ -65,6 +77,7 @@ Counts are derived from the listed causes. They have not been tested with a chan
 
 ## Pending
 
+- How to size Affinity files. Reading the viewBox at 72 px per inch would give 100.19 mm here, but nothing in a bare viewBox states that density. Group A does not change sizing, so this needs a decision.
 - Controlled exports from a current Illustrator, with both **Save As** and **Export As**, and each styling option.
 - Illustrator's physical size. A pixel width may mean 72 px per inch instead of the 96 px the importer assumes, which would make the artwork 25% too small. This needs a measured artboard.
 - Files saved by Inkscape on Windows. A stored export path with backslashes is refused as unsafe.
