@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { JSDOM } from 'jsdom'
 import { load, pack, inspectSvg, inspect } from '../src/files'
-import { advance, header, heightMM, importWidth, unconfirmed, base, rust } from '../src/model'
+import { advance, confirm, header, heightMM, importWidth, unconfirmed, base, rust } from '../src/model'
 import type { Engine } from '../src/model'
 import { readFileSync } from 'node:fs'
 import { png } from '../src/png'
@@ -74,9 +74,12 @@ test('imported width outlives the history and an inferred size can be confirmed'
     load('a.mdtf', new Uint8Array(await (await pack(d)).arrayBuffer()))
   assert(unconfirmed(await reopen(doc)))
   assert(!(await (await pack(doc)).text()).includes('confirmed')) // Same file as before this field.
-  assert.deepEqual(await reopen({ ...doc, confirmed: true }), { ...doc, confirmed: true })
-  assert(!unconfirmed(await reopen({ ...doc, confirmed: true })))
-  await assert.rejects(reopen({ ...doc, confirmed: 1 as unknown as boolean }), /project/)
+  // Projects saved before the confirmation became an undo step.
+  const old = await reopen({ ...doc, confirmed: true as unknown as number })
+  assert.deepEqual(old, { ...doc, confirmed: 0 })
+  assert(!unconfirmed(old) && !unconfirmed(await reopen(old)))
+  for (const bad of [1, -1, 0.5, 'a', null])
+    await assert.rejects(reopen({ ...doc, confirmed: bad as number }), /project/)
   for (let i = 0; i < 120; i++) doc = advance(doc, { ...base, width: 100 + i })
   assert.equal(doc.snapshots[0].width, 120)
   assert.equal(importWidth((await reopen(doc)).source), 254)
@@ -110,4 +113,29 @@ test('partially transparent color from resvg is straightened exactly once', asyn
   assert.deepEqual([...img.pixels], [64, 32, 16, 128])
   img.free()
   r.free()
+})
+test('confirming an inferred size is an undo step', async () => {
+  const doc = await load('pixels.svg', sample('width="960" height="480"'))
+  const yes = confirm(doc)
+  assert.deepEqual([yes.cursor, yes.snapshots.length, yes.snapshots[1].width], [1, 2, 254])
+  assert(!unconfirmed(yes))
+  const undone = { ...yes, cursor: 0 }
+  assert(unconfirmed(undone))
+  // Undo and redo survive saving at either step.
+  for (const d of [yes, undone]) {
+    const again = await load('a.mdtf', new Uint8Array(await (await pack(d)).arrayBuffer()))
+    assert.deepEqual(again, d)
+    assert(unconfirmed({ ...again, cursor: 0 }) && !unconfirmed({ ...again, cursor: 1 }))
+  }
+  // An edit after undoing drops the confirmation with the rest of the redo steps.
+  const other = advance(undone, { ...undone.snapshots[0], black: true })
+  assert(!('confirmed' in other))
+  assert(unconfirmed(other))
+  // Later edits keep it, also once the history has dropped the step.
+  let long = yes
+  for (let i = 0; i < 98; i++) long = advance(long, { ...long.snapshots[0], tolerance: i })
+  assert(unconfirmed({ ...long, cursor: 0 }) && !unconfirmed({ ...long, cursor: 1 }))
+  for (let i = 0; i < 20; i++) long = advance(long, { ...long.snapshots[0], lpi: 40 + i })
+  assert.deepEqual([long.snapshots.length, long.confirmed], [100, 0])
+  assert(!unconfirmed({ ...long, cursor: 0 }))
 })
