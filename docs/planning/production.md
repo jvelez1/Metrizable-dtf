@@ -55,6 +55,8 @@ Separate document color, source profile, garment swatch, display simulation, enc
 
 ### Proposed extensions and rendering
 
+For outsourced DTF, follow the [digital effects contract](effects.md#editing-and-rendering-contract). The supplier receives a single transparent PNG. Metallic highlights, textures and relief are drawn into the image. Keep the garment preview and any lighting simulation outside the production file. Specialty transfers, separate plates and material-specific processing are out of scope for this workflow.
+
 Add localized masks, separate black/white tolerances, shadow/midtone/highlight ramps, contrast and clipping, edge and highlight protection, calibrated gain curves and shape-specific thresholds. Compare circles, lines, diamonds, squares, crosses, seeded stochastic screens and grayscale rank tiles. Record phase, seed, angle and coordinate anchor. Evaluate each for mean coverage, aliasing, moiré, highlight loss and minimum gaps. Never assume a shape across different devices behaves identically.
 
 Use raster screening for pixel handoff. Vector dot generation can create excessive geometry, so reserve it for bounded workloads requiring scalable separations. A hybrid preserves upstream vectors and rasterizes at the final physical size. For large outputs, process tiles using global coordinates and neighborhood halos. Prove tiled and full-frame agreement before enabling parallel execution. Profile CPU scalar, SIMD, bounded Rayon and optional GPU using identical fixtures.

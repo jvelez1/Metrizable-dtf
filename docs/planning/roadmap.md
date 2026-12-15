@@ -20,6 +20,18 @@
 Measured workloads throughout → 11 optimization → 12 optional desktop
 ```
 
+## Post-MVP digital effects
+
+The [Effects Studio plan](effects.md) extends phases 5 and 6 after checkpoint 7 and explicit review. Checkpoint 8 remains optional. No physical finishing capability is required or assumed.
+
+| Increment | Depends on | Acceptance gate |
+|---|---|---|
+| P1 · Simulated Gold and Chrome | Versioned project and rendering contracts, existing comparison and export | One solid logo produces two distinct editable looks. Verify original alpha, undo, reopen, offline and hosted PNG output. Pause for review. |
+| P1 · Wear and recipes | First operation and replayable parameters | Rebuild seeded wear after resizing, preserve protected areas and distinguish fading from cutouts. Verify preset snapshots survive library changes. |
+| P2 · Advanced digital treatments | Masks and ordered operations from richer editing, measured performance | Approve each family independently. Test clipping, screen interference, small details, exact preview and exported pixels. |
+
+These are proposals for the standard external DTF workflow. Phase 10 cannot enable a physical finish without a new scope decision.
+
 ## Platform phases
 
 Complexity is a relative planning estimate. M is a contained change across a few boundaries, L involves several components, XL requires research or extensive cross-domain validation. Each exit requires a reproducible test or recorded manual result, documented limitations and review before new scope. Estimates are independent of calendar time.
