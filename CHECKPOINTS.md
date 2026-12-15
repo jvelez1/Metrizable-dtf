@@ -19,7 +19,7 @@ Seven Rust tests, seven TypeScript tests and one bundled editor workflow passed.
 
 ## Issue #2 · import, sizing and processing in a real browser
 
-Tested on 15 December 2026 on an Apple M5 Pro with macOS 26.6.2, using the offline bundle in headless Chromium 153 and synthetic fixtures only. Eleven Rust tests, fourteen TypeScript tests, the DOM harness and both browser scripts passed. `npm run test:browser` repeats the browser part. Awaiting review.
+Tested on 15 December 2026 on an Apple M5 Pro with macOS 26.6.2, using the offline bundle in headless Chromium 153 and synthetic fixtures only. Eleven Rust tests, fifteen TypeScript tests, the DOM harness and both browser scripts passed. `npm run test:browser` repeats the browser part. Awaiting review.
 
 | Check | Result |
 | --- | --- |
@@ -45,7 +45,7 @@ Dot positions and some edge pixels differ slightly from e982020, so a saved proj
 
 **Open findings, not changed here**
 
-- A large PNG tagged 72 ppi exceeds the output limit as soon as it opens at 300 ppi. 2,000 × 2,000 px is 706 mm. The message describes the limit but does not suggest a smaller width.
+- Known limitation, left unchanged by decision. A large PNG tagged 72 ppi exceeds the output limit as soon as it opens at 300 ppi. 2,000 × 2,000 px is about 705 mm. The original file and its physical size are kept, and the operator enters a smaller width. Until then the previous design stays dimmed behind the message. Automatic size suggestions will have a dedicated issue.
 - A PNG that passes inspection but cannot be decoded shows the general render message. An SVG is only rendered after it replaces the current design. Both need a change in `App.svelte`.
 - Common Inkscape and Illustrator exports can be refused because of editor namespaces or `<style>` blocks. This is the documented static subset.
 - Pixels where the removed color blends into another color keep a trace of it at zero tolerance. Raise the tolerance.

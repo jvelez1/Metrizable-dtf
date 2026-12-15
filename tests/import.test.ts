@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { JSDOM } from 'jsdom'
 import { crc32 } from 'node:zlib'
-import { inspect, inspectSvg, load } from '../src/files'
+import { inspect, inspectSvg, load, pack } from '../src/files'
 import { heightMM } from '../src/model'
 import { png } from '../src/png'
 
@@ -60,6 +60,17 @@ test('PNG density must be metric and equal on both axes', () => {
     const { mm, notes } = inspect('a.png', file)
     assert.equal(mm, (40 * 25.4) / 300)
     assert.deepEqual(notes, ['scale'])
+  }
+})
+test('a 72 ppi PNG too large to export at 300 ppi keeps its bytes and stored size', async () => {
+  const file = blank(2000, 2000, 2835)
+  const doc = await load('a.png', file.slice())
+  const saved = await load('a.mdtf', new Uint8Array(await (await pack(doc)).arrayBuffer()))
+  for (const { source, snapshots } of [doc, saved]) {
+    assert.equal(Buffer.compare(source.bytes, file), 0)
+    assert.equal(source.mm, 2_000_000 / 2835)
+    assert.deepEqual(source.notes, [])
+    assert.deepEqual([snapshots[0].width, snapshots[0].ppi], [705.467, 300])
   }
 })
 test('PNG orientation swaps the axes the way the browser decoder does', () => {
