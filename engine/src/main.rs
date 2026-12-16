@@ -1,5 +1,6 @@
 //! Small, fixed-route local endpoint. No user-controlled filesystem paths.
 //! The launch secret never travels in a URL query or a log from the application.
+mod live;
 mod proposal;
 mod share;
 use romy_dtf::{execute, MAX_BYTES};
@@ -25,6 +26,7 @@ fn error(status: u16) -> Reply {
 
 struct State {
     token: String,
+    live: Option<live::Live>,
     directory: String,
     revision: Mutex<u64>,
     bridge: Mutex<share::Bridge>,
@@ -35,7 +37,9 @@ struct HeavySlot<'a>(&'a AtomicUsize);
 impl<'a> HeavySlot<'a> {
     fn reserve(counter: &'a AtomicUsize) -> Option<Self> {
         counter
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |c| (c < HEAVY_LIMIT).then_some(c + 1))
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |c| {
+                (c < HEAVY_LIMIT).then_some(c + 1)
+            })
             .ok()
             .map(|_| HeavySlot(counter))
     }
@@ -197,7 +201,11 @@ fn route<'s, T: Read>(
         if !share::hex(key, 64) {
             return error(401);
         }
-        let limit = if !adapter && path == "/api/share/commit" {
+        let publish = !adapter && path == "/api/share/publish";
+        let limit = if publish && state.live.is_some() {
+            // RGBA + scanline filters, zlib blocks and PNG framing.
+            MAX_BYTES + 1024 * 1024
+        } else if !adapter && path == "/api/share/commit" {
             MAX_PROJECT + share::LIMIT
         } else if !adapter && path == "/api/share/image" {
             share::PREVIEW + share::LIMIT
@@ -207,6 +215,12 @@ fn route<'s, T: Read>(
         if n > limit {
             return error(413);
         }
+        if publish {
+            let Some(reserved) = HeavySlot::reserve(&state.heavy) else {
+                return error(503);
+            };
+            *slot = Some(reserved);
+        }
         let mut data = vec![0; n];
         if reader.read_exact(&mut data).is_err() {
             return error(400);
@@ -214,6 +228,16 @@ fn route<'s, T: Read>(
         *unread = 0;
         let mut revision = state.revision.lock().unwrap();
         let mut bridge = state.bridge.lock().unwrap();
+        if !adapter && (path == "/api/share/live" || publish) {
+            let Some(live) = &state.live else {
+                return error(403);
+            };
+            return if publish {
+                bridge.publish(live, key, &data, *revision, Instant::now())
+            } else {
+                bridge.attach(live, key, &data, *revision, Instant::now())
+            };
+        }
         if path == "/api/share/commit" && !adapter {
             return bridge.commit(
                 key,
@@ -312,6 +336,7 @@ fn main() -> std::io::Result<()> {
     fs::File::open("/dev/urandom")?.read_exact(&mut seed)?;
     let state = Arc::new(State {
         token,
+        live: live::Live::installed()?,
         directory: "/data".to_string(),
         bridge: Mutex::default(),
         revision: Mutex::new(u64::from_le_bytes(seed) >> 1),
@@ -391,6 +416,7 @@ mod tests {
         let state = State {
             token: fs::read_to_string(std::env::var("ROMY_DTF_TEST_KEY").unwrap()).unwrap(),
             directory: std::env::var("ROMY_DTF_TEST_DATA").unwrap(),
+            live: None,
             bridge: Mutex::default(),
             revision: Mutex::new(1000),
             heavy: AtomicUsize::new(0),
@@ -409,6 +435,10 @@ mod tests {
         let state = State {
             token: "fixture".into(),
             directory: std::env::var("ROMY_DTF_TEST_DATA").unwrap(),
+            live: Some(live::Live {
+                key: "a".repeat(64),
+                directory: std::env::var("ROMY_DTF_TEST_DATA").unwrap().into(),
+            }),
             bridge: Mutex::default(),
             revision: Mutex::new(1000),
             heavy: AtomicUsize::new(0),
@@ -438,6 +468,7 @@ mod tests {
         let state = State {
             directory: String::new(),
             token: "check".into(),
+            live: None,
             bridge: Mutex::default(),
             revision: Mutex::new(0),
             heavy: AtomicUsize::new(0),
@@ -465,8 +496,8 @@ mod tests {
         );
         let mut bytes = request(host, "", HEADER + 8).into_bytes();
         for field in [
-            2u32, 169, 85, 300, 35, 22, 1, 0, 0, 0, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0,
-            0, 0, 100, 220, 0, 250, 0, 3000, 1, 0, 0, 0,
+            2u32, 169, 85, 300, 35, 22, 1, 0, 0, 0, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 100, 220,
+            0, 250, 0, 3000, 1, 0, 0, 0,
         ] {
             bytes.extend_from_slice(&field.to_le_bytes());
         }
@@ -486,6 +517,7 @@ mod tests {
         let state = State {
             directory: dir.to_string_lossy().to_string(),
             token: "a1".repeat(32),
+            live: None,
             bridge: Mutex::default(),
             revision: Mutex::new(10),
             heavy: AtomicUsize::new(0),
@@ -639,6 +671,7 @@ mod tests {
         let state = State {
             directory: dir.to_string_lossy().to_string(),
             token: "test".into(),
+            live: None,
             bridge: Mutex::default(),
             revision: Mutex::new(10),
             heavy: AtomicUsize::new(0),

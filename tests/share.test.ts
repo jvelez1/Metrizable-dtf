@@ -139,3 +139,24 @@ test('lost commit response reconciles once and a dirty peer cannot adopt the nex
   assert.equal((await refreshReviewed('44', updated, () => true))?.cursor, 0)
   assert.equal(currentRevision(), '44')
 })
+
+test('AI markers survive reopen and follow history trimming, replacement and branching', async () => {
+  const { png } = await import('../src/png')
+  const { pack, load } = await import('../src/files')
+  const { candidate } = await import('../src/proposal')
+  const start = await load('logo.png', png(new Uint8ClampedArray(16).fill(255), 2, 2, 11811))
+  const edit = 'a'.repeat(32) + ' edit requested 280000' + ' -'.repeat(24)
+  const first = candidate(start, edit)
+  const reopened = await load('test.mdtf', new Uint8Array(await (await pack(first)).arrayBuffer()))
+  assert.deepEqual(reopened.aiSteps, [1])
+  assert.equal(advance({ ...reopened, cursor: 0 }, base).aiSteps, undefined)
+  assert.equal(advance(reopened, base, true).aiSteps, undefined)
+  let d = first
+  for (let i = 0; i < 99; ++i) d = advance(d, base)
+  assert.deepEqual(d.aiSteps, [0])
+  assert.equal(advance(d, base).aiSteps, undefined)
+  for (const aiSteps of [[-1], [1, 1], [1, 0], [2], [0.2]]) {
+    const blob = await pack({ ...first, aiSteps })
+    await assert.rejects(load('test.mdtf', new Uint8Array(await blob.arrayBuffer())), /project/)
+  }
+})

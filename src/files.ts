@@ -188,6 +188,7 @@ export async function pack(doc: DocumentState) {
     JSON.stringify({
       name: doc.source.name,
       snapshots: doc.snapshots,
+      aiSteps: doc.aiSteps,
       cursor: doc.cursor,
       // Older v1 readers require a boolean. Keep the undo position separately.
       confirmed: typeof doc.confirmed === 'number' ? doc.cursor >= doc.confirmed : doc.confirmed,
@@ -220,6 +221,7 @@ export async function load(name: string, bytes: Uint8Array<ArrayBuffer>): Promis
   let meta: {
     name: string
     snapshots: Settings[]
+    aiSteps?: number[]
     cursor: number
     confirmed?: number | boolean
     confirmationStep?: number
@@ -246,6 +248,9 @@ export async function load(name: string, bytes: Uint8Array<ArrayBuffer>): Promis
     typeof meta.name !== 'string' ||
     !Array.isArray(snapshots) ||
     snapshots.length > 100 ||
+    (meta.aiSteps !== undefined &&
+      (!Array.isArray(meta.aiSteps) || meta.aiSteps.length > snapshots.length ||
+        meta.aiSteps.some((v, i, a) => !Number.isInteger(v) || v < 0 || v >= snapshots.length || (i > 0 && v <= a[i-1])))) ||
     !Number.isInteger(meta.cursor) ||
     meta.cursor < 0 ||
     meta.cursor >= snapshots.length ||
@@ -258,6 +263,7 @@ export async function load(name: string, bytes: Uint8Array<ArrayBuffer>): Promis
     source: inspect(meta.name, bytes.slice(10 + n, -32)),
     snapshots,
     cursor: meta.cursor,
+    ...(meta.aiSteps?.length && { aiSteps: meta.aiSteps }),
     ...(confirmed !== undefined && { confirmed }),
     ...(patterns && { patterns }),
   }

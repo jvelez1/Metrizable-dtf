@@ -28,6 +28,11 @@ Open **Preflight** and inspect the full-resolution preview. **Export PNG** shoul
 give you an image 3,000 pixels wide. Use **Save project** to keep an editable
 `.mdtf` copy. Hosted autosave holds one project at a time.
 
+**Optional Live editing with Codex.** [Set up Live](mcp/README.md#live-editing)
+to edit the open design without a pairing code or an approval for every change.
+The standard launcher starts in Review mode on a fresh install. See the
+[Mac test results and remaining checks](docs/acceptance/r025-live.md).
+
 ## Scope and limits
 
 The editor prepares individual designs. You can compare the original and processed

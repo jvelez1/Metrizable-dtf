@@ -11,3 +11,5 @@ npm test
 # The MCP editor integration needs the cargo test binary, so it runs here and not in
 # npm test, which the editor image runs without a Rust toolchain.
 node --import tsx tests/editor.ts --share
+node --import tsx tests/editor.ts --live
+sh tests/live-launcher.sh

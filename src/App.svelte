@@ -443,6 +443,8 @@
       await commitReviewed(candidate, key, id, version)
       channel?.postMessage(currentRevision())
       doc = candidate
+      view = 'Processed'
+      toast(lang === 'es' ? 'Cambio de IA guardado · ⌘Z para deshacer' : 'AI edit saved · ⌘Z to undo')
       settings = doc.snapshots[doc.cursor]
       saveSeq++
       status = 'Saved locally'
@@ -665,10 +667,13 @@
           endpoint,
         })
       })
-      return () => {
-        if (signal.aborted) return
-        download(file, name)
-        toast('PNG download requested')
+      return {
+        file,
+        download() {
+          if (signal.aborted) return
+          download(file, name)
+          toast('PNG download requested')
+        },
       }
     } finally {
       if (cancelOutput) signal.removeEventListener('abort', cancelOutput)
@@ -682,7 +687,7 @@
     if (!doc || exporting || busy || revisionAtReview !== ticket) return
     try {
       const savePNG = await generate(new AbortController().signal)
-      savePNG()
+      savePNG.download()
     } catch (e) {
       const code = (e as Error).message
       if (code !== 'cancelled') toast(message(code))
@@ -837,6 +842,7 @@
         <Share
           {generate}
           commit={commitReview}
+          revert={historyStep}
           canvas={after}
           {lang}
           blocked={!!problem}
@@ -844,7 +850,7 @@
             doc,
             sample: sampleActive,
             result,
-            busy: busy || loading || exporting,
+            busy: busy || loading || exporting || !!pending,
             error,
             pending: status === 'Saving…' || status === 'Unsaved changes',
             seq: saveSeq + 1,

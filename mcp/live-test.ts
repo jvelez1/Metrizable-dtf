@@ -64,8 +64,8 @@ async function run(mode: string, args: string[], check: (call: Call) => Promise<
     })
     await send('notifications/initialized', {}, true)
     const { tools } = await send<ToolList>('tools/list')
-    assert.equal(tools.length, mode === 'editor' ? 11 : 4)
-    const call: Call = async <T,>(name: string, params: Record<string, unknown> = {}, fail = false) => {
+    assert.equal(tools.length, mode === 'editor' ? 11 : mode === 'live' ? 12 : 4)
+    const call: Call = async <T>(name: string, params: Record<string, unknown> = {}, fail = false) => {
       const r = await send<CallResult>('tools/call', { name, arguments: params })
       const text = r.content[0]?.text ?? ''
       assert.equal(!!r.isError, fail, name + ' ' + text)
@@ -79,6 +79,8 @@ async function run(mode: string, args: string[], check: (call: Call) => Promise<
     assert.equal(exit, 0)
   }
 }
+let liveSnapshot = ''
+let liveRevision = ''
 await run('editor', [], async (call) => {
   assert.equal(await call<string>('document_state', {}, true), 'not_shared')
   editor('open')
@@ -97,7 +99,10 @@ await run('editor', [], async (call) => {
     ],
     { encoding: 'utf8', timeout: 8000 },
   )
-  const snap = '1 ' + revision + ' 1 0 0 1 0 0 1 254000 127000 300 35 22 136 18 123456 35 7 60 5 80 330 12 300 45 3500 9'
+  const snap =
+    '1 ' + revision + ' 1 0 0 1 0 0 1 254000 127000 300 35 22 136 18 123456 35 7 60 5 80 330 12 300 45 3500 9'
+  liveSnapshot = snap
+  liveRevision = revision
   editor('grant', compare + ' ' + snap)
   const { documentId, sequence, settings } = await call<DocumentState>('document_state')
   assert.deepEqual([settings.shape, settings.shadows, settings.wear], ['stochastic', 60, 45])
@@ -118,6 +123,24 @@ await run('editor', [], async (call) => {
   editor('stop')
   assert.equal(await call<string>('document_state', {}, true), 'not_shared')
   console.log('PASS isolated editor stdio, pairing, measurements, proposal, refusal and revocation')
+})
+assert.equal(editor('live', liveSnapshot), 'active')
+await run('live', [], async (call) => {
+  const { documentId, sequence } = await call<DocumentState>('document_state')
+  const target = { documentId, sequence, revision: liveRevision }
+  const { proposalId } = await call<Proposal>('commands_edit', {
+    ...target,
+    changes: { width: 350, wear: 40 },
+  })
+  assert(editor('sync', liveSnapshot).startsWith(proposalId + ' edit requested 350000 '))
+  editor('decline', proposalId)
+})
+await run('live', [], async (call) => {
+  assert.equal((await call<Status>('session_pair')).status, 'live')
+  await call('document_state')
+  editor('stop')
+  assert.equal(await call<string>('document_state', {}, true), 'not_shared')
+  console.log('PASS trusted Live stdio, immediate edit request, reconnect and revocation')
 })
 const sha = (x: string) => createHash('sha256').update(x).digest('hex')
 const svg =

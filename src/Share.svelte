@@ -1,14 +1,24 @@
 <script lang="ts">
   import { onDestroy } from 'svelte'
   import type { DocumentState } from './model'
-  import { currentRevision } from './service'
+  import { currentRevision, liveAvailable } from './service'
+  import Live from './Live.svelte'
   import Review from './Review.svelte'
   import { PlugZap } from '@lucide/svelte'
   import { translate } from './strings'
   import { checks, messages, exchange, nonce, snapshot, thumbnail, type Shared } from './share'
+  const preference = 'romy-live-paused'
+  let live = false
+  try { live = liveAvailable && localStorage.getItem(preference) !== '1' } catch {}
+  function chooseLive(on: boolean) {
+    try { localStorage.setItem(preference, on ? '0' : '1') } catch {}
+    live = on
+    if (panel?.open) panel.close()
+  }
+  export let revert: (delta: number) => void
   export let canvas: HTMLCanvasElement
   export let commit: (doc: DocumentState, key: string, id: string, revision: string) => Promise<void>
-  export let generate: (signal: AbortSignal) => Promise<() => void>
+  export let generate: (signal: AbortSignal) => Promise<{ file: Blob; download: () => void }>
   let controller: AbortController | undefined
   let working = false
   let exportError = false
@@ -43,7 +53,7 @@
       controller = undefined
       if (job.signal.aborted || session !== key || state.seq !== baseSeq) throw Error('stale')
       await exchange(session, 'export_generated', id)
-      if (session === key) downloadPNG()
+      if (session === key) downloadPNG.download()
       panel.close()
     } catch {
       exportError = !job.signal.aborted
@@ -180,7 +190,12 @@
   }
 </script>
 
-<svelte:window on:pagehide={() => stop()} />
+<svelte:window on:pagehide={() => stop()} on:storage={(e) => {
+  if (e.key === preference && e.newValue === '1') live = false
+}} />
+{#if live}
+  <Live {canvas} {revert} {commit} {generate} {state} {lang} {blocked} pause={() => chooseLive(false)} />
+{:else}
 <button
   class="outline mcp"
   class:live={active}
@@ -334,6 +349,11 @@
         {tr('Stop sharing', 'Dejar de compartir')}
       </button>
     {:else if !key}
+      {#if liveAvailable}
+        <button disabled={blocked || waiting} on:click={() => chooseLive(true)}>
+          {tr('Resume Live', 'Reanudar Live')}
+        </button>
+      {/if}
       <button class="primary" disabled={blocked || waiting} on:click={() => step('open')}>
         {tr('Start pairing', 'Iniciar vinculación')}
       </button>
@@ -344,6 +364,7 @@
     {/if}
   </div>
 </dialog>
+{/if}
 
 <style>
   dialog.reviewing {

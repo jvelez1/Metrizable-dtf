@@ -1,4 +1,4 @@
-//! This process has no editor bearer. The browser confirms a separate random capability.
+//! No editor bearer. Review sessions use a random key and Live has a dedicated Podman secret.
 use rmcp::{
     model::{
         CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
@@ -15,6 +15,7 @@ use std::time::Duration;
 
 pub enum Live {
     Editor(String),
+    Trusted(String),
     Batch(std::sync::Mutex<crate::batch::Job>),
 }
 type Catalog = &'static [(&'static str, &'static str, &'static str)];
@@ -28,6 +29,7 @@ impl Live {
     fn catalog(&self) -> Catalog {
         match self {
             Self::Editor(_) => TOOLS,
+            Self::Trusted(_) => LIVE,
             Self::Batch(_) => BATCH,
         }
     }
@@ -47,6 +49,21 @@ const TOOLS: Catalog = &[
     ("preflight_run","preflight","Inspect DTF reference warnings, including whether exact pixel checks are pending. The supplier is unverified."),
 ];
 
+// Keep proposals explicit. Only the trusted connector exposes automatic editing.
+const LIVE: Catalog = &[
+    ("session_pair", "connect", "Check automatic connection. No code in Live mode. Start with document_state."),
+    ("document_state", "state", "Read the current Live tab. Refresh identifiers after edits. Wait for save and render to settle."),
+    ("geometry_measure", "measure", "Measure the current document including transparent margins."),
+    ("preview_render", "preview", "Read a processed thumbnail when enabled for this design. Source files stay local."),
+    ("commands_apply", "apply", "Request a pending proposal in Live mode. Poll request_status until applied."),
+    ("request_status", "status", "Check the last request. Only applied confirms an edit. Generated confirms the PNG was saved as RomyDTF-<proposalId>.png."),
+    ("history_undo", "undo", "Undo one step automatically. Poll request_status until applied."),
+    ("history_redo", "redo", "Redo one step automatically. Poll request_status until applied."),
+    ("commands_propose", "propose", "For explicit review only. Use commands_edit for immediate changes."),
+    ("export_create", "export", "Write a new transparent PNG in the approved local folder. Poll request_status until generated. No path arguments or overwrite."),
+    ("preflight_run", "preflight", "Check reference warnings and pending pixel checks for the current design."),
+    ("commands_edit", "edit", "Apply one reversible set of changes to the current Live document without another click. Poll request_status until applied. Refresh document_state before the next operation."),
+];
 const FIELDS: [&str; 25] = [
     "width",
     "ppi",
@@ -165,7 +182,7 @@ fn schema(op: &str) -> Value {
     ) {
         fields = json!({"documentId":{"type":"string","pattern":"^[a-f0-9]{32}$"},"sequence":{"type":"string","pattern":"^[0-9]{1,20}$"},"revision":{"type":"string","pattern":"^[0-9]{1,20}$"}});
     }
-    if op == "propose" {
+    if matches!(op, "propose" | "edit") {
         fields["changes"] = changes_schema()
     }
     if matches!(op, "apply" | "status") {
@@ -214,7 +231,7 @@ fn payload(op: &str, args: &Args) -> Option<String> {
         v.parse::<u64>().ok()
     };
     let base = format!("{id} {} {}", number("sequence")?, number("revision")?);
-    if op == "propose" {
+    if matches!(op, "propose" | "edit") {
         return Some(format!("{base}\n{}", changes(args.get("changes")?)?));
     }
     if op == "apply" {
@@ -299,7 +316,7 @@ impl ServerHandler for Live {
         let body = payload(op, &request.arguments.unwrap_or_default())
             .ok_or_else(|| ErrorData::invalid_params("Check arguments and document_state", None))?;
         let key = match self {
-            Self::Editor(key) => key.clone(),
+            Self::Editor(key) | Self::Trusted(key) => key.clone(),
             Self::Batch(job) => {
                 let Ok(mut job) = job.lock() else {
                     return Ok(failure("batch_unavailable"));
@@ -324,6 +341,7 @@ impl ServerHandler for Live {
                 | "history_unavailable"
                 | "draft_pending"
                 | "review_pending"
+                | "live_required"
                 | "invalid_patch"
                 | "share_preview_in_editor"
                 | "not_shared"
@@ -362,6 +380,10 @@ mod tests {
         let editor = Live::Editor("a".repeat(64));
         let batch = Live::Batch(Default::default());
         assert_eq!(editor.catalog().len(), 11);
+        assert!(editor.get_tool("commands_edit").is_none());
+        let live = Live::Trusted("c".repeat(64));
+        assert!(live.get_tool("commands_edit").is_some());
+        assert_eq!(live.catalog().len(), 12);
         assert_eq!(batch.catalog().len(), 4);
         for entry in batch.catalog() {
             assert!(editor.get_tool(entry.0).is_none());
@@ -371,6 +393,7 @@ mod tests {
         let id = "b".repeat(32);
         let mut args = json!({"documentId":id,"sequence":"2","revision":"9007199254740993","changes":{"width":25.4,"black":true}});
         let encoded = payload("propose", args.as_object().unwrap()).unwrap();
+        assert_eq!(payload("edit", args.as_object().unwrap()).unwrap(), encoded);
         assert_eq!(
             encoded,
             format!("{id} 2 9007199254740993\n25400 - - - - - - - 1 - - - - - - - - - - - - - - - -")

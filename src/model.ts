@@ -65,6 +65,7 @@ export type Source = {
 export type DocumentState = {
   source: Source
   snapshots: Settings[]
+  aiSteps?: number[]
   cursor: number
   confirmed?: number
   patterns?: Record<string, string>
@@ -302,7 +303,9 @@ export function rust(engine: Engine, head: Uint32Array, rgba?: Uint8ClampedArray
 export function advance(doc: DocumentState, settings: Settings, replace = false): DocumentState {
   const snapshots = doc.snapshots.slice(0, doc.cursor + (replace ? 0 : 1))
   snapshots.push(check(settings))
-  let { confirmed, ...rest } = doc
+  let { confirmed, aiSteps, ...rest } = doc
+  const offset = snapshots.length > 100 ? 1 : 0
+  aiSteps = aiSteps?.filter((i) => i >= offset && i < snapshots.length - 1).map((i) => i - offset)
   if (confirmed! > doc.cursor) confirmed = undefined // It was undone, and this edit replaces it.
   if (snapshots.length > 100) {
     snapshots.shift()
@@ -310,6 +313,7 @@ export function advance(doc: DocumentState, settings: Settings, replace = false)
   }
   return {
     ...rest,
+    ...(aiSteps?.length && { aiSteps }),
     snapshots,
     cursor: snapshots.length - 1,
     ...(confirmed !== undefined && { confirmed }),

@@ -10,7 +10,9 @@ podman --connection podman-machine-default info --format '{{.Host.Security.Rootl
   echo 'A running rootless podman-machine-default connection is required.' >&2
   exit 1
 }
-./mcp/build.sh
+# Reproduce the Finder launcher's private mask. The image must still let
+# UID 10001 read both reports for the lock and license checks in build.sh.
+(umask 077; ./mcp/build.sh)
 node --import tsx mcp/test.ts
 node --import tsx mcp/clients.ts
 

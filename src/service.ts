@@ -9,12 +9,18 @@ export const currentRevision = () => revision?.toString() ?? ''
 let known = ''
 let uncertain: string | undefined
 export let token = ''
+export let liveAvailable = false
 function connect() {
   const launch = new URLSearchParams(location.hash.slice(1)).get('key')
   if (launch) {
     sessionStorage.setItem('romy-dtf-session', launch)
+    sessionStorage.setItem(
+      'romy-live',
+      new URLSearchParams(location.hash.slice(1)).get('live') === '1' ? '1' : '0',
+    )
     history.replaceState(null, '', location.pathname)
   }
+  liveAvailable = sessionStorage.getItem('romy-live') === '1'
   token = sessionStorage.getItem('romy-dtf-session') || ''
   return !!launch
 }
@@ -56,6 +62,14 @@ async function reconcile() {
   const stored = await current()
   if (stored.id !== known && stored.id !== uncertain) throw Error('conflict')
   adopt(stored)
+}
+// A restarted server chooses a new revision. Rebind only to the same saved bytes.
+export async function reconnectLive(expected: string, clean: () => boolean) {
+  if (uncertain || currentRevision() !== expected || !clean()) return false
+  const stored = await current()
+  if (uncertain || currentRevision() !== expected || !clean() || stored.id !== known) return false
+  adopt(stored)
+  return true
 }
 // The stored bytes, when they are not a project this version can open.
 export let unreadable: Awaited<ReturnType<typeof current>> | undefined

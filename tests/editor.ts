@@ -8,11 +8,12 @@ import { inflateSync } from 'node:zlib'
 import { runInNewContext } from 'node:vm'
 import { setTimeout as wait } from 'node:timers/promises'
 
-const live = process.argv.includes('--share') ? await import('./mcp-host') : null
+const automatic = process.argv.includes('--live')
+const live = automatic || process.argv.includes('--share') ? await import('./mcp-host') : null
 const host = await live?.fixture()
 const html = readFileSync('dist/index.html', 'utf8')
 const dom = new JSDOM(html, {
-  url: host ? 'http://127.0.0.1:3847/#key=fixture' : 'file:///tmp/RomyDTF.html',
+  url: host ? 'http://127.0.0.1:3847/#key=fixture' + (automatic ? '&live=1' : '') : 'file:///tmp/RomyDTF.html',
   runScripts: 'outside-only',
   pretendToBeVisual: true,
 })
@@ -210,7 +211,9 @@ assert(document.body.textContent?.includes('Summit Trail Club.svg'))
 if (host) {
   assert(live)
   try {
-    await live.exercise({ w, host, button, click, files, until })
+    const harness = { w, host, button, click, files, until }
+    if (automatic) await live.exerciseLive(harness)
+    else await live.exercise(harness)
   } finally {
     w.close()
     await host.close()
