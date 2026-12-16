@@ -6,11 +6,13 @@
   "scripts": {
     "build": "vite build",
     "check": "svelte-check --tsconfig ./tsconfig.json && npm run typecheck",
+    "check:native": "svelte-check --tsconfig ./tsconfig.json --tsgo && npm run typecheck:native",
     "test": "node --import tsx --test tests/*.test.ts && node --import tsx tests/editor.ts",
     "test:batch": "node --import tsx mcp/batch/test.ts",
     "test:browser": "node --import tsx tests/browser.ts && node --import tsx tests/artwork.ts && node --import tsx tests/project.ts",
     "test:mcp": "sh mcp/verify.sh",
-    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.node.json",
+    "typecheck": "node_modules/typescript/bin/tsc -p tsconfig.json && node_modules/typescript/bin/tsc -p tsconfig.node.json",
+    "typecheck:native": "node_modules/@typescript/native/bin/tsc -p tsconfig.json && node_modules/@typescript/native/bin/tsc -p tsconfig.node.json",
     "verify": "sh scripts/build.sh"
   },
   "dependencies": {
@@ -25,6 +27,7 @@
     "@types/jsdom": "^21.1.7",
     "@types/node": "22.19.11",
     "@types/pngjs": "^6.0.5",
+    "@typescript/native": "npm:typescript@7.0.2",
     "jsdom": "^26.1.0",
     "playwright": "1.60.0",
     "pngjs": "^7.0.0",
@@ -32,7 +35,7 @@
     "prettier-plugin-svelte": "^4.2.0",
     "svelte-check": "4.8.1",
     "tsx": "^4.21.0",
-    "typescript": "5.9.3",
+    "typescript": "6.0.3",
     "vite": "7.3.6",
     "vite-plugin-singlefile": "2.3.4"
   }
