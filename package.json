@@ -5,9 +5,10 @@
   "type": "module",
   "scripts": {
     "build": "vite build",
-    "check": "svelte-check --tsconfig ./tsconfig.json",
+    "check": "svelte-check --tsconfig ./tsconfig.json && npm run typecheck",
     "test": "node --import tsx --test tests/*.test.ts && node tests/editor.mjs",
     "test:browser": "node tests/browser.mjs && node tests/artwork.mjs && node tests/project.mjs",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.node.json",
     "verify": "sh scripts/build.sh"
   },
   "dependencies": {
