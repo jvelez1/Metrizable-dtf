@@ -159,9 +159,9 @@ try {
     ['set.svg', svg('viewBox="0 0 1 1"', '<rect style="fill:image-set(\'//example.test/a\' 1x)"/>'), 'blocked'],
     ['image.svg', svg('viewBox="0 0 1 1"', '<image href="https://example.test/a.png"/>'), 'Unsupported'],
     ['photo.jpg', [0xff, 0xd8, 0xff, 0xe0, 0, 16], 'Unsupported'],
-    ['big.png', raster(5001, 5000, () => [1, 2, 3, 255]), '25 MP'],
-    ['wide.png', raster(16385, 200, () => [1, 2, 3, 255]), '25 MP'],
-    ['long.svg', svg('width="1mm" height="101mm"', '<rect/>'), '25 MP'],
+    ['big.png', raster(6401, 6250, () => [1, 2, 3, 255]), '40 MP'],
+    ['wide.png', raster(16385, 200, () => [1, 2, 3, 255]), '40 MP'],
+    ['long.svg', svg('width="1mm" height="101mm"', '<rect/>'), '40 MP'],
   ]
   for (const [name, data, text] of refused) {
     await choose(name, data)
@@ -216,7 +216,7 @@ try {
 
   await page.getByLabel('Width', { exact: true }).fill('1500')
   await page.getByLabel('Width', { exact: true }).press('Enter')
-  await page.locator('.canvasError', { hasText: '25 MP' }).waitFor()
+  await page.locator('.canvasError', { hasText: '40 MP' }).waitFor()
   assert(await button('Export PNG').isDisabled())
   await set('Width', 254)
   const large = chunk(
@@ -226,7 +226,7 @@ try {
   )
   await choose('large.png', large)
   await button('Replace').click()
-  await page.locator('.canvasError', { hasText: '25 MP' }).waitFor()
+  await page.locator('.canvasError', { hasText: '40 MP' }).waitFor()
   assert.equal(await artwork(), 'large.png')
   assert.equal(await value('Width'), '705.467')
   assert(await button('Export PNG').isDisabled())
@@ -240,12 +240,12 @@ try {
   assert.deepEqual(image.at(150, 150), [20, 160, 60, 255])
   pass('72 ppi import clears both old canvases, keeps physical width and recovers in place')
 
-  await open('limit.png', raster(5000, 5000, () => [1, 2, 3, 255]))
-  assert.match((await page.locator('footer').textContent()) ?? '', /5,000 × 5,000 px/)
+  await open('limit.png', raster(6400, 6250, () => [1, 2, 3, 255]))
+  assert.match((await page.locator('footer').textContent()) ?? '', /6,400 × 6,250 px/)
   await button('Preflight').click()
   await page.getByText('Source size was inferred').waitFor()
   await button('Prepare').click()
-  pass('output over the limit blocks export, recovers on resize, and exactly 25 MP is accepted')
+  pass('output over the limit blocks export, recovers on resize, and exactly 40 MP is accepted')
 
   // 3. Orientation metadata and prefixed SVG roots.
   const exif = Buffer.from('4d4d002a000000080001011200030000000100060000', 'hex')

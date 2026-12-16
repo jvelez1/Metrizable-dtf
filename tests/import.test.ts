@@ -98,10 +98,10 @@ test('size limits hold at their boundaries', () => {
     view.setUint32(20, height)
     return () => inspect('a.png', file)
   }
-  assert.equal(resize(5000, 5000)().width, 5000)
+  assert.equal(resize(6400, 6250)().width, 6400)
   assert.equal(resize(16384, 1500)().width, 16384)
   for (const [x, y] of [
-    [5001, 5000],
+    [6401, 6250],
     [16385, 1000],
     [0, 10],
     [10, 0],

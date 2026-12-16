@@ -1,7 +1,7 @@
 //! The same bounded v2 command is used by the local service and WebAssembly.
 //! The header is 32 little-endian u32s followed by straight sRGB RGBA8.
 pub const HEADER: usize = 128;
-pub const LIMIT: usize = 25_000_000;
+pub const LIMIT: usize = 40_000_000;
 pub const MAX_BYTES: usize = HEADER + PATTERN + LIMIT * 4;
 // A custom pattern is one cell of 64 × 64 grey levels between the header and the pixels.
 const SIDE: usize = 64;
@@ -597,6 +597,23 @@ mod tests {
         assert!((x.pitch - 60. / 7.).abs() < 1e-10);
         assert_eq!(plan(560000, 1000000, 300, 35, true), Err(3));
         assert_eq!(plan(100000, 100000, 300, 110, true), Err(2));
+    }
+    // R02: the full 450 × 500 mm heat press at 300 ppi, and its 90° rotation.
+    #[test]
+    fn full_press_size() {
+        let x = plan(450_000, 500_000, 300, 35, true).unwrap();
+        assert_eq!((x.width, x.height, x.ppm), (5315, 5906, 11811));
+        assert_eq!(x.width as u64 * x.height as u64, 31_390_390);
+        let rotated = plan(500_000, 450_000, 300, 35, true).unwrap();
+        assert_eq!((rotated.width, rotated.height), (5906, 5315));
+    }
+    // The 40 MP ceiling accepts its exact boundary and refuses one pixel past it, same as the
+    // legacy 25 MP cap did, with both sides still well under MAX_SIDE.
+    #[test]
+    fn pixel_ceiling_boundary() {
+        let at = plan(541_867, 529_167, 300, 35, true).unwrap();
+        assert_eq!(at.width as u64 * at.height as u64, LIMIT as u64);
+        assert_eq!(plan(541_951, 529_167, 300, 35, true), Err(3));
     }
     #[test]
     fn endpoints() {

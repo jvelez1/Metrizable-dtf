@@ -20,7 +20,7 @@ import { rust } from '../../src/model'
 import { loadEngine, sourceOf } from '../../tests/support'
 
 // What the runner writes into its report for each manifest item.
-type Entry = { id: string; w?: number; ppm?: number; error?: string }
+type Entry = { id: string; w?: number; h?: number; ppm?: number; error?: string }
 type Report = { digest: string; cancelled: boolean; items: Entry[] }
 
 const sha = (data: string | Uint8Array) => createHash('sha256').update(data).digest('hex')
@@ -126,6 +126,26 @@ try {
   refuses([a, a])
   refuses([{ ...a, settings: { shape: 'custom', pattern: '0123abcd' } }])
   refuses([a], '0'.repeat(64))
+
+  // R02: the full 450 × 500 mm press at 300 ppi, its 500 × 450 mm rotation, and the raised ceiling.
+  const press = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 10"><rect width="9" height="10" fill="#102030"/></svg>' // prettier-ignore
+  const rotated = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 9"><rect width="10" height="9" fill="#102030"/></svg>' // prettier-ignore
+  writeFileSync(join(input, 'press.svg'), press)
+  writeFileSync(join(input, 'rotated.svg'), rotated)
+  const pr = run(
+    [
+      { file: 'press.svg', id: 'press', sha256: sha(press), settings: { width: 450 } },
+      { file: 'rotated.svg', id: 'rotated', sha256: sha(rotated), settings: { width: 500 } },
+      { file: 'press.svg', id: 'over-ceiling', sha256: sha(press), settings: { width: 1000 } },
+    ],
+    1,
+  )
+  assert.deepEqual(
+    pr.items.map((i) => i.error ?? [i.w, i.h]),
+    [[5315, 5906], [5906, 5315], 'size'], // prettier-ignore
+  )
+  console.log('PASS full 450 × 500 mm press, its 500 × 450 mm rotation, and rejection past the 40 MP ceiling')
+
   writeFileSync(join(control, 'cancel'), '')
   assert(run([b], 2).cancelled)
   assert(!readdirSync(output).some((n) => n.endsWith('.part')))

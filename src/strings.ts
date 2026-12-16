@@ -220,7 +220,7 @@ const es: Record<string, string> = {
   'Color to remove': 'Color que se eliminará',
   'No changes': 'Sin cambios',
   'Adjust the width or resolution.': 'Ajusta el ancho o la resolución.',
-  'Single image, up to 25 MP': 'Una imagen, máximo 25 MP',
+  'Single image, up to 40 MP': 'Una imagen, máximo 40 MP',
   Alpha: 'Alfa',
   'Screen cell': 'Celda de trama',
   'Keep binary alpha': 'Mantener alfa binario',
@@ -252,8 +252,8 @@ const errors: Record<string, [string, string]> = {
     'Convierte el texto a trazados en tu editor vectorial y vuelve a abrir el SVG.',
   ],
   size: [
-    'Limit of 25 MP or 16,384 px per side. Input limits are 32 MiB for PNG and 4 MB for SVG.',
-    'Límite de 25 MP o 16.384 px por lado. Máximo 32 MiB para PNG y 4 MB para SVG.',
+    'Limit of 40 MP or 16,384 px per side. Input limits are 32 MiB for PNG and 4 MB for SVG.',
+    'Límite de 40 MP o 16.384 px por lado. Máximo 32 MiB para PNG y 4 MB para SVG.',
   ],
   svg: [
     'Invalid SVG. Check its viewBox or dimensions.',

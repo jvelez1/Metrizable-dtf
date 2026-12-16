@@ -143,7 +143,7 @@ export function inspect(name: string, bytes: Uint8Array<ArrayBuffer>): Source {
       throw Error('png')
     let width = view.getUint32(16),
       height = view.getUint32(20)
-    if (width * height > 25_000_000 || Math.max(width, height) > 16384) throw Error('size')
+    if (width * height > 40_000_000 || Math.max(width, height) > 16384) throw Error('size')
     let ppm = 0,
       icc = false,
       end = false,
