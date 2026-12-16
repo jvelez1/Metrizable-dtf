@@ -12,6 +12,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const MAX_PROJECT: usize = 36 * 1024 * 1024;
+// Bigger than a bounded draft (at most 1800 px a side, 12,960,256 bytes with the header), so only
+// a near-full-size render claims a slot.
+const HEAVY_BYTES: usize = 16_000_000;
+const HEAVY_LIMIT: usize = 2;
 type Reply = (u16, &'static str, Vec<u8>);
 fn error(status: u16) -> Reply {
     (status, "text/plain", status.to_string().into_bytes())
@@ -22,6 +26,14 @@ struct State {
     directory: String,
     revision: Mutex<u64>,
     bridge: Mutex<share::Bridge>,
+    heavy: AtomicUsize,
+}
+// Released when a request past draft size finishes, whichever way it returns.
+struct HeavySlot<'a>(&'a AtomicUsize);
+impl Drop for HeavySlot<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
 }
 fn fetch(state: &State, method: &str, url: &str, body: Vec<u8>) -> Reply {
     let dir = Path::new(&state.directory);
@@ -209,6 +221,18 @@ fn route<T: Read>(input: T, state: &State, unread: &mut usize) -> Reply {
     if n > limit {
         return error(413);
     }
+    // A render past draft size can carry knockout edge cleanup, whose cost rises with the image
+    // regardless of this request's own flags; a second, smaller cap below the general connection
+    // limit keeps four such renders at once from exceeding the container's memory limit the way
+    // four draft-sized ones cannot. See docs/acceptance/r02-full-press.md.
+    let heavy = path == "/api/render" && n > HEAVY_BYTES;
+    if heavy && state.heavy.load(Ordering::Acquire) >= HEAVY_LIMIT {
+        return error(503);
+    }
+    if heavy {
+        state.heavy.fetch_add(1, Ordering::AcqRel);
+    }
+    let _slot = heavy.then(|| HeavySlot(&state.heavy));
     let mut data = vec![0; n];
     if reader.read_exact(&mut data).is_err() {
         return error(400);
@@ -277,6 +301,7 @@ fn main() -> std::io::Result<()> {
         directory: "/data".to_string(),
         bridge: Mutex::default(),
         revision: Mutex::new(u64::from_le_bytes(seed) >> 1),
+        heavy: AtomicUsize::new(0),
     });
     serve(TcpListener::bind("0.0.0.0:8080")?, state);
     Ok(())
@@ -323,6 +348,7 @@ mod tests {
             directory: std::env::var("ROMY_DTF_TEST_DATA").unwrap(),
             bridge: Mutex::default(),
             revision: Mutex::new(1000),
+            heavy: AtomicUsize::new(0),
         };
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         println!("\nlistening {}", listener.local_addr().unwrap().port());
@@ -340,6 +366,7 @@ mod tests {
             directory: std::env::var("ROMY_DTF_TEST_DATA").unwrap(),
             bridge: Mutex::default(),
             revision: Mutex::new(1000),
+            heavy: AtomicUsize::new(0),
         };
         let mut input = std::io::stdin().lock();
         let mut output = std::io::stdout().lock();
@@ -368,6 +395,7 @@ mod tests {
             token: "check".into(),
             bridge: Mutex::default(),
             revision: Mutex::new(0),
+            heavy: AtomicUsize::new(0),
         };
         let request = |host: &str, extra: &str, len: usize| {
             format!("POST /api/render HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\nAuthorization: Bearer check\r\nContent-Length: {len}\r\n{extra}\r\n")
@@ -415,6 +443,7 @@ mod tests {
             token: "a1".repeat(32),
             bridge: Mutex::default(),
             revision: Mutex::new(10),
+            heavy: AtomicUsize::new(0),
         };
         let body = "MDTF1\nreplacement project";
         let host = "Host: 127.0.0.1:3847\r\n";
@@ -567,6 +596,7 @@ mod tests {
             token: "test".into(),
             bridge: Mutex::default(),
             revision: Mutex::new(10),
+            heavy: AtomicUsize::new(0),
         };
         let bytes = b"MDTF1\n123456789012345".to_vec();
         let request = |extra: &str| {
