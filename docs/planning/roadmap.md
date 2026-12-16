@@ -1,5 +1,7 @@
 # Delivery sequence, risks and acceptance gates
 
+**For current work, use the [RomyDTF 1.0 roadmap](v1.md).** It supersedes the earlier sequencing below. These platform phases retain the longer-term architecture, risks and test plan. The optional proof in the original MVP is a proposed release gate for 1.0.
+
 [Plan](README.md) · [Current checkpoints](../acceptance/README.md) · [Architecture](architecture.md) · [Production](production.md)
 
 **Two numbering systems serve different purposes.** Checkpoints describe the smaller MVP and when to pause. Phases retain the original platform roadmap. Checkpoint 5 does not mean platform phases 0–5 are complete. No later feature is authorized by listing it here.
@@ -8,7 +10,7 @@
 
 The [original prioritization](next.md) placed local automation early. The [MCP probe](../acceptance/mcp-01.md) and [editor and batch adapters](../../mcp/README.md) are now in the repository. See the [integration record](../acceptance/mcp-live.md) for coverage and outstanding tests. Automation can proceed independently of garment editing.
 
-## Critical path
+## Original platform dependencies
 
 1. Checkpoint 6 was accepted. Preserve the offline editor baseline and rerun browser checks on the integrated revision.
 2. Checkpoint 7 was accepted on combined evidence. Repeat the end-to-end checks on the integrated build with isolated Podman data. See the [test limits](../acceptance/README.md).

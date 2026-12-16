@@ -1,5 +1,7 @@
 # RomyDTF · after the MVP
 
+**Historical decision record.** The [1.0 roadmap](v1.md) sets the current order of work and acceptance checks.
+
 [Plan](README.md) · [Acceptance evidence](../acceptance/README.md) · [Architecture](architecture.md) · [Effects Studio](effects.md) · [Full roadmap](roadmap.md)
 
 This historical prioritization predates the [editor and batch adapters](../../mcp/README.md). See the [integration record](../acceptance/mcp-live.md) for what was tested.
