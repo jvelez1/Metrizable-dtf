@@ -62,12 +62,12 @@ Generated JavaScript stays out of the repository. `dist/` and
 | `npm run typecheck` | both TypeScript projects, nothing else |
 | `npm run typecheck:native` | the same two projects on the native Go compiler |
 | `npm run check:native` | `svelte-check --tsgo`, then `typecheck:native` |
-| `npm test` | unit tests and the DOM harness |
+| `npm test` | unit tests and the DOM harness, with no Rust toolchain needed |
 | `npm run test:browser` | the three Playwright acceptance scripts |
 | `npm run test:batch` | the headless batch runner |
 | `npm run test:mcp` | the MCP probe image and both clients |
 | `npm run build` | the single-file bundle |
-| `npm run verify` | Rust tests and binaries, `check`, `build`, `test` |
+| `npm run verify` | Rust tests and binaries, `check`, `build`, `test`, and the MCP editor integration |
 
 `typescript` is the stable compiler the build depends on.
 `@typescript/native` is an alias for the native Go compiler and is used only
@@ -88,6 +88,13 @@ elsewhere in the repository.
   relevant `Containerfile`, or it is silently absent.
 - The batch image keeps `node_modules` because it runs `tsx`, so its
   `Containerfile` removes the native compiler after `npm ci`.
+- `tests/editor.ts --share` starts the Rust host through `cargo test --no-run`,
+  so it runs from `npm run verify` and not from `npm test`: the editor image
+  has no Rust toolchain. Keep that split.
+- `button()` returns `HTMLButtonElement | undefined`. `!button(x)?.disabled`
+  is true when the button is absent, so a wait on it returns at once and the
+  test passes without the button ever appearing. Write
+  `button(x)?.disabled === false`.
 - Changing a Rust production algorithm changes exported pixels. The browser
   acceptance scripts compare rendered bytes; do not update an expected result
   to make a run pass.

@@ -8,3 +8,6 @@ cp target/wasm32-unknown-unknown/release/romy_dtf.wasm src/engine.wasm
 npm run check
 npm run build
 npm test
+# The MCP editor integration needs the cargo test binary, so it runs here and not in
+# npm test, which the editor image runs without a Rust toolchain.
+node --import tsx tests/editor.ts --share

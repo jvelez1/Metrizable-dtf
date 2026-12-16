@@ -7,3 +7,4 @@ src/engine.wasm
 *.mdtf
 test-results/
 *.log
+.svelte-check/

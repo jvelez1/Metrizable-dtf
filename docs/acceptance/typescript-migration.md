@@ -49,10 +49,11 @@ node --import tsx mcp/batch/nope.mjs         exit 1   (ERR_MODULE_NOT_FOUND)
 `mcp/batch/test.ts` spawns the native binary, which spawns that same path, so
 a future rename that breaks the resolution fails the test suite.
 
-Four Rust comments still name the old script names:
-`engine/src/lib.rs:112`, and `engine/src/main.rs` at lines 316, 319 and 336.
-They are comments and `#[ignore]` reason strings with no effect on behaviour.
-They were left alone because the brief forbids editing Rust without approval.
+Four Rust references to the renamed scripts were updated with the owner's
+approval: `engine/src/lib.rs:112` and `engine/src/main.rs` at lines 316, 319
+and 336. All four are comments or `#[ignore]` reason strings; no Rust logic
+changed. `mcp/src/batch.rs:63` still spawns `mcp/batch/run.mjs`, which is
+correct and deliberate.
 
 ## Compiler configuration
 
@@ -206,6 +207,10 @@ Run on the migrated branch. Nothing expected was changed to make a run pass.
   sample, errors, 64 KiB limit, clean stdout, EOF and restart.
 - `mcp/clients.ts`: Codex app-server and Claude Code both discovered and
   called `romy_dtf_sample`, with disposable client homes.
+- The MCP editor integration, `node --import tsx tests/editor.ts --share`,
+  run in a disposable `rust:1.85.0-bookworm` container with Node 22.23.3:
+  pairing, edit approval, revision, native render, identical manual and
+  requested PNG, undo, redo, revocation.
 - The root Containerfile builds end to end, bundle 3,940.69 kB as before.
 - `scripts/bluenoise.ts` reproduces `engine/src/bluenoise.bin` byte for byte,
   sha256 `ae6e718af79c23d1980beb505ef0e70642270fe1c1887c35ed9884d684e194ac`.
@@ -214,7 +219,8 @@ Run on the migrated branch. Nothing expected was changed to make a run pass.
 toolchain, and these three start the native binary from a local `cargo build`
 rather than from an image:
 
-- `npm run verify` (`scripts/build.sh`)
+- `npm run verify` (`scripts/build.sh`), whose Rust, check, build and test
+  steps and whose MCP editor integration were each run separately
 - `tests/backend.ts`, the manual acceptance script of `docs/acceptance/issue-5.md`
 - `tests/persistence.ts`, the manual acceptance script of `docs/acceptance/issue-6.md`
 - `mcp/verify-live.sh` and `mcp/live-test.ts`, which need the live editor image
@@ -250,6 +256,37 @@ unchanged at sha256
 - TypeScript 7 is an optional parallel check, not the compiler the build
   depends on. It cannot be, while `svelte-check` needs the classic API that
   7.0 does not publish.
-- Four Rust comments name the pre-migration script names.
 - `tsc -p tsconfig.json` cannot resolve `.svelte` imports on its own; the
   application's components are checked by `svelte-check`, as before.
+
+## Review corrections
+
+Codex reviewed `79a8d8a` and found two defects, both introduced by the
+migration and both confirmed here before fixing.
+
+**Waits that passed on a missing button.** Nine places were rewritten as
+`!button(x)?.disabled`. When the button is absent that is `!undefined`, which
+is `true`, so the wait returned at once and the step after it ran against a
+UI that had never reached the state being waited for. On `main` the same
+checks were written `button(x) && !button(x).disabled` in `mcp-host.mjs`, and
+`!button(x).disabled` in `editor.mjs`, which threw if the button was missing.
+Both forms failed loudly; the optional chain made them silent.
+
+All nine now read `button(x)?.disabled === false`: seven `Export PNG` checks
+in `tests/editor.ts` and two `Apply and save` checks in `tests/mcp-host.ts`.
+With the old expression restored, the integration dies with
+`TypeError: Cannot read properties of null (reading '_location')`; with the
+correction it passes. The seven `editor.ts` sites run in plain `npm test` and
+pass, so the buttons really are present and enabled there.
+
+**Generated files committed.** Eleven files under `.svelte-check/`, the
+generated-source output of `svelte-check --tsgo`, were picked up by a
+`git add -A` during the native compiler evaluation. They are untracked now
+and `.svelte-check/` is in `.gitignore`. `.containerignore` excludes
+everything by default, so no container ever saw them.
+
+**The regression can no longer return quietly.** `scripts/build.sh` now ends
+with `node --import tsx tests/editor.ts --share`, so `npm run verify` covers
+the MCP editor integration. It stays out of `npm test`, which the editor
+image runs without a Rust toolchain, because the fixture starts the host
+through `cargo test --no-run`.
