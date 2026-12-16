@@ -1,0 +1,352 @@
+//! This process has no editor bearer. The browser confirms a separate random capability.
+use rmcp::{
+    model::{
+        CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
+        ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
+        ToolAnnotations,
+    },
+    service::RequestContext,
+    ErrorData, RoleServer, ServerHandler,
+};
+use serde_json::{json, Map, Value};
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::time::Duration;
+
+pub enum Live {
+    Editor(String),
+    Batch(std::sync::Mutex<crate::batch::Job>),
+}
+type Catalog = &'static [(&'static str, &'static str, &'static str)];
+const BATCH: Catalog = &[
+    ("batch_inspect","inspect","Check the isolated batch session. The operator supplies a fixed manifest and files. No editor access."),
+    ("batch_run","run","Run the single operator-authorized manifest. Repeating returns the existing status. No paths or settings accepted."),
+    ("batch_status","progress","Get aggregate progress. Zero total means validation has not completed."),
+    ("batch_cancel","cancel","Request cancellation at the next item or render boundary. Completed outputs remain on disk."),
+];
+impl Live {
+    fn catalog(&self) -> Catalog {
+        match self {
+            Self::Editor(_) => TOOLS,
+            Self::Batch(_) => BATCH,
+        }
+    }
+}
+type Args = Map<String, Value>;
+const TOOLS: Catalog = &[
+    ("session_pair","connect","After the operator opens MCP in RomyDTF, show them the comparison code. They must approve this tab in the editor."),
+    ("document_state","state","Read current shared settings, save and render status. Never infer artwork or production readiness."),
+    ("geometry_measure","measure","Measure the shared canvas including transparent margins. Use the identifiers returned by document_state."),
+    ("preview_render","preview","Consume one PNG thumbnail of this revision, at most 1024 px per side. The operator must first share it in the editor."),
+    ("commands_apply","apply","Request approval of a proposal in the editor. The operator must click Apply. Query request_status to confirm."),
+    ("request_status","status","Look up the last request by proposalId. Only applied means the edit was saved."),
+    ("history_undo","undo","Ask the operator to undo one history step. Requires approval in the editor."),
+    ("history_redo","redo","Ask the operator to redo one history step. Requires approval in the editor."),
+    ("commands_propose","propose","Propose a single reversible set of edits for operator review. Only specify requested fields. Width is in mm. Never confirms or saves."),
+    ("export_create","export","Request a transparent PNG in the editor. Requires separate operator approval. Poll request_status. Generated does not confirm download or production readiness. No file is sent to the client."),
+    ("preflight_run","preflight","Inspect DTF reference warnings, including whether exact pixel checks are pending. The supplier is unverified."),
+];
+
+const FIELDS: [&str; 15] = [
+    "width",
+    "ppi",
+    "lpi",
+    "angle",
+    "reduction",
+    "tolerance",
+    "color",
+    "shape",
+    "black",
+    "white",
+    "custom",
+    "screen",
+    "fine",
+    "glow",
+    "smooth",
+];
+const SHAPES: [&str; 7] = [
+    "circle",
+    "square",
+    "diamond",
+    "rhombus",
+    "ellipse",
+    "lines",
+    "crosshatch",
+];
+fn changes_schema() -> Value {
+    let mut fields = json!({
+        "width":{"type":"number","minimum":1,"maximum":2000,"description":"Print width in mm. Keep aspect ratio."},
+        "ppi":{"type":"integer","minimum":72,"maximum":1200},
+        "lpi":{"type":"integer","minimum":1,"maximum":200},
+        "angle":{"type":"integer","minimum":0,"maximum":180},
+        "reduction":{"type":"integer","minimum":0,"maximum":100},
+        "tolerance":{"type":"integer","minimum":0,"maximum":100},
+        "color":{"type":"string","pattern":"^#[0-9a-fA-F]{6}$"},
+        "shape":{"type":"string","enum":SHAPES}
+    });
+    for name in &FIELDS[8..] {
+        fields[*name] = json!({"type":"boolean"})
+    }
+    json!({"type":"object","properties":fields,"additionalProperties":false,"minProperties":1})
+}
+fn changes(v: &Value) -> Option<String> {
+    let obj = v.as_object()?;
+    if obj.is_empty() || obj.keys().any(|k| !FIELDS.contains(&k.as_str())) {
+        return None;
+    }
+    let mut out = Vec::new();
+    for field in FIELDS {
+        let Some(value) = obj.get(field) else {
+            out.push("-".to_owned());
+            continue;
+        };
+        let num = match field {
+            "width" => {
+                let mm = value.as_f64()?;
+                if !(1.0..=2000.0).contains(&mm) {
+                    return None;
+                }
+                (mm * 1000.).round() as u64
+            }
+            "color" => {
+                let s = value.as_str()?.strip_prefix('#')?;
+                if s.len() != 6 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    return None;
+                }
+                u64::from_str_radix(s, 16).ok()?
+            }
+            "shape" => {
+                let s = value.as_str()?;
+                SHAPES.iter().position(|k| *k == s)? as u64
+            }
+            "ppi" | "lpi" | "angle" | "tolerance" | "reduction" => value.as_u64()?,
+            _ => value.as_bool()? as u64,
+        };
+        out.push(num.to_string());
+    }
+    Some(out.join(" "))
+}
+
+fn schema(op: &str) -> Value {
+    let mut fields = json!({});
+    if !matches!(
+        op,
+        "connect" | "state" | "status" | "inspect" | "run" | "progress" | "cancel"
+    ) {
+        fields = json!({"documentId":{"type":"string","pattern":"^[a-f0-9]{32}$"},"sequence":{"type":"string","pattern":"^[0-9]{1,20}$"},"revision":{"type":"string","pattern":"^[0-9]{1,20}$"}});
+    }
+    if op == "propose" {
+        fields["changes"] = changes_schema()
+    }
+    if matches!(op, "apply" | "status") {
+        fields["proposalId"] = json!({"type":"string","pattern":"^[a-f0-9]{32}$"})
+    }
+    let required: Vec<_> = fields.as_object().unwrap().keys().cloned().collect();
+    json!({"type":"object","properties":fields,"required":required,"additionalProperties":false})
+}
+fn tool((name, op, desc): &(&'static str, &'static str, &'static str)) -> Tool {
+    Tool::new(*name, *desc, schema(op).as_object().unwrap().clone()).with_annotations(
+        ToolAnnotations::new()
+            .read_only(matches!(
+                *op,
+                "state" | "measure" | "preflight" | "status" | "inspect" | "progress"
+            ))
+            .destructive(false)
+            .open_world(false),
+    )
+}
+
+fn payload(op: &str, args: &Args) -> Option<String> {
+    let spec = schema(op);
+    let allowed = spec["properties"].as_object()?;
+    if args.len() != allowed.len() || args.keys().any(|k| !allowed.contains_key(k)) {
+        return None;
+    }
+    if args.is_empty() {
+        return Some(String::new());
+    }
+    let proposal = || {
+        let v = args.get("proposalId")?.as_str()?;
+        (v.len() == 32 && v.bytes().all(|c| c.is_ascii_hexdigit())).then_some(v)
+    };
+    if op == "status" {
+        return Some(proposal()?.to_owned());
+    }
+    let id = args.get("documentId")?.as_str()?;
+    if id.len() != 32 || !id.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let number = |k: &str| {
+        let v = args.get(k)?.as_str()?;
+        if v.is_empty() || v.len() > 20 || !v.bytes().all(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        v.parse::<u64>().ok()
+    };
+    let base = format!("{id} {} {}", number("sequence")?, number("revision")?);
+    if op == "propose" {
+        return Some(format!("{base}\n{}", changes(args.get("changes")?)?));
+    }
+    if op == "apply" {
+        return Some(format!("{base}\n{}", proposal()?));
+    }
+    Some(base)
+}
+
+// Fixed loopback endpoint. No redirects, configurable URLs, filesystem arguments or cookies.
+fn exchange(key: &str, op: &str, body: &str) -> std::io::Result<(u16, Vec<u8>)> {
+    let timeout = Duration::from_secs(3);
+    let mut io = TcpStream::connect_timeout(&([127, 0, 0, 1], 8080).into(), timeout)?;
+    io.set_read_timeout(Some(timeout))?;
+    io.set_write_timeout(Some(timeout))?;
+    write!(io,"POST /api/share/{op} HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nAuthorization: MCP {key}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",body.len())?;
+    let mut response = Vec::new();
+    io.take(1_402_001).read_to_end(&mut response)?;
+    let bad = || std::io::Error::other("Invalid local reply");
+    if response.len() > 1_402_000 {
+        return Err(bad());
+    }
+    let at = response
+        .windows(4)
+        .position(|v| v == b"\r\n\r\n")
+        .ok_or_else(bad)?;
+    let headers = std::str::from_utf8(&response[..at]).map_err(|_| bad())?;
+    let code = headers
+        .split_ascii_whitespace()
+        .nth(1)
+        .and_then(|s| s.parse().ok())
+        .ok_or_else(bad)?;
+    let length = headers
+        .lines()
+        .find_map(|s| s.strip_prefix("Content-Length: "))
+        .and_then(|n| n.parse::<usize>().ok());
+    if length != Some(response.len() - at - 4) {
+        return Err(bad());
+    }
+    Ok((code, response.split_off(at + 4)))
+}
+
+fn failure(code: &str) -> CallToolResponse {
+    CallToolResult::error(vec![ContentBlock::text(code.to_owned())]).into()
+}
+fn success(value: Value) -> CallToolResponse {
+    let mut r = CallToolResult::success(vec![ContentBlock::text(value.to_string())]);
+    r.structured_content = Some(value);
+    r.into()
+}
+
+impl ServerHandler for Live {
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            .with_server_info(Implementation::new("romy-dtf", env!("CARGO_PKG_VERSION")))
+    }
+    fn get_tool(&self, name: &str) -> Option<Tool> {
+        self.catalog().iter().find(|t| t.0 == name).map(tool)
+    }
+    async fn list_tools(
+        &self,
+        request: Option<PaginatedRequestParams>,
+        _: RequestContext<RoleServer>,
+    ) -> Result<ListToolsResult, ErrorData> {
+        if request.is_some_and(|p| p.cursor.is_some()) {
+            return Err(ErrorData::invalid_params("No further pages", None));
+        }
+        Ok(ListToolsResult::with_all_items(
+            self.catalog().iter().map(tool).collect(),
+        ))
+    }
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        _: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, ErrorData> {
+        let op = self
+            .catalog()
+            .iter()
+            .find(|t| t.0 == request.name.as_ref())
+            .ok_or_else(|| ErrorData::invalid_params("Unknown tool", None))?
+            .1;
+        let body = payload(op, &request.arguments.unwrap_or_default())
+            .ok_or_else(|| ErrorData::invalid_params("Check arguments and document_state", None))?;
+        let key = match self {
+            Self::Editor(key) => key.clone(),
+            Self::Batch(job) => {
+                let Ok(mut job) = job.lock() else {
+                    return Ok(failure("batch_unavailable"));
+                };
+                return Ok(match job.call(op) {
+                    Ok(r) => success(
+                        json!({"status":r.state,"total":r.total,"processed":r.processed,"failed":r.failed}),
+                    ),
+                    Err(_) => failure("batch_unavailable"),
+                });
+            }
+        };
+        let Ok(Ok((status, bytes))) =
+            tokio::task::spawn_blocking(move || exchange(&key, op, &body)).await
+        else {
+            return Ok(failure("editor_unavailable"));
+        };
+        if status != 200 {
+            let code = std::str::from_utf8(&bytes).unwrap_or("");
+            return Ok(failure(match code {
+                "check_export_in_editor"
+                | "history_unavailable"
+                | "draft_pending"
+                | "review_pending"
+                | "invalid_patch"
+                | "share_preview_in_editor"
+                | "not_shared"
+                | "in_use"
+                | "approval_required"
+                | "stale"
+                | "conflict" => code,
+                "403" | "401" => "not_authorized",
+                "503" => "busy",
+                _ => "request_rejected",
+            }));
+        }
+        if op == "preview" {
+            let Ok(data) = String::from_utf8(bytes) else {
+                return Ok(failure("invalid_reply"));
+            };
+            if !data.starts_with("iVBOR") || data.len() > 1_398_100 {
+                return Ok(failure("invalid_reply"));
+            }
+            return Ok(
+                CallToolResult::success(vec![ContentBlock::image(data, "image/png")]).into(),
+            );
+        }
+        Ok(match serde_json::from_slice::<Value>(&bytes) {
+            Ok(value) if value.is_object() => success(value),
+            _ => failure("invalid_reply"),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn separate_catalogs_and_closed_schemas() {
+        let editor = Live::Editor("a".repeat(64));
+        let batch = Live::Batch(Default::default());
+        assert_eq!(editor.catalog().len(), 11);
+        assert_eq!(batch.catalog().len(), 4);
+        for entry in batch.catalog() {
+            assert!(editor.get_tool(entry.0).is_none());
+            assert!(payload(entry.1, &Args::new()).is_some());
+            assert!(payload(entry.1, json!({"path":"x"}).as_object().unwrap()).is_none());
+        }
+        let id = "b".repeat(32);
+        let mut args = json!({"documentId":id,"sequence":"2","revision":"9007199254740993","changes":{"width":25.4,"black":true}});
+        let encoded = payload("propose", args.as_object().unwrap()).unwrap();
+        assert_eq!(
+            encoded,
+            format!("{id} 2 9007199254740993\n25400 - - - - - - - 1 - - - - - -")
+        );
+        args["changes"]["script"] = json!("foo");
+        assert!(payload("propose", args.as_object().unwrap()).is_none());
+        assert!(batch.get_tool("document_state").is_none());
+    }
+}

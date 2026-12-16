@@ -4,6 +4,7 @@ import type { DocumentState } from './model'
 export const hosted = location.protocol !== 'file:'
 export const endpoint = hosted ? location.origin : ''
 let revision: bigint | undefined
+export const currentRevision = () => revision?.toString() ?? ''
 // One acknowledged version and at most one write whose outcome is unknown.
 let known = ''
 let uncertain: string | undefined
@@ -104,4 +105,52 @@ export function persist(doc: DocumentState) {
   })
   pending = job.catch(() => {})
   return job
+}
+
+// Only the approving tab can submit a complete project. Validate the same v1 bytes
+// that another tab will restore. A lost acknowledgement must not cause another edit.
+export async function commitReviewed(doc: DocumentState, key: string, id: string, revisionAtReview: string) {
+  await pending
+  if (!revisionAtReview || !/^[a-f0-9]{32}$/.test(id) || uncertain || currentRevision() !== revisionAtReview)
+    throw Error('conflict')
+  const packed = await pack(doc)
+  const bytes = await packed.arrayBuffer()
+  await load('current.mdtf', new Uint8Array(bytes))
+  const expected = await fingerprint(bytes)
+  if (currentRevision() !== revisionAtReview) throw Error('conflict')
+  try {
+    const response = await fetch('/api/share/commit', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + token + '.' + key },
+      body: new Blob([id, packed]),
+      redirect: 'error',
+      signal: AbortSignal.timeout(15000),
+    })
+    if (!response.ok) throw Error('conflict')
+    const next = new DataView(await response.arrayBuffer()).getBigUint64(0, true)
+    if (next !== BigInt(revisionAtReview) + 1n) throw Error('conflict')
+    revision = next
+    known = expected
+  } catch {
+    // Reconcile exactly once. Never resubmit the write after a restart or conflict.
+    const stored = await current()
+    if (stored.id !== expected || stored.revision !== BigInt(revisionAtReview) + 1n) throw Error('conflict')
+    adopt(stored)
+  }
+}
+
+// A broadcast only hints that a revision exists. Authenticate the read, compare
+// the original and re-check the local draft after every asynchronous operation.
+export async function refreshReviewed(expected: string, previous: DocumentState, clean: () => boolean) {
+  const prior = revision
+  if (!clean() || uncertain || prior === undefined || expected !== String(prior + 1n)) return
+  const stored = await current()
+  if (String(stored.revision) !== expected || !clean()) return
+  const next = await load('current.mdtf', new Uint8Array(stored.project))
+  const a = previous.source.bytes,
+    b = next.source.bytes
+  if (a.length !== b.length || !a.every((byte, i) => byte === b[i])) return
+  if (revision !== prior || uncertain || !clean()) return
+  adopt(stored)
+  return next
 }

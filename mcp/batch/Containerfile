@@ -1,0 +1,19 @@
+FROM localhost/romy-dtf-mcp:0.2.0 AS adapter
+FROM docker.io/library/rust:1.85.0-bookworm AS native
+WORKDIR /build
+COPY Cargo.toml Cargo.lock ./
+COPY engine/src/ engine/src/
+RUN cargo build --offline --locked --release --bin romy-dtf
+
+FROM docker.io/library/node:22-bookworm-slim
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --include=dev --ignore-scripts --no-audit --no-fund && npm cache clean --force
+COPY --from=adapter /usr/local/bin/romy-dtf-mcp-probe /usr/local/bin/romy-dtf-mcp-probe
+COPY --from=adapter /usr/share/doc/romy-dtf-mcp-probe/ /usr/share/doc/romy-dtf-mcp-probe/
+COPY --from=native /build/target/release/romy-dtf ./romy-dtf
+COPY src/ src/
+COPY mcp/batch/run.mjs mcp/batch/run.mjs
+ENV TSX_DISABLE_CACHE=1
+USER 10001:10001
+ENTRYPOINT ["/usr/local/bin/romy-dtf-mcp-probe", "batch"]

@@ -1,0 +1,119 @@
+// Started by verify-live.sh with a disposable editor running in --network=none.
+import assert from 'node:assert/strict'
+import { spawn, execFileSync } from 'node:child_process'
+import { once } from 'node:events'
+import { createInterface } from 'node:readline'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { setTimeout as wait } from 'node:timers/promises'
+import { join } from 'node:path'
+
+const [, , root, id] = process.argv
+assert.match(id, /^[a-f0-9]{64}$/)
+const key = '0'.repeat(64) + '.' + 'b'.repeat(64)
+function editor(op, body = '') {
+  // Keep the synthetic editor credential out of the MCP process.
+  const js =
+    "fetch('http://127.0.0.1:8080/api/share/'+process.argv[1],{method:'POST',headers:{Authorization:'Bearer '+process.argv[2]},body:process.argv[3]}).then(async r=>{if(!r.ok)process.exit(1);process.stdout.write(await r.text())})"
+  return execFileSync(
+    'podman',
+    ['--connection', 'podman-machine-default', 'exec', id, 'node', '-e', js, op, key, body],
+    { encoding: 'utf8', timeout: 8000 },
+  )
+}
+async function run(mode, args, check) {
+  const child = spawn('sh', [join(root, mode + '.sh'), ...args], { stdio: ['pipe', 'pipe', 'inherit'] })
+  const done = once(child, 'close')
+  const timer = setTimeout(() => child.kill('SIGKILL'), 65000)
+  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]()
+  let seq = 0
+  async function send(method, params = {}, notification = false) {
+    const id = notification ? undefined : ++seq
+    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method, id, params }) + '\n')
+    if (notification) return
+    const line = await lines.next()
+    assert(!line.done, method)
+    const r = JSON.parse(line.value)
+    assert.equal(r.id, id)
+    assert(!r.error, JSON.stringify(r.error))
+    return r.result
+  }
+  try {
+    await send('initialize', {
+      protocolVersion: '2025-11-25',
+      capabilities: {},
+      clientInfo: { name: 'romy-test', version: '1' },
+    })
+    await send('notifications/initialized', {}, true)
+    const { tools } = await send('tools/list')
+    assert.equal(tools.length, mode === 'editor' ? 11 : 4)
+    await check(async (name, params = {}, fail = false) => {
+      const r = await send('tools/call', { name, arguments: params })
+      assert.equal(!!r.isError, fail, name + ' ' + r.content[0].text)
+      return fail ? r.content[0].text : r.structuredContent
+    })
+  } finally {
+    child.stdin.end()
+    const [exit] = await done
+    clearTimeout(timer)
+    assert.equal(exit, 0)
+  }
+}
+await run('editor', [], async (call) => {
+  assert.equal(await call('document_state', {}, true), 'not_shared')
+  editor('open')
+  const { compare } = await call('session_pair')
+  assert.equal(editor('poll'), compare)
+  const revision = execFileSync(
+    'podman',
+    [
+      '--connection',
+      'podman-machine-default',
+      'exec',
+      id,
+      'node',
+      '-e',
+      "fetch('http://127.0.0.1:8080/api/current',{headers:{Authorization:'Bearer '+'0'.repeat(64)}}).then(r=>r.arrayBuffer()).then(b=>process.stdout.write(String(new DataView(b).getBigUint64(0,true))))",
+    ],
+    { encoding: 'utf8', timeout: 8000 },
+  )
+  const snap = '1 ' + revision + ' 1 0 0 1 0 0 1 254000 127000 300 35 22 8 18 123456 35 0'
+  editor('grant', compare + ' ' + snap)
+  const { documentId, sequence } = await call('document_state')
+  const target = { documentId, sequence, revision }
+  const size = await call('geometry_measure', target)
+  assert.deepEqual([size.widthPx, size.heightPx], [3000, 1500])
+  assert.equal((await call('preflight_run', target)).supplierVerified, false)
+  assert.equal(await call('preview_render', target, true), 'share_preview_in_editor')
+  const { proposalId } = await call('commands_propose', { ...target, changes: { width: 280, black: true } })
+  await call('commands_apply', { ...target, proposalId })
+  assert(editor('sync', snap).startsWith(proposalId + ' edit requested 280000 '))
+  editor('decline', proposalId)
+  assert.equal((await call('request_status', { proposalId })).status, 'declined')
+  editor('stop')
+  assert.equal(await call('document_state', {}, true), 'not_shared')
+  console.log('PASS isolated editor stdio, pairing, measurements, proposal, refusal and revocation')
+})
+const sha = (x) => createHash('sha256').update(x).digest('hex')
+const svg =
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2 1"><path fill="red" d="M0 0h1v1H0z"/></svg>'
+const manifest = JSON.stringify({
+  version: 1,
+  items: [{ id: 'sample', file: 'demo.svg', sha256: sha(svg), settings: { width: 25.4 } }],
+})
+writeFileSync(join(root, 'input', 'demo.svg'), svg)
+writeFileSync(join(root, 'input', 'manifest.json'), manifest)
+await run('batch', [sha(manifest)], async (call) => {
+  assert.equal((await call('batch_inspect')).status, 'ready')
+  let result = await call('batch_run')
+  while (result.status === 'running') {
+    await wait(250)
+    result = await call('batch_status')
+  }
+  assert.equal(result.status, 'completed')
+  assert.equal(result.processed, 1)
+  assert.equal((await call('batch_run')).status, 'completed')
+  const bytes = readFileSync(join(root, 'output', 'sample.png'))
+  assert.deepEqual([bytes.readUInt32BE(16), bytes.readUInt32BE(20)], [300, 150])
+  console.log('PASS isolated batch stdio, fixed manifest, 300×150 output and repeat request')
+})

@@ -8,9 +8,11 @@ import { inflateSync } from 'node:zlib'
 import { runInNewContext } from 'node:vm'
 import { setTimeout as wait } from 'node:timers/promises'
 
+const live = process.argv.includes('--share') ? await import('./mcp-host.mjs') : null
+const host = await live?.fixture()
 const html = readFileSync('dist/index.html', 'utf8')
 const dom = new JSDOM(html, {
-  url: 'file:///tmp/RomyDTF.html',
+  url: host ? 'http://127.0.0.1:3847/#key=fixture' : 'file:///tmp/RomyDTF.html',
   runScripts: 'outside-only',
   pretendToBeVisual: true,
 })
@@ -36,6 +38,7 @@ w.HTMLDialogElement.prototype.close = function () {
 }
 w.HTMLCanvasElement.prototype.getContext = function () {
   return {
+    drawImage: () => {},
     putImageData: (buf) => canvases.set(this, buf),
     getImageData: () => ({ data: [20, 40, 60, 220] }),
   }
@@ -101,9 +104,11 @@ class Worker {
           console,
           Response,
           Request,
-          fetch: () => {
-            throw Error('Network access')
-          },
+          fetch:
+            host?.request ??
+            (() => {
+              throw Error('Network access')
+            }),
         })
         return self
       })
@@ -135,6 +140,7 @@ Object.assign(w, {
   Uint32Array,
 })
 Object.defineProperty(w.crypto, 'subtle', { value: crypto.subtle })
+if (host) Object.assign(w, { fetch: host.request, AbortController, AbortSignal })
 w.eval(document.querySelector('script[type="module"]').textContent)
 const button = (label) =>
   [...document.querySelectorAll('button')].find(
@@ -157,6 +163,15 @@ await until(() => canvases.size === 2)
 assert.equal(document.title, 'RomyDTF')
 assert.equal(document.querySelector('header .brand').textContent.trim(), 'RomyDTF')
 assert(document.body.textContent.includes('Summit Trail Club.svg'))
+if (host) {
+  try {
+    await live.exercise({ w, host, button, click, files, until })
+  } finally {
+    w.close()
+    await host.close()
+  }
+  process.exit(0)
+}
 const canvas = [...document.querySelectorAll('canvas')]
 assert.notDeepEqual(
   canvases.get(canvas[0]).data.slice(1000000, 1100000),
@@ -209,7 +224,9 @@ assert(document.querySelector('.toast').textContent.includes('blocked'))
 const oldPixels = canvases.get(canvas[1])
 const currentName = () => document.querySelector('.filename strong').textContent
 const validSvg = (width) =>
-  new Blob([`<svg xmlns="http://www.w3.org/2000/svg" width="${width}mm" height="${width}mm"><rect width="100%" height="100%" fill="red"/></svg>`])
+  new Blob([
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}mm" height="${width}mm"><rect width="100%" height="100%" fill="red"/></svg>`,
+  ])
 await upload(validSvg(12), 'render-failure.svg')
 await until(() => document.querySelector('.toast')?.textContent.includes('Could not render'))
 assert.equal(currentName(), 'Summit Trail Club.svg')
@@ -227,7 +244,10 @@ assert.equal(button('Glow & neon').getAttribute('aria-checked'), 'true')
 const png = PNG.sync.write(new PNG({ width: 20, height: 20 }))
 png[24] = 0
 const unreadable = new Blob([png])
-for (const [language, msg] of [['EN', 'Unable to read this PNG.'], ['ES', 'No se puede leer este PNG.']]) {
+for (const [language, msg] of [
+  ['EN', 'Unable to read this PNG.'],
+  ['ES', 'No se puede leer este PNG.'],
+]) {
   await upload(unreadable, 'broken.png')
   await until(() => document.querySelector('.toast')?.textContent.includes(msg))
   assert.equal(currentName(), 'Summit Trail Club.svg')
@@ -294,8 +314,7 @@ const pixels = canvases.get(canvas[1]).data
 assert.equal(decoded.data.length, pixels.length)
 assert.equal(Buffer.compare(decoded.data, Buffer.from(pixels)), 0)
 const fixture = new PNG({ width: 12, height: 6 })
-for (let i = 0; i < fixture.data.length; i += 4)
-  fixture.data.set([250, 66, 33, i % 12 === 0 ? 0 : 255], i)
+for (let i = 0; i < fixture.data.length; i += 4) fixture.data.set([250, 66, 33, i % 12 === 0 ? 0 : 255], i)
 await upload(new Blob([PNG.sync.write(fixture)]), 'small.png')
 await until(() => document.querySelector('dialog').open && button('Replace'))
 click('Replace')

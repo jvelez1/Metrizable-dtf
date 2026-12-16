@@ -2,6 +2,8 @@
 
 [Plan general](../../PLAN.md) · [Punto de partida](next.md) · [Arquitectura](architecture.md) · [Pruebas del MVP](../../CHECKPOINTS.md) · [Estilos](effects.md)
 
+**Estado de la rama de integración.** La [implementación 02–07](../acceptance/mcp-live.md) está en revisión. La aprobación para trabajar en una sola rama sustituye las pausas de la propuesta original. Se conserva el plan inicial para comparar alcance y pruebas pendientes.
+
 **15 de diciembre de 2026 · Propuesta para revisión sobre `ef49258`.** Se inició únicamente la [prueba MCP 01](../acceptance/mcp-01.md) con datos ficticios. MCP 01.1 pasó la prueba de conexión en Podman con el SDK oficial. La segunda compilación coincidió con el archivo de versiones de la rama. Se verificaron el fallo sin imagen y la retirada de los contenedores de prueba. MCP 02 queda pendiente de aprobación. Este documento concreta la fase 7 y conserva el resto del roadmap. Cada hito termina con una demostración y una pausa. En la sesión de planificación no se detectaron herramientas MCP de RomyDTF.
 
 ## Objetivo y límites

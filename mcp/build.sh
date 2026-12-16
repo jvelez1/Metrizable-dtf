@@ -1,15 +1,16 @@
 #!/bin/sh
 # Use a minimal context. Do not copy projects, the web bundle or credentials.
 set -eu
+. "$(dirname "$0")/local.sh"
 cd "$(dirname "$0")/.."
-image=localhost/romy-dtf-mcp-probe:0.1.1
+image=localhost/romy-dtf-mcp:0.2.0
 context=$(mktemp -d "${TMPDIR:-/tmp}/romy-probe.XXXXXXXX")
 trap 'rm -rf "$context"' EXIT
 mkdir -p "$context/engine/src" "$context/mcp/src"
 cp Cargo.toml Cargo.lock "$context/"
 cp engine/src/lib.rs "$context/engine/src/"
 cp mcp/Cargo.toml mcp/Cargo.lock mcp/rmcp-LICENSE.txt "$context/mcp/"
-cp mcp/src/main.rs "$context/mcp/src/"
+cp mcp/src/main.rs mcp/src/live.rs mcp/src/batch.rs "$context/mcp/src/"
 cp mcp/Containerfile "$context/"
 podman --connection podman-machine-default build --tag "$image" "$context"
 

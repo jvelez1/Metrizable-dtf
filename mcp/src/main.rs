@@ -1,4 +1,6 @@
-//! Isolated synthetic probe. Only rmcp handles protocol messages and framing.
+//! Synthetic probe, scoped editor or offline batch. Only rmcp handles protocol messages and framing.
+mod batch;
+mod live;
 use rmcp::{
     model::{
         CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
@@ -99,6 +101,26 @@ impl ServerHandler for Probe {
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (read, write) = stdio_pipes();
     let transport = AsyncRwTransport::new_server(read, write).with_max_line_length(MAX_LINE_BYTES);
+    let mode = std::env::args().nth(1);
+    if matches!(mode.as_deref(), Some("editor" | "batch")) {
+        let adapter = if mode.as_deref() == Some("batch") {
+            live::Live::Batch(Default::default())
+        } else {
+            use std::io::Read;
+            let mut bytes = [0u8; 32];
+            std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+            let key = bytes.iter().map(|b| format!("{b:02x}")).collect();
+            live::Live::Editor(key)
+        };
+        let server = adapter
+            .serve(transport)
+            .await
+            .map_err(|_| std::io::Error::other("MCP initialization failed"))?;
+        if let QuitReason::JoinError(error) = server.waiting().await? {
+            return Err(error.into());
+        }
+        return Ok(());
+    }
     let server = Probe
         .serve(transport)
         .await

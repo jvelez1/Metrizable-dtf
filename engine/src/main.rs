@@ -1,5 +1,7 @@
 //! Small, fixed-route local endpoint. No user-controlled filesystem paths.
 //! The launch secret never travels in a URL query or a log from the application.
+mod proposal;
+mod share;
 use romy_dtf::{execute, MAX_BYTES};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -19,6 +21,7 @@ struct State {
     token: String,
     directory: String,
     revision: Mutex<u64>,
+    bridge: Mutex<share::Bridge>,
 }
 fn fetch(state: &State, method: &str, url: &str, body: Vec<u8>) -> Reply {
     let dir = Path::new(&state.directory);
@@ -50,22 +53,29 @@ fn fetch(state: &State, method: &str, url: &str, body: Vec<u8>) -> Reply {
             if body.len() < 20 || !body.starts_with(b"MDTF1\n") {
                 return error(422);
             }
-            let tmp = dir.join("saving.tmp");
-            let saved = (|| -> std::io::Result<()> {
-                let mut file = fs::File::create(&tmp)?;
-                file.write_all(&body)?;
-                file.sync_all()?;
-                fs::rename(&tmp, project)?;
-                fs::File::open(dir)?.sync_all()
-            })();
-            if saved.is_err() {
-                return error(500);
-            }
-            *revision += 1;
-            (200, mime, revision.to_le_bytes().to_vec())
+            write_project(dir, &mut revision, &body)
         }
         _ => error(404),
     }
+}
+
+// All writers serialize against the same revision, including older editor tabs.
+fn write_project(dir: &Path, revision: &mut u64, body: &[u8]) -> Reply {
+    let project = dir.join("current.mdtf");
+    let mime = "application/octet-stream";
+    let tmp = dir.join("saving.tmp");
+    let saved = (|| -> std::io::Result<()> {
+        let mut file = fs::File::create(&tmp)?;
+        file.write_all(body)?;
+        file.sync_all()?;
+        fs::rename(&tmp, project)?;
+        fs::File::open(dir)?.sync_all()
+    })();
+    if saved.is_err() {
+        return error(500);
+    }
+    *revision += 1;
+    (200, mime, revision.to_le_bytes().to_vec())
 }
 
 // Sets unread to the body bytes a refused editor request still owes. Malformed and foreign
@@ -126,7 +136,7 @@ fn route<T: Read>(input: T, state: &State, unread: &mut usize) -> Reply {
     if h != "127.0.0.1:3847" && h != "localhost:3847" && h != "127.0.0.1:8080" {
         return error(403);
     }
-    if origin.is_some_and(|o| o != format!("http://{h}")) {
+    if origin.as_ref().is_some_and(|o| *o != format!("http://{h}")) {
         return error(403);
     }
     if method == "GET" {
@@ -142,6 +152,52 @@ fn route<T: Read>(input: T, state: &State, unread: &mut usize) -> Reply {
     }
     let n: usize = len.unwrap_or(0);
     *unread = n.saturating_sub(reader.buffer().len());
+    // Only the adapter in the shared network namespace uses the internal Host.
+    // The browser must use the editor bearer as well as a per-tab nonce.
+    if method == "POST" && path.starts_with("/api/share/") {
+        let adapter = h == "127.0.0.1:8080"
+            && origin.is_none()
+            && auth.as_deref().is_some_and(|v| v.starts_with("MCP "));
+        let Some(key) = auth.as_deref().and_then(|v| {
+            if adapter {
+                v.strip_prefix("MCP ")
+            } else {
+                v.strip_prefix(&format!("Bearer {}.", state.token))
+            }
+        }) else {
+            return error(401);
+        };
+        if !share::hex(key, 64) {
+            return error(401);
+        }
+        let limit = if !adapter && path == "/api/share/commit" {
+            MAX_PROJECT + share::LIMIT
+        } else if !adapter && path == "/api/share/image" {
+            share::PREVIEW + share::LIMIT
+        } else {
+            share::LIMIT
+        };
+        if n > limit {
+            return error(413);
+        }
+        let mut data = vec![0; n];
+        if reader.read_exact(&mut data).is_err() {
+            return error(400);
+        }
+        *unread = 0;
+        let mut revision = state.revision.lock().unwrap();
+        let mut bridge = state.bridge.lock().unwrap();
+        if path == "/api/share/commit" && !adapter {
+            return bridge.commit(
+                key,
+                &data,
+                &mut revision,
+                Path::new(&state.directory),
+                Instant::now(),
+            );
+        }
+        return bridge.handle(!adapter, key, &path[11..], &data, *revision, Instant::now());
+    }
     if auth != Some(format!("Bearer {}", state.token)) {
         return error(401);
     }
@@ -187,6 +243,16 @@ fn discard(mut stream: &TcpStream, mut unread: usize) {
 }
 
 fn main() -> std::io::Result<()> {
+    if std::env::args().nth(1).as_deref() == Some("batch-render") {
+        let mut frame = Vec::new();
+        std::io::stdin()
+            .take(MAX_BYTES as u64 + 1)
+            .read_to_end(&mut frame)?;
+        if let Err(code) = execute(&mut frame) {
+            std::process::exit(10 + code as i32);
+        }
+        return std::io::stdout().write_all(&frame);
+    }
     if std::env::args().nth(1).as_deref() == Some("health") {
         let mut s = TcpStream::connect("127.0.0.1:8080")?;
         s.write_all(b"GET /health HTTP/1.1\r\nHost: 127.0.0.1:8080\r\n\r\n")?;
@@ -209,6 +275,7 @@ fn main() -> std::io::Result<()> {
     let state = Arc::new(State {
         token,
         directory: "/data".to_string(),
+        bridge: Mutex::default(),
         revision: Mutex::new(u64::from_le_bytes(seed) >> 1),
     });
     serve(TcpListener::bind("0.0.0.0:8080")?, state);
@@ -253,6 +320,7 @@ mod tests {
         let state = State {
             token: fs::read_to_string(std::env::var("ROMY_DTF_TEST_KEY").unwrap()).unwrap(),
             directory: std::env::var("ROMY_DTF_TEST_DATA").unwrap(),
+            bridge: Mutex::default(),
             revision: Mutex::new(1000),
         };
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -261,11 +329,43 @@ mod tests {
         std::io::copy(&mut std::io::stdin(), &mut std::io::sink()).unwrap();
     }
 
+    // Exercise the HTTP parser and real persistence on hosts where opening a socket
+    // is not available. Only compiled into the test executable.
+    #[test]
+    #[ignore = "started by tests/mcp-host.mjs"]
+    fn stdio_fixture() {
+        let state = State {
+            token: "fixture".into(),
+            directory: std::env::var("ROMY_DTF_TEST_DATA").unwrap(),
+            bridge: Mutex::default(),
+            revision: Mutex::new(1000),
+        };
+        let mut input = std::io::stdin().lock();
+        let mut output = std::io::stdout().lock();
+        writeln!(output, "\nREADY").unwrap();
+        output.flush().unwrap();
+        let mut size = [0; 4];
+        while input.read_exact(&mut size).is_ok() {
+            let n = u32::from_le_bytes(size) as usize;
+            assert!(n <= MAX_BYTES.max(MAX_PROJECT) + 16384);
+            let mut request = vec![0; n];
+            input.read_exact(&mut request).unwrap();
+            let (code, _, data) = route(request.as_slice(), &state);
+            output.write_all(&code.to_le_bytes()).unwrap();
+            output
+                .write_all(&(data.len() as u32).to_le_bytes())
+                .unwrap();
+            output.write_all(&data).unwrap();
+            output.flush().unwrap();
+        }
+    }
+
     #[test]
     fn native_render_over_http() {
         let state = State {
             directory: String::new(),
             token: "check".into(),
+            bridge: Mutex::default(),
             revision: Mutex::new(0),
         };
         let request = |host: &str, extra: &str, len: usize| {
@@ -311,6 +411,7 @@ mod tests {
         let state = State {
             directory: dir.to_string_lossy().to_string(),
             token: "a1".repeat(32),
+            bridge: Mutex::default(),
             revision: Mutex::new(10),
         };
         let body = "MDTF1\nreplacement project";
@@ -462,6 +563,7 @@ mod tests {
         let state = State {
             directory: dir.to_string_lossy().to_string(),
             token: "test".into(),
+            bridge: Mutex::default(),
             revision: Mutex::new(10),
         };
         let bytes = b"MDTF1\n123456789012345".to_vec();
