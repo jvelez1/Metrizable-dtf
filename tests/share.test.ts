@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { base, type DocumentState } from '../src/model'
+import { advance, base, check, shapes, type DocumentState, type Settings } from '../src/model'
 import { JSDOM } from 'jsdom'
 
 const w = new JSDOM('', { url: 'http://127.0.0.1:3847/' }).window
@@ -28,7 +28,32 @@ test('sharing uses only numeric whitelisted settings and pending pixel checks', 
   )
   assert.match(body, /^7 9007199254740999 0 2000 2 0 10 0 1 254000 127000 300 35 22 /)
   assert.match(body, /^[0-9 ]+$/)
-  assert.equal(body.split(' ').length, 19)
+  assert.equal(body.split(' ').length, 28)
+  assert.match(body, / 0 0 0 100 220 0 250 0 3000 1$/)
+  // The engine's test reads the same order.
+  const s: Settings = {
+    ...base,
+    ...{ clean: true, shape: 'stochastic', shadows: 60, highlights: 5, detail: 80, detailWidth: 0.33 },
+    ...{ edge: 12, dot: 0.3, wear: 45, wearSize: 3.5, seed: 9 },
+  }
+  const later = { ...doc, snapshots: [s] }
+  const text = snapshot({ doc: later, sample: false, busy: true, pending: true, error: '', seq: 7 }, '1')
+  assert.match(text, / 192 18 \d+ 0 7 60 5 80 330 12 300 45 3500 9$/)
+  assert.deepEqual([shapes[7], shapes[8], shapes.length], ['stochastic', 'custom', 9])
+})
+
+test('an undo shows every setting it changes, and a proposal keeps the later ones', async () => {
+  const { candidate, differences } = await import('../src/proposal')
+  const after = check({
+    ...doc.snapshots[0],
+    ...{ shape: 'custom', pattern: '0123abcd', shadows: 60, highlights: 5, detail: 80, detailWidth: 0.33 },
+    ...{ edge: 12, clean: true, dot: 0.3, wear: 45, wearSize: 3.5, seed: 9 },
+  })
+  const diff = differences(doc.snapshots[0], after)
+  assert.deepEqual(diff.map((d) => d[0]).sort(), Object.keys(after).filter((k) => !(k in base)).sort())
+  assert.deepEqual(diff.find((d) => d[0] === 'shadows'), ['shadows', '', 60])
+  const next = candidate(advance(doc, after), 'a'.repeat(32) + ' edit review - - - - 40 - - - - - - - - - -')
+  assert.deepEqual(next.snapshots[2], { ...after, reduction: 40 })
 })
 
 test('proposal is an isolated history entry with a locked aspect ratio', async () => {

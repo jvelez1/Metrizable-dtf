@@ -52,6 +52,7 @@
     heightMM,
     importWidth,
     patternBytes,
+    patternOf,
     patternSide,
     shapes,
     stem,
@@ -507,7 +508,6 @@
   function reset() {
     if (doc) change({ ...initialSettings, width: importWidth(doc.source) })
   }
-  const patternOf = (d: DocumentState, s: Settings) => d.patterns?.[s.pattern ?? '']
   async function loadPattern(f?: File) {
     if (!f || !doc || exporting || initial) return
     const opened = doc.source

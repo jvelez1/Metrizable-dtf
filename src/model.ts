@@ -84,6 +84,7 @@ export function patternKey(text: string) {
   for (const c of text) hash = Math.imul(hash ^ c.charCodeAt(0), 0x01000193)
   return (hash >>> 0).toString(16).padStart(8, '0')
 }
+export const patternOf = (doc: DocumentState, s: Settings) => doc.patterns?.[s.pattern ?? '']
 // Only the patterns that some undo step uses. Up to 8 fit in the metadata of a project.
 export function usedPatterns(doc: DocumentState) {
   const used = Object.entries(doc.patterns ?? {}).filter(([key]) =>

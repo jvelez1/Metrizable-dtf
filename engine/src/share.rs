@@ -1,5 +1,5 @@
 //! A single short-lived, explicitly paired tab. Never load current.mdtf for a read.
-use super::proposal::{patch, Proposal};
+use super::proposal::{patch, screened, Proposal, Settings};
 use super::{error, Reply};
 use std::io::Read;
 use std::time::{Duration, Instant};
@@ -70,10 +70,32 @@ struct Snapshot {
     warnings: u32,
     cursor: u32,
     count: u32,
-    // micrometres, ppi, lpi, angle, flags, tolerance, RGB, reduction, shape
-    settings: [u32; 10],
+    settings: Settings,
 }
 
+const SHAPES: [&str; 9] = [
+    "circle",
+    "square",
+    "diamond",
+    "rhombus",
+    "ellipse",
+    "lines",
+    "crosshatch",
+    "stochastic",
+    "custom",
+];
+// Name, limits and whether the value is in micrometres. Same order as the render command.
+const LATER: [(&str, u32, u32, bool); 9] = [
+    ("shadows", 0, 100, false),
+    ("highlights", 0, 100, false),
+    ("detail", 0, 100, false),
+    ("detailWidth", 50, 2000, true),
+    ("edge", 0, 100, false),
+    ("dot", 50, 2000, true),
+    ("wear", 0, 100, false),
+    ("wearSize", 200, 20_000, true),
+    ("seed", 0, 9999, false),
+];
 const CODES: [&str; 12] = [
     "confirm_width",
     "icc",
@@ -97,8 +119,8 @@ fn parse(text: &str) -> Option<Snapshot> {
     else {
         return None;
     };
-    let settings: [u32; 10] = rest.try_into().ok()?;
-    let [w, h, ppi, lpi, angle, flags, tolerance, rgb, reduction, shape] = settings;
+    let settings: Settings = rest.try_into().ok()?;
+    let [w, h, ppi, lpi, angle, flags, tolerance, rgb, reduction, shape, later @ ..] = settings;
     if seq == 0
         || *count > 100
         || cursor >= count
@@ -113,11 +135,12 @@ fn parse(text: &str) -> Option<Snapshot> {
         || !(72..=1200).contains(&ppi)
         || !(1..=200).contains(&lpi)
         || angle > 180
-        || flags > 127
+        || flags > 255
         || tolerance > 100
         || rgb > 0xffffff
         || reduction > 100
-        || shape > 6
+        || shape as usize >= SHAPES.len()
+        || later.iter().zip(LATER).any(|(v, (_, min, max, _))| !(min..=max).contains(v))
     {
         return None;
     }
@@ -143,7 +166,8 @@ impl Snapshot {
     }
 
     fn json(&self, id: &str, age: u128, op: &str) -> String {
-        let [w, h, ppi, lpi, angle, flags, tolerance, rgb, reduction, shape] = self.settings;
+        let [w, h, ppi, lpi, angle, flags, tolerance, rgb, reduction, shape, later @ ..] =
+            self.settings;
         let width = w as f64 / 1000.;
         let height = h as f64 / 1000.;
         let png = self.source != 0;
@@ -155,7 +179,7 @@ impl Snapshot {
             self.seq, self.revision
         );
         let mut warnings = self.warnings;
-        let output = match romy_dtf::plan(w, h, ppi, lpi, flags & 8 != 0) {
+        let output = match romy_dtf::plan(w, h, ppi, lpi, screened(&self.settings)) {
             Ok(p) => format!(r#""widthPx":{},"heightPx":{}"#, p.width, p.height),
             Err(code) => {
                 warnings |= if code == 2 { 1 << 10 } else { 1 << 9 };
@@ -172,26 +196,30 @@ impl Snapshot {
         };
         let size = format!(r#""widthMm":{width},"heightMm":{height},"ppi":{ppi},{output}{source}"#);
         let screen = flags & 8 != 0;
-        let pattern = [
-            "circle",
-            "square",
-            "diamond",
-            "rhombus",
-            "ellipse",
-            "lines",
-            "crosshatch",
-        ][shape as usize];
+        let pattern = SHAPES[shape as usize];
+        let later: String = later
+            .iter()
+            .zip(LATER)
+            .map(|(v, (name, _, _, um))| {
+                format!(r#","{name}":{}"#, *v as f64 / if um { 1000. } else { 1. })
+            })
+            .collect();
         let details = match op {
             "state" => format!(
-                r##""sample":{},"source":"{kind}","settings":{{"width":{width},"ppi":{ppi},"lpi":{lpi},"angle":{angle},"reduction":{reduction},"shape":"{pattern}","black":{},"white":{},"custom":{},"color":"#{rgb:06x}","tolerance":{tolerance},"screen":{screen},"fine":{},"glow":{},"smooth":{}}}"##,
+                r##""sample":{},"source":"{kind}","settings":{{"width":{width},"ppi":{ppi},"lpi":{lpi},"angle":{angle},"reduction":{reduction},"shape":"{pattern}","black":{},"white":{},"custom":{},"color":"#{rgb:06x}","tolerance":{tolerance},"screen":{screen},"fine":{},"glow":{},"smooth":{},"clean":{}{later}}}"##,
                 self.sample,
                 flags & 1 != 0,
                 flags & 2 != 0,
                 flags & 4 != 0,
                 flags & 16 != 0,
                 flags & 32 != 0,
-                flags & 64 != 0
+                flags & 64 != 0,
+                flags & 128 != 0
             ),
+            "measure" if screen && shape == romy_dtf::STOCHASTIC => {
+                let dot = self.settings[15] as f64 / 1000.;
+                format!(r#"{size},"dotMm":{dot},"shape":"{pattern}""#)
+            }
             "measure" if screen => {
                 format!(r#"{size},"lpi":{lpi},"angle":{angle},"shape":"{pattern}""#)
             }
@@ -540,7 +568,7 @@ impl Bridge {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const SNAP: &str = "1 42 1 0 0 1 0 0 1 254000 127000 300 35 22 8 18 123456 35 0";
+    const SNAP: &str = "1 42 1 0 0 1 0 0 1 254000 127000 300 35 22 8 18 123456 35 0 35 35 100 220 0 250 0 3000 1";
     fn setup() -> (Bridge, Instant, String, String, String) {
         let mut b = Bridge::default();
         let now = Instant::now();
@@ -720,6 +748,32 @@ mod tests {
         assert_eq!(call(&mut b, true, "export_begin", 42), 409);
         let retry = b.handle(false, &c, "export", base.as_bytes(), 42, now);
         assert!(String::from_utf8(retry.2).unwrap().contains("generated"));
+    }
+    #[test]
+    fn later_settings_are_reported_and_bounded() {
+        let (mut b, now, a, c, _) = setup();
+        // Stochastic dots on a low resolution, where the LPI has no effect, and a clean edge.
+        let next = "2 42 1 0 0 1 0 0 1 254000 127000 72 35 22 136 18 123456 35 7 60 5 80 330 12 300 45 3500 9";
+        let mut call = |e: bool, op: &str, d: &str| {
+            let r = b.handle(e, if e { &a } else { &c }, op, d.as_bytes(), 42, now);
+            (r.0, String::from_utf8(r.2).unwrap())
+        };
+        assert_eq!(call(true, "sync", next).0, 200);
+        let (_, state) = call(false, "state", "");
+        assert!(state.contains(r#""shape":"stochastic""#));
+        assert!(state.contains(r#""clean":true,"shadows":60,"highlights":5,"detail":80,"detailWidth":0.33,"edge":12,"dot":0.3,"wear":45,"wearSize":3.5,"seed":9}"#));
+        let id = &state[15..47];
+        let (_, size) = call(false, "measure", &format!("{id} 2 42"));
+        assert!(size.contains(r#""widthPx":720"#) && size.contains(r#""dotMm":0.3"#));
+        assert!(!size.contains("lpi"));
+        // The same sequence cannot change them, and every limit is enforced.
+        assert_eq!(call(true, "sync", &next.replace(" 45 ", " 46 ")).0, 409);
+        for (at, bad) in [(14, 256), (18, 9), (19, 101), (22, 49), (24, 2001), (25, 101), (26, 199), (27, 10_000)] {
+            let mut words: Vec<String> = next.split(' ').map(Into::into).collect();
+            words[0] = "3".into();
+            words[at] = bad.to_string();
+            assert_eq!(call(true, "sync", &words.join(" ")).0, 422, "word {at}");
+        }
     }
     #[test]
     fn update_and_revoke() {

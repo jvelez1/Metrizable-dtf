@@ -351,10 +351,10 @@ try {
       await choose('project.mdtf', buffer)
       await page.waitForFunction(
         (t) =>
-          document.querySelector('dialog').open || document.querySelector('.filename strong').textContent === t,
+          document.querySelector('dialog[open]') || document.querySelector('.filename strong').textContent === t,
         title,
       )
-      if (await page.locator('dialog').isVisible()) await button('Replace').click()
+      if (await page.locator('dialog[open]').isVisible()) await button('Replace').click()
       await page.waitForFunction((t) => document.querySelector('.filename strong').textContent === t, title)
       await ready()
     }
@@ -371,7 +371,7 @@ try {
       const next = page.waitForEvent('download')
       await request()
       const bytes = readFileSync(await (await next).path())
-      await page.locator('dialog').waitFor({ state: 'hidden' })
+      await page.locator('dialog[open]').waitFor({ state: 'hidden' })
       written.push(bytes)
       return bytes
     }
@@ -499,7 +499,7 @@ try {
     await hosted.request()
     await sent
     await hosted.button('Cancel').click()
-    await hosted.page.locator('dialog').waitFor({ state: 'hidden' })
+    await hosted.page.locator('dialog[open]').waitFor({ state: 'hidden' })
   }
   await recovers()
   await hosted.set('Width', 101.6)
@@ -559,7 +559,7 @@ try {
   await stranger.set('Width', 254)
   for (let i = 0; i < 3; i++) {
     await stranger.request()
-    await stranger.page.locator('dialog').waitFor({ state: 'hidden' })
+    await stranger.page.locator('dialog[open]').waitFor({ state: 'hidden' })
     assert.equal(stranger.log.renders.length, i + 1)
     await stranger.toast('Reopen the private link')
     assert.equal(await stranger.page.locator('.toast', { hasText: 'Could not render' }).count(), 0)

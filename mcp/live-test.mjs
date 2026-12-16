@@ -77,9 +77,10 @@ await run('editor', [], async (call) => {
     ],
     { encoding: 'utf8', timeout: 8000 },
   )
-  const snap = '1 ' + revision + ' 1 0 0 1 0 0 1 254000 127000 300 35 22 8 18 123456 35 0'
+  const snap = '1 ' + revision + ' 1 0 0 1 0 0 1 254000 127000 300 35 22 136 18 123456 35 7 60 5 80 330 12 300 45 3500 9'
   editor('grant', compare + ' ' + snap)
-  const { documentId, sequence } = await call('document_state')
+  const { documentId, sequence, settings } = await call('document_state')
+  assert.deepEqual([settings.shape, settings.shadows, settings.wear], ['stochastic', 60, 45])
   const target = { documentId, sequence, revision }
   const size = await call('geometry_measure', target)
   assert.deepEqual([size.widthPx, size.heightPx], [3000, 1500])

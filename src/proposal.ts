@@ -1,4 +1,4 @@
-import { advance, shapes, type DocumentState, type Settings } from './model'
+import { added, advance, shapes, type DocumentState, type Settings } from './model'
 
 const fields = [
   'width',
@@ -52,8 +52,13 @@ export function candidate(doc: DocumentState, proposal: string) {
 }
 
 export function differences(before: Settings, after: Settings) {
-  const read = (s: Settings, key: keyof Settings) => s[key] ?? 'circle'
-  return fields
+  // Undo and redo can change every setting. An empty value is a tone that follows the reduction,
+  // or no pattern.
+  const normal = { ...added, shadows: '', highlights: '' }
+  const later = (Object.keys(normal) as (keyof typeof normal)[]).filter((k) => k !== 'shape')
+  const keys = [...fields, ...later]
+  const read = (s: Settings, key: (typeof keys)[number]) => s[key] ?? normal[key as keyof typeof normal]
+  return keys
     .filter((k) => read(before, k) !== read(after, k))
     .map((k) => [k, read(before, k), read(after, k)] as const)
 }

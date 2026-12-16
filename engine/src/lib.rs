@@ -73,7 +73,7 @@ fn diamond_rank(d: f64, stretch: f64) -> f64 {
     let tips = (d - 0.5).max(0.).powi(2) + (d - 0.5 * stretch).max(0.).powi(2);
     (2. * (d * d - tips) / stretch).clamp(0., 1.)
 }
-const STOCHASTIC: u32 = 7;
+pub const STOCHASTIC: u32 = 7;
 const CUSTOM: u32 = 8;
 const SHAPES: u32 = 9;
 /// Fraction of the cell that fills before this position, from -0.5 to 0.5 on each axis.

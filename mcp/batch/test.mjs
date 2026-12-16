@@ -41,12 +41,15 @@ try {
     writeFileSync(join(input, name), data)
   symlinkSync(join(input, 'a.svg'), join(input, 'link.svg'))
   const defaults = { width: 25.4, screen: true, reduction: 24, angle: 22 }
+  // Every later setting that changes these pixels.
+  const prepared = { shape: 'stochastic', shadows: 60, highlights: 5, wear: 45, seed: 9, edge: 10, clean: true }
   const a = { file: 'a.svg', id: 'vector', sha256: sha(svg) }
   const b = { file: 'b.png', id: 'bitmap', sha256: sha(source) }
   const items = [
     a,
     b,
     { ...a, id: 'variant', settings: { width: 12.7 } },
+    { ...a, id: 'prepared', settings: prepared },
     { ...b, id: 'wrong', settings: { width: 12.7 } },
     { ...a, id: 'linked', file: 'link.svg' },
     { ...a, id: 'evil', file: 'x.svg', sha256: sha(unsafe) },
@@ -77,19 +80,27 @@ try {
   const r = run(items, 1)
   assert.deepEqual(
     r.items.map((i) => i.error ?? i.w),
-    [300, 300, 150, 'png_scale', 'failed', 'unsafe', 'changed', 'empty'],
+    [300, 300, 150, 300, 'png_scale', 'failed', 'unsafe', 'changed', 'empty'],
   )
   const svgOut = readFileSync(join(output, 'vector.png'))
   assert.deepEqual(svgOut, readFileSync(join(output, 'bitmap.png')))
   const wasm = await WebAssembly.instantiate(readFileSync('src/engine.wasm'))
-  const head = header({ ...base, ...defaults }, { width: 300, height: 150 }, 300, 150)
-  rust(wasm.instance.exports, head, pixels)
-  assert.deepEqual(PNG.sync.read(svgOut).data, Buffer.from(pixels))
+  for (const [name, settings] of [
+    ['vector', {}],
+    ['prepared', prepared],
+  ]) {
+    const head = header({ ...base, ...defaults, ...settings }, { width: 300, height: 150 }, 300, 150),
+      expected = pixels.slice()
+    rust(wasm.instance.exports, head, expected)
+    assert.deepEqual(PNG.sync.read(readFileSync(join(output, name + '.png'))).data, Buffer.from(expected))
+  }
+  assert.notDeepEqual(readFileSync(join(output, 'prepared.png')), svgOut)
   assert.equal(r.items[0].ppm, 11811)
   assert.equal(run([a], 1).items[0].error, 'exists')
   assert.deepEqual(readFileSync(join(output, 'vector.png')), svgOut)
   run([{ ...a, file: '../a.svg' }], 3)
   run([a, a], 3)
+  run([{ ...a, settings: { shape: 'custom', pattern: '0123abcd' } }], 3)
   run([a], 3, '0'.repeat(64))
   writeFileSync(join(control, 'cancel'), '')
   assert(run([b], 2).cancelled)

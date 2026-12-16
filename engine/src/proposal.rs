@@ -28,10 +28,18 @@ impl Proposal {
     }
 }
 
+// Micrometres, ppi, lpi, angle, flags, tolerance, RGB, reduction, shape and the later settings
+// in share.rs. A patch cannot change those yet, so a proposal always keeps them.
+pub type Settings = [u32; 19];
+// Stochastic dots ignore the LPI and its limit.
+pub fn screened(s: &Settings) -> bool {
+    s[5] & 8 != 0 && s[9] != romy_dtf::STOCHASTIC
+}
+
 // Order is shared with the adapter schema and the editor. '-' keeps the current value.
-pub fn patch(current: [u32; 10], fields: &str) -> Option<[u32; 10]> {
+pub fn patch(current: Settings, fields: &str) -> Option<Settings> {
     let mut next = current;
-    let [width, height, _, _, _, _, _, _, _, _] = current;
+    let [width, height, ..] = current;
     let tokens = fields.split(' ').collect::<Vec<_>>();
     let limits = [
         (1000, 2_000_000),
@@ -72,17 +80,20 @@ pub fn patch(current: [u32; 10], fields: &str) -> Option<[u32; 10]> {
         .try_into()
         .ok()?;
     // The editor recomputes height from the original aspect ratio before final validation.
-    romy_dtf::plan(next[0], next[1], next[2], next[3], next[5] & 8 != 0).ok()?;
+    romy_dtf::plan(next[0], next[1], next[2], next[3], screened(&next)).ok()?;
     Some(next)
 }
 
 #[test]
 fn proportional_patch() {
-    let v = [254000, 127000, 300, 35, 22, 64, 18, 0, 0, 0];
-    assert_eq!(
-        patch(v, "280000 - - - - - - - 1 - - 1 - - -").unwrap(),
-        [280000, 140000, 300, 35, 22, 73, 18, 0, 0, 0]
-    );
+    let mut v = [254000, 127000, 300, 35, 22, 192, 18, 0, 0, 0, 60, 5, 80, 330, 12, 300, 45, 3500, 9];
+    let next = patch(v, "280000 - - - - - - - 1 - - 1 - - -").unwrap();
+    assert_eq!(next[..10], [280000, 140000, 300, 35, 22, 201, 18, 0, 0, 0]);
+    assert_eq!(next[10..], v[10..]);
     assert!(patch(v, "280000 - 200 - - - - - 1 - - 1 - - -").is_none());
     assert!(patch(v, "../path").is_none());
+    let low = "- 72 - - - - - - - - - 1 - - -";
+    assert!(patch(v, low).is_none());
+    v[9] = romy_dtf::STOCHASTIC;
+    assert!(patch(v, low).is_some());
 }
