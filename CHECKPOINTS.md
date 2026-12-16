@@ -94,6 +94,10 @@ A confirmed size is saved in the project. Since #25 confirming is an undo step, 
 
 - Headless Chromium only. Safari, Firefox, the visible macOS file dialogs and physical prints were not tested.
 
+## TypeScript and the native compiler
+
+The remaining hand-written JavaScript moved to strict TypeScript and the tests, scripts and MCP tools are type checked for the first time. The bundle is byte-identical and the deterministic test artifacts are unchanged. TypeScript 7, the native Go compiler, passed a diagnostic-parity comparison and runs as an optional parallel check; the required build stays on TypeScript 6. [The record](docs/acceptance/typescript-migration.md) lists the benchmarks, what was blocked and what was left off.
+
 ## Later decisions
 
 [Resume here](docs/planning/next.md) for the real-artwork review, shared Rust commands and local MCP proposal, and the Effects Studio visual study. The [MCP 01.1 probe](docs/acceptance/mcp-01.md) passed the synthetic Podman checks with rmcp. The Apple Silicon rebuild matched the committed lockfile. Missing-image handling and container cleanup passed. Stop before connecting a real tab.
