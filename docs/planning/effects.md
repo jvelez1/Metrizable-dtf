@@ -1,6 +1,6 @@
 # Effects Studio for outsourced DTF
 
-[Product plan](../../PLAN.md) · [Roadmap](roadmap.md) · [Production rules](production.md) · [Architecture](architecture.md)
+[Product plan](README.md) · [Roadmap](roadmap.md) · [Production rules](production.md) · [Architecture](architecture.md)
 
 ## Product decision · 2026-12-15
 

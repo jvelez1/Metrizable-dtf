@@ -1,12 +1,14 @@
 # RomyDTF · after the MVP
 
-[Plan](../../PLAN.md) · [Acceptance evidence](../../CHECKPOINTS.md) · [Architecture](architecture.md) · [Effects Studio](effects.md) · [Full roadmap](roadmap.md)
+[Plan](README.md) · [Acceptance evidence](../acceptance/README.md) · [Architecture](architecture.md) · [Effects Studio](effects.md) · [Full roadmap](roadmap.md)
 
-**Decision record · 15 December 2026.** The reduced software MVP is complete at [25e6d2a](https://github.com/jvelez1/romy-dtf/commit/25e6d2a). Local MCP was selected for [detailed planning](mcp.md). Work is limited to the [synthetic MCP 01 probe](../acceptance/mcp-01.md). Editor access, redesign and supplier actions still require separate approval. Keep one reviewable increment at a time. This is the place to resume the discussion.
+This historical prioritization predates the [editor and batch adapters](../../mcp/README.md). See the [integration record](../acceptance/mcp-live.md) for what was tested.
+
+**Decision record · 15 December 2026.** The reduced software MVP is complete at [25e6d2a](https://github.com/jvelez1/romy-dtf/commit/25e6d2a). Local MCP was selected for [detailed planning](mcp.md). Work at that point was limited to the [synthetic MCP 01 probe](../acceptance/mcp-01.md). Editor access, redesign and supplier actions were separate decisions.
 
 The working constraints remain local processing on Apple Silicon, rootless Podman, an offline editor, portable projects and outsourced printing. A designer should be able to prepare and inspect a transparent PNG without an AI model or printer. Frequent AI-assisted work makes automation a primary design consideration for the next release.
 
-**Current focus.** The [MCP milestones](mcp.md) refine the initial ordering below. Test connectivity with synthetic data, then inspect one explicitly shared tab before moving to external writes. Keep the alternatives below for future decisions.
+**Original focus.** The [MCP milestones](mcp.md) refine the initial ordering below. Test connectivity with synthetic data, then inspect one explicitly shared tab before moving to external writes. Keep the alternatives below for future decisions.
 
 ## Three ways to resume
 
@@ -69,6 +71,9 @@ Publish committed events to the web editor. Refresh a clean tab automatically, p
 
 This order expresses a preference. It does not impose MCP as a dependency for presets or a garment model as a dependency for effects. Small usability improvements can follow the audit independently. The [platform phases](roadmap.md) describe engineering dependencies, not a calendar.
 
-## Resume prompt
+## Revisiting the plan
 
-> Lee PLAN.md, CHECKPOINTS.md y docs/planning/mcp.md. Comprueba el estado actual del repositorio y las ramas activas. Retoma el primer hito de MCP que siga pendiente. Resume su alcance y prueba de aceptación. Espera aprobación antes de implementar, cambiar configuraciones o enviar imágenes.
+Review the [product scope](README.md), [acceptance records](../acceptance/README.md)
+and [MCP design](mcp.md) against the current branch before choosing an unfinished
+milestone. Agree on scope and acceptance tests before implementation. Obtain
+explicit approval before changing client configuration or transmitting artwork.

@@ -333,7 +333,7 @@ try {
   }
   const inferred = 'Confirm print width. Source size was inferred.',
     low = 'Source resolution below 300 ppi. Enlarging cannot recover detail.',
-    partial = 'Check partial opacity and screened gaps with your supplier.',
+    partial = 'Check how partial opacity and halftone gaps will print.',
     opaque = 'No clear pixels detected. Check the background.',
     nothing = 'No ink left'
   const red = (a: number) => (x: number) => [200, 30, 60, x < 30 ? 0 : a]

@@ -1,6 +1,6 @@
 # RomyDTF · checkpoints
 
-**P0 software complete through checkpoint 7 on Apple Silicon.** Stop here. External print validation is optional and requires separate approval. No P1 feature has started as part of this review.
+**P0 software complete through checkpoint 7 on Apple Silicon.** This record covers the original MVP and subsequent checks on specific builds. For current instructions, see the [user guide](../guide.md). Physical print quality remains unverified.
 
 | Step | Scope | Status and evidence |
 | --- | --- | --- |
@@ -10,12 +10,12 @@
 | 4 | Editable project | Implemented portable save and reopen, checksums, undo/redo and one hosted autosave slot. Tests cover a corrupted file, history, sequential saves and a stale revision. |
 | 5 | Preflight and PNG | Implemented size, source resolution and opacity warnings. A 254 mm test produced 3,000 × 3,429 px with alpha at 300 ppi. The offline full-resolution preview and decoded export matched pixel for pixel on that fixture. |
 | 6 | Real browser check | Accepted. See #1 below for the offline UI and languages, #2 for artwork and #3 for export and recovery. |
-| 7 | Local Podman acceptance | Accepted on the combined evidence below. [Launcher](docs/acceptance/issue-4.md), [native service and export](docs/acceptance/issue-5.md), [persistence and recovery](docs/acceptance/issue-6.md). |
+| 7 | Local Podman acceptance | Accepted on the combined evidence below. [Launcher](issue-4.md), [native service and export](issue-5.md), [persistence and recovery](issue-6.md). |
 | 8 | External supplier proof | Optional after review. Confirm the builder's accepted color workflow, inspect uploaded dimensions with explicit consent and assess a small physical print before marking any settings verified. No upload or purchase authorized. |
 
 ## Checkpoints 6 and 7 · integration review, 15 December 2026
 
-**Issue #1, automated.** The offline [Chromium test](tests/browser.ts) from 013a51e passed in the browser runs recorded for the project and export review below. At 1280 × 800 it checks the local font and worker, keyboard focus, rulers, pan, fit, zoom, split view, EN → ES → EN, translated LPI errors, PNG download and reimport. It fails on HTTP requests or reported page errors.
+**Issue #1, automated.** The offline [Chromium test](../../tests/browser.ts) from 013a51e passed in the browser runs recorded for the project and export review below. At 1280 × 800 it checks the local font and worker, keyboard focus, rulers, pan, fit, zoom, split view, EN → ES → EN, translated LPI errors, PNG download and reimport. It fails on HTTP requests or reported page errors.
 
 **Issue #1, manual.** Opened a local integration build of #27, #28 and #30 in Brave on Apple Silicon. Checked the sample, dark editor, icons, focus indicator, actual pixels, fit, language switch, preflight and Spanish export review. No clipping was apparent in these views. The Mac stayed connected. Offline isolation was part of the automated runs.
 
@@ -64,7 +64,7 @@ Dot positions and some edge pixels differ slightly from e982020, so a saved proj
 
 ## Issue #3 · project recovery and the downloaded PNG
 
-Tested on 15 December 2026 on an Apple M5 Pro with macOS 26.6.2, from main at e3c4bd4 plus the fixes below. The offline bundle ran in headless Chromium 148 with public-safe fixtures. `npm run verify` and all three browser scripts passed, which also covers the browser confirmation left pending in #18. `npm run test:browser` repeats the browser part. The new script is [tests/project.ts](tests/project.ts).
+Tested on 15 December 2026 on an Apple M5 Pro with macOS 26.6.2, from main at e3c4bd4 plus the fixes below. The offline bundle ran in headless Chromium 148 with public-safe fixtures. `npm run verify` and all three browser scripts passed, which also covers the browser confirmation left pending in #18. `npm run test:browser` repeats the browser part. The new script is [tests/project.ts](../../tests/project.ts).
 
 | Check | Result |
 | --- | --- |
@@ -96,12 +96,10 @@ A confirmed size is saved in the project. Since #25 confirming is an undo step, 
 
 ## TypeScript and the native compiler
 
-The remaining hand-written JavaScript moved to strict TypeScript and the tests, scripts and MCP tools are type checked for the first time. The bundle is byte-identical and the deterministic test artifacts are unchanged. TypeScript 7, the native Go compiler, passed a diagnostic-parity comparison and runs as an optional parallel check; the required build stays on TypeScript 6. [The record](docs/acceptance/typescript-migration.md) lists the benchmarks, what was blocked and what was left off.
+The remaining hand-written JavaScript moved to strict TypeScript and the tests, scripts and MCP tools are type checked for the first time. The bundle is byte-identical and the deterministic test artifacts are unchanged. TypeScript 7, the native Go compiler, passed a diagnostic-parity comparison and runs as an optional parallel check; the required build stays on TypeScript 6. [The record](typescript-migration.md) lists the benchmarks, what was blocked and what was left off.
 
-## Later decisions
+## Local automation
 
-[Resume here](docs/planning/next.md) for the real-artwork review, shared Rust commands and local MCP proposal, and the Effects Studio visual study. The [MCP 01.1 probe](docs/acceptance/mcp-01.md) passed the synthetic Podman checks with rmcp. The Apple Silicon rebuild matched the committed lockfile. Missing-image handling and container cleanup passed. Stop before connecting a real tab.
+The [synthetic MCP probe](mcp-01.md) passed the Apple Silicon Podman checks with rmcp, including the locked rebuild, missing image and container cleanup. The [editor and batch report](mcp-live.md) records separate test results and outstanding checks. See the [current MCP instructions](../../mcp/README.md) to try these modes.
 
-The [full product plan](PLAN.md) preserves the wider scope. Its [platform phases](docs/planning/roadmap.md) use separate numbering from the checkpoints above.
-
-Choose only after reviewing the core workflow. Candidate features include saved processing presets, garment placement, gang sheets, batch exports and local MCP. Their order is undecided. No development is scheduled automatically.
+The [product plan](../planning/README.md) and [original priorities](../planning/next.md) preserve the broader scope. The [platform phases](../planning/roadmap.md) use separate numbering from the checkpoints above.

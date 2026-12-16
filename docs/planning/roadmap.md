@@ -1,17 +1,17 @@
 # Delivery sequence, risks and acceptance gates
 
-[Plan](../../PLAN.md) · [Current checkpoints](../../CHECKPOINTS.md) · [Architecture](architecture.md) · [Production](production.md)
+[Plan](README.md) · [Current checkpoints](../acceptance/README.md) · [Architecture](architecture.md) · [Production](production.md)
 
 **Two numbering systems serve different purposes.** Checkpoints describe the smaller MVP and when to pause. Phases retain the original platform roadmap. Checkpoint 5 does not mean platform phases 0–5 are complete. No later feature is authorized by listing it here.
 
-## Current decision
+## Implementation status
 
-[Post-MVP options and proposed sequence](next.md) explains why a small local MCP workflow is a candidate for early P1. The [local MCP plan](mcp.md) is the current planning track. The [MCP 01 probe](../acceptance/mcp-01.md) passed synthetic connectivity with rmcp in Podman. The locked rebuild, missing-image check and container cleanup passed on Apple Silicon. Later milestones require approval. The relative order of phases below describes dependencies. It does not require waiting for a full garment editor before automation.
+The [original prioritization](next.md) placed local automation early. The [MCP probe](../acceptance/mcp-01.md) and [editor and batch adapters](../../mcp/README.md) are now in the repository. See the [integration record](../acceptance/mcp-live.md) for coverage and outstanding tests. Automation can proceed independently of garment editing.
 
 ## Critical path
 
 1. Checkpoint 6 was accepted. Preserve the offline editor baseline and rerun browser checks on the integrated revision.
-2. Checkpoint 7 was accepted on combined evidence. Repeat the end-to-end checks on the integrated build with isolated Podman data. See the [test limits](../../CHECKPOINTS.md).
+2. Checkpoint 7 was accepted on combined evidence. Repeat the end-to-end checks on the integrated build with isolated Podman data. See the [test limits](../acceptance/README.md).
 3. If approved, obtain external transfer proof at checkpoint 8 before claiming a verified production profile. The operator can use an explicitly unverified profile independently.
 4. Choose the next single feature. Reusable presets can extend the existing workflow. Shared commands, stable IDs and migrations must precede multi-client edits. Introduce the minimum parameter dependencies before garment variants and the minimum job model before batches.
 
@@ -58,7 +58,7 @@ Complexity is a relative planning estimate. M is a contained change across a few
 
 ## QA and benchmark plan
 
-The passing results at the first commit are listed in [CHECKPOINTS.md](../../CHECKPOINTS.md). The following are acceptance targets and additional fixtures. Do not infer completion from a proposed target.
+The passing results at the first commit are listed in [the acceptance record](../acceptance/README.md). The following are acceptance targets and additional fixtures. Do not infer completion from a proposed target.
 
 | Area | Evidence to collect |
 |---|---|

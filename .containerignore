@@ -8,6 +8,7 @@
 !tsconfig.base.json
 !tsconfig.node.json
 !vite.config.ts
+!LICENSE
 !THIRD_PARTY.md
 !index.html
 !engine/src/*.rs

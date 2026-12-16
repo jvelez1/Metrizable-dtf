@@ -1,6 +1,6 @@
 # Research record and technology choices
 
-[Plan](../../PLAN.md) · [Architecture](architecture.md) · [Roadmap](roadmap.md)
+[Plan](README.md) · [Architecture](architecture.md) · [Roadmap](roadmap.md)
 
 These notes preserve the reasoning behind the implementation baseline and the alternatives to revisit. No throughput measurements or support guarantees are implied. Check licenses, maintenance, advisories, feature flags, platform targets and transitive dependencies for the exact release before adoption.
 

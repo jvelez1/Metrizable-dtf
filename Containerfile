@@ -11,7 +11,7 @@ FROM docker.io/library/node:22-bookworm-slim AS editor
 WORKDIR /build
 COPY package.json package-lock.json ./
 RUN npm ci --include=dev --ignore-scripts --no-audit --no-fund
-COPY index.html vite.config.ts tsconfig.json tsconfig.base.json tsconfig.node.json THIRD_PARTY.md ./
+COPY index.html vite.config.ts tsconfig.json tsconfig.base.json tsconfig.node.json LICENSE THIRD_PARTY.md ./
 COPY src/ src/
 COPY tests/ tests/
 # npm run check type checks these too, so the image must not silently skip them.
@@ -23,6 +23,7 @@ RUN npm run check && npm run build && npm test
 FROM docker.io/library/debian:bookworm-slim
 WORKDIR /app
 RUN mkdir /data && chown 10001:10001 /data && chmod 700 /data
+COPY LICENSE THIRD_PARTY.md /usr/share/doc/romy-dtf/
 COPY --from=editor /build/dist/index.html dist/index.html
 COPY --from=engine /build/target/release/romy-dtf ./romy-dtf
 USER 10001:10001

@@ -1,6 +1,6 @@
 # Technical architecture and contracts
 
-[Plan](../../PLAN.md) · [Research](research.md) · [Production](production.md) · [Roadmap](roadmap.md)
+[Plan](README.md) · [Research](research.md) · [Production](production.md) · [Roadmap](roadmap.md)
 
 ## Implementation at e982020
 

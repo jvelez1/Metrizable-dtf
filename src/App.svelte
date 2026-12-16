@@ -1488,7 +1488,7 @@
                   {mm.toFixed(2)} mm · {((mm * settings.ppi) / 25.4).toFixed(1)} px
                 </b>
               </div>{/each}
-            <p>{t('Measured in solid areas without protection or wear. Ask your supplier for their limits.')}</p>
+            <p>{t('Measured in solid areas without protection or wear. Check the minimum printable dot and gap.')}</p>
             {#if tones && !stochastic}<p>
                 {t('Between two tones the size changes gradually and can be smaller near 0%.')}
               </p>{/if}
@@ -1509,9 +1509,9 @@
           </button>
         </section>
         <section>
-          <h2><Layers />{t('DTF for DTI por Metros')}</h2>
-          <p>{t('PNG is RGB. Confirm color conversion and white ink handling with the supplier.')}</p>
-          <p>{t('No supplier sample has been verified.')}</p>
+          <h2><Layers />{t('Before printing')}</h2>
+          <p>{t('This PNG uses sRGB. Check color conversion and white ink settings.')}</p>
+          <p>{t('Confirm the result with a test print.')}</p>
         </section>
       {/if}
     </div>
@@ -1603,8 +1603,8 @@
             {t('Confirm size')}
           </button>{/if}
       </div>{/each}
-    <p>{t('PNG is RGB. Confirm color conversion and white ink handling with the supplier.')}</p>
-    <p>{t('Check the size in the supplier’s builder after upload.')}</p>
+    <p>{t('This PNG uses sRGB. Check color conversion and white ink settings.')}</p>
+    <p>{t('Check the final size in your print software.')}</p>
     <div class="actions">
       <button
         on:click={() => {

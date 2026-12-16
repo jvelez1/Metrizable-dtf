@@ -4,6 +4,7 @@ import { svelte } from '@sveltejs/vite-plugin-svelte'
 import { viteSingleFile } from 'vite-plugin-singlefile'
 
 const notices = [
+  'LICENSE',
   'THIRD_PARTY.md',
   'node_modules/svelte/LICENSE.md',
   'node_modules/@lucide/svelte/LICENSE',
