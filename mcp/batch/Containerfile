@@ -13,7 +13,7 @@ COPY --from=adapter /usr/local/bin/romy-dtf-mcp-probe /usr/local/bin/romy-dtf-mc
 COPY --from=adapter /usr/share/doc/romy-dtf-mcp-probe/ /usr/share/doc/romy-dtf-mcp-probe/
 COPY --from=native /build/target/release/romy-dtf ./romy-dtf
 COPY src/ src/
-COPY mcp/batch/run.mjs mcp/batch/run.mjs
+COPY mcp/batch/run.mts mcp/batch/run.mts
 ENV TSX_DISABLE_CACHE=1
 USER 10001:10001
 ENTRYPOINT ["/usr/local/bin/romy-dtf-mcp-probe", "batch"]

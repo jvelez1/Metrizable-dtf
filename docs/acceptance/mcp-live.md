@@ -36,7 +36,7 @@ Tras `npm run verify`, ejecutar `node --import tsx tests/editor.ts --share`. La 
 
 [Instrucciones](../../mcp/batch/README.md). En vez de introducir otro lector SVG para Rust, se reutilizan el filtro del editor, la rasterización resvg WASM, el planificador y procesador Rust nativo, las comprobaciones y la codificación PNG existentes. En Node se utilizan jsdom para el XML y pngjs para un subconjunto de PNG. El proceso de lotes se distribuye aparte y no se inicia durante el uso normal del editor.
 
-La prueba `node --import tsx mcp/batch/test.mjs` pasó localmente tras `npm run verify`. Para dos figuras sintéticas equivalentes comparó PNG completos y píxeles con Rust WASM, verificó densidad, variante, rechazo de escalado PNG, contenido modificado, SVG con script, enlace simbólico, resultado vacío, nombres repetidos, hash de receta erróneo, no sobrescritura y cancelación previa al primer elemento. No valida toda la gama de PNG, fuentes, perfiles ICC, equivalencia entre navegadores o impresiones reales.
+La prueba `node --import tsx mcp/batch/test.ts` pasó localmente tras `npm run verify`. Para dos figuras sintéticas equivalentes comparó PNG completos y píxeles con Rust WASM, verificó densidad, variante, rechazo de escalado PNG, contenido modificado, SVG con script, enlace simbólico, resultado vacío, nombres repetidos, hash de receta erróneo, no sobrescritura y cancelación previa al primer elemento. No valida toda la gama de PNG, fuentes, perfiles ICC, equivalencia entre navegadores o impresiones reales.
 
 ## Qué falta antes de fusionar
 

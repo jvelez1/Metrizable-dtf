@@ -1,5 +1,9 @@
 // Runs in a separate offline image. The operator fixes every input, setting
 // and output name before the client starts. No project volume is accessible.
+//
+// The Rust launcher in mcp/src/batch.rs starts this file as "mcp/batch/run.mjs".
+// tsx resolves that specifier to run.mts, so the launcher contract is unchanged.
+// mcp/batch/test.ts asserts that resolution still works.
 import { spawnSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import {
@@ -20,14 +24,19 @@ import { createRequire } from 'node:module'
 import { JSDOM } from 'jsdom'
 import { PNG } from 'pngjs'
 import { initWasm } from '@resvg/resvg-wasm'
-import { inspect, inspectSvg } from '../../src/files.ts'
-import { check, base, full, header, headerBytes, MAX_INPUT } from '../../src/model.ts'
-import { png } from '../../src/png.ts'
-import { checks } from '../../src/checks.ts'
-import { svgPixels } from '../../src/svgPixels.ts'
+import { inspect, inspectSvg } from '../../src/files'
+import { check, base, full, header, headerBytes, MAX_INPUT } from '../../src/model'
+import type { Settings, Source } from '../../src/model'
+import { png } from '../../src/png'
+import { checks } from '../../src/checks'
+import { svgPixels } from '../../src/svgPixels'
 
-const sha = (bytes) => createHash('sha256').update(bytes).digest('hex')
-function read(path, limit) {
+// The manifest the operator fixes before the run, after validation.
+type Item = { id: string; file: string; sha256: string; settings: Settings }
+type Entry = { id: string; w?: number; h?: number; ppm?: number; warnings?: number[]; sha256?: string; error?: string }
+
+const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
+function read(path: string, limit: number): Uint8Array<ArrayBuffer> {
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   try {
     const stat = fstatSync(fd)
@@ -44,7 +53,7 @@ function read(path, limit) {
     closeSync(fd)
   }
 }
-function keys(obj, allowed) {
+function keys(obj: unknown, allowed: string[]): asserts obj is Record<string, unknown> {
   if (
     !obj ||
     typeof obj !== 'object' ||
@@ -53,17 +62,18 @@ function keys(obj, allowed) {
   )
     throw Error('manifest')
 }
-function recipe(input, digest) {
+function recipe(input: string, digest: string): Item[] {
   const data = read(join(input, 'manifest.json'), 65536)
   if (sha(data) !== digest) throw Error('manifest')
-  const m = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(data))
+  const m: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(data))
   keys(m, ['version', 'items', 'defaults'])
   if (m.version !== 1 || !Array.isArray(m.items) || !m.items.length || m.items.length > 20)
     throw Error('manifest')
   const props = Object.keys(full(base))
   if (m.defaults !== undefined) keys(m.defaults, props)
-  const ids = new Set()
-  return m.items.map((item) => {
+  const defaults = (m.defaults ?? {}) as Partial<Settings>
+  const ids = new Set<string>()
+  return m.items.map((item: unknown): Item => {
     keys(item, ['id', 'file', 'sha256', 'settings'])
     if (
       typeof item.id !== 'string' ||
@@ -77,31 +87,33 @@ function recipe(input, digest) {
       throw Error('manifest')
     ids.add(item.id)
     if (item.settings !== undefined) keys(item.settings, props)
-    const settings = { ...m.defaults, ...item.settings }
+    const settings = { ...defaults, ...(item.settings as Partial<Settings> | undefined) }
     if (
-      !Object.hasOwn(settings, 'width') ||
+      settings.width === undefined ||
       Math.abs(settings.width * 1000 - Math.round(settings.width * 1000)) > 1e-6
     )
       throw Error('manifest')
     // The manifest has no place for the image of a custom shape.
     if (settings.shape === 'custom' || settings.pattern) throw Error('manifest')
-    return { ...item, settings: check({ ...base, ...settings }) }
+    return { id: item.id, file: item.file, sha256: item.sha256, settings: check({ ...base, ...settings }) }
   })
 }
-function render(engine, head, pixels) {
+function render(engine: string, head: Uint32Array, pixels?: Uint8ClampedArray) {
   const cmd = Buffer.from(head.buffer)
   const input = pixels
     ? Buffer.concat([cmd, Buffer.from(pixels.buffer, pixels.byteOffset, pixels.length)])
     : cmd
   const p = spawnSync(engine, ['batch-render'], { input, maxBuffer: input.length + 65536, timeout: 60000 })
-  if (p.status !== 0 || p.stdout?.length !== input.length)
-    throw Error({ 11: 'range', 12: 'lpi', 13: 'size' }[p.status] ?? 'render')
+  if (p.status !== 0 || p.stdout?.length !== input.length) {
+    const named: Record<number, string> = { 11: 'range', 12: 'lpi', 13: 'size' }
+    throw Error((p.status !== null && named[p.status]) || 'render')
+  }
   head.set(new Uint32Array(p.stdout.buffer, p.stdout.byteOffset, head.length))
   if (pixels) pixels.set(p.stdout.subarray(headerBytes))
 }
 // PNG v1 is deliberately 1:1. Canvas downsampling and profile conversion
 // vary by browser. Reject these until a shared resampler is qualified.
-function rgba(source, w, h) {
+function rgba(source: Source, w: number, h: number) {
   if (source.width !== w || source.height !== h) throw Error('png_scale')
   const buf = Buffer.from(source.bytes)
   if (buf[24] !== 8 || ![2, 6].includes(buf[25]) || buf[28]) throw Error('png_format')
@@ -117,7 +129,7 @@ function rgba(source, w, h) {
   return new Uint8ClampedArray(decoded.data)
 }
 // Publish a completed file without ever replacing another operator's work.
-function publish(output, name, data) {
+function publish(output: string, name: string, data: Uint8Array | string) {
   const tmp = join(output, '.romy-' + randomUUID() + '.part')
   const fd = openSync(tmp, 'wx', 0o600)
   try {
@@ -132,13 +144,18 @@ function publish(output, name, data) {
     unlinkSync(tmp)
   }
 }
-async function run(input, output, engine, control, digest) {
+async function run(input: string, output: string, engine: string, control: string, digest: string) {
   const items = recipe(input, digest)
   const { DOMParser, XMLSerializer } = new JSDOM('').window
   Object.assign(globalThis, { DOMParser, XMLSerializer })
   const require = createRequire(import.meta.url)
   await initWasm(read(require.resolve('@resvg/resvg-wasm/index_bg.wasm'), 8000000))
-  const report = { version: 1, digest, items: [], cancelled: false }
+  const report: { version: number; digest: string; items: Entry[]; cancelled: boolean } = {
+    version: 1,
+    digest,
+    items: [],
+    cancelled: false,
+  }
   const cancelled = () => existsSync(join(control, 'cancel'))
   const progress = () => {
     const failed = report.items.filter((x) => x.error).length
@@ -160,6 +177,7 @@ async function run(input, output, engine, control, digest) {
       const head = header(settings, source)
       render(engine, head)
       const [w, h] = head.subarray(12, 14)
+      if (w === undefined || h === undefined) throw Error('render')
       if (w * h > 12000000) throw Error('size')
       const pixels = source.type === 'svg' ? svgPixels(inspectSvg(data).normalized, w, h) : rgba(source, w, h)
       if (cancelled()) {
@@ -203,9 +221,11 @@ async function run(input, output, engine, control, digest) {
         'lpi',
         'empty',
       ]
+      const code = e && typeof e === 'object' && 'code' in e ? e.code : undefined
+      const message = e instanceof Error ? e.message : ''
       report.items.push({
         id,
-        error: e.code === 'EEXIST' ? 'exists' : known.includes(e.message) ? e.message : 'failed',
+        error: code === 'EEXIST' ? 'exists' : known.includes(message) ? message : 'failed',
       })
     }
     progress()
@@ -216,8 +236,10 @@ async function run(input, output, engine, control, digest) {
 
 const args = process.argv.slice(2)
 try {
-  if (args.length !== 5) throw Error('arguments')
-  process.exitCode = await run(...args)
+  const [input, output, engine, control, digest] = args
+  if (args.length !== 5 || !input || !output || !engine || !control || !digest)
+    throw Error('arguments')
+  process.exitCode = await run(input, output, engine, control, digest)
 } catch {
   process.exitCode = 3
 }

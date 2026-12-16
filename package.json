@@ -7,7 +7,9 @@
     "build": "vite build",
     "check": "svelte-check --tsconfig ./tsconfig.json && npm run typecheck",
     "test": "node --import tsx --test tests/*.test.ts && node --import tsx tests/editor.ts",
+    "test:batch": "node --import tsx mcp/batch/test.ts",
     "test:browser": "node --import tsx tests/browser.ts && node --import tsx tests/artwork.ts && node --import tsx tests/project.ts",
+    "test:mcp": "sh mcp/verify.sh",
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.node.json",
     "verify": "sh scripts/build.sh"
   },

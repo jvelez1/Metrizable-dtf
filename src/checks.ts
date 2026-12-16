@@ -11,7 +11,10 @@ export const messages = [
   'Check partial opacity and screened gaps with your supplier.',
   'This shape shifts tones at 0° and 90° with this frequency. Try 22°.',
 ]
-export function checks(d: DocumentState | undefined, s: Settings, r?: Outputs) {
+// Only the size and the ink counts of a result matter here, so a caller that has
+// just those, such as the headless runner, does not have to invent the rest.
+export type Counted = Pick<Outputs, 'w' | 'h' | 'visible' | 'partial'>
+export function checks(d: DocumentState | undefined, s: Settings, r?: Counted) {
   // With up to 6 samples per cell, aligned cells miss the requested tone by 5 to 24 points.
   const shape = s.shape && !['circle', 'stochastic'].includes(s.shape)
   return [

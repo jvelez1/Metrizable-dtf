@@ -39,8 +39,8 @@ La construcción requiere el [archivo de versiones de MCP](Cargo.lock) del repos
 
 El script copia a un directorio temporal solo el contexto de compilación, construye la imagen separada `localhost/romy-dtf-mcp:0.2.0` y lanza los tests. La aplicación puede estar cerrada. La prueba no inicia ni sustituye el editor.
 
-- `node mcp/test.mjs` prueba el protocolo, las respuestas, la salida limpia, el cierre y el reinicio.
-- `node mcp/clients.mjs` usa directorios temporales para los clientes. Codex descubre y ejecuta la herramienta mediante app-server. Claude Code comprueba conexión y descubrimiento mediante su canal de control. No se envían instrucciones a modelos ni se instala una configuración personal de MCP.
+- `node --import tsx mcp/test.ts` prueba el protocolo, las respuestas, la salida limpia, el cierre y el reinicio.
+- `node --import tsx mcp/clients.ts` usa directorios temporales para los clientes. Codex descubre y ejecuta la herramienta mediante app-server. Claude Code comprueba conexión y descubrimiento mediante su canal de control. No se envían instrucciones a modelos ni se instala una configuración personal de MCP.
 - Después, el script comprueba la respuesta del lanzador con una etiqueta inexistente y que no queden contenedores de la imagen de prueba. Usa una copia efímera del lanzador con esa etiqueta y mantiene `--pull=never`. No elimina imágenes ni detiene servicios. Evita ejecutar otra sesión de la misma prueba a la vez.
 - Para repetir solo las pruebas de protocolo y clientes sin reconstruir, ejecuta los dos comandos anteriores. Cada proceso usa la imagen local con la red deshabilitada, sin TTY, puertos, datos de proyectos ni secretos. La salida estándar queda reservada al protocolo. Los contenedores son efímeros. La imagen se conserva para repetir la prueba.
 - Para retirar solo la imagen de prueba cuando haya terminado, usa `podman --connection podman-machine-default rmi localhost/romy-dtf-mcp:0.2.0`. No es necesario borrar volúmenes o reiniciar la máquina.
@@ -54,8 +54,8 @@ La siguiente prueba sirve para diagnosticar el transporte independientemente de 
 ```sh
 cargo fetch --manifest-path mcp/Cargo.toml --locked
 cargo build --manifest-path mcp/Cargo.toml --offline --locked --release
-node mcp/test.mjs ./mcp/target/release/romy-dtf-mcp-probe
-node mcp/clients.mjs ./mcp/target/release/romy-dtf-mcp-probe
+node --import tsx mcp/test.ts ./mcp/target/release/romy-dtf-mcp-probe
+node --import tsx mcp/clients.ts ./mcp/target/release/romy-dtf-mcp-probe
 ```
 
 El [SDK oficial rmcp 3.15.0](https://github.com/modelcontextprotocol/rust-sdk/releases/tag/rmcp-v3.15.0) gestiona stdio, la negociación y el protocolo. Probamos los saludos 2025-11-25 y 2025-06-18. Se configura un límite de 64 KiB por línea y el SDK gestiona el análisis de JSON. El servidor solo anuncia herramientas y rechaza argumentos adicionales. La muestra de este apartado no se conecta al editor.
