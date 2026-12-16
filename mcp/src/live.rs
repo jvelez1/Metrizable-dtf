@@ -47,7 +47,7 @@ const TOOLS: Catalog = &[
     ("preflight_run","preflight","Inspect DTF reference warnings, including whether exact pixel checks are pending. The supplier is unverified."),
 ];
 
-const FIELDS: [&str; 15] = [
+const FIELDS: [&str; 25] = [
     "width",
     "ppi",
     "lpi",
@@ -63,8 +63,19 @@ const FIELDS: [&str; 15] = [
     "fine",
     "glow",
     "smooth",
+    "clean",
+    "shadows",
+    "highlights",
+    "detail",
+    "detailWidth",
+    "edge",
+    "dot",
+    "wear",
+    "wearSize",
+    "seed",
 ];
-const SHAPES: [&str; 7] = [
+// The custom shape needs an image, so it is not offered.
+const SHAPES: [&str; 8] = [
     "circle",
     "square",
     "diamond",
@@ -72,19 +83,38 @@ const SHAPES: [&str; 7] = [
     "ellipse",
     "lines",
     "crosshatch",
+    "stochastic",
 ];
+// Limits in mm. Sent in micrometres, like the width.
+fn millimetres(field: &str) -> Option<std::ops::RangeInclusive<f64>> {
+    Some(match field {
+        "width" => 1.0..=2000.0,
+        "detailWidth" | "dot" => 0.05..=2.0,
+        "wearSize" => 0.2..=20.0,
+        _ => return None,
+    })
+}
 fn changes_schema() -> Value {
     let mut fields = json!({
         "width":{"type":"number","minimum":1,"maximum":2000,"description":"Print width in mm. Keep aspect ratio."},
         "ppi":{"type":"integer","minimum":72,"maximum":1200},
         "lpi":{"type":"integer","minimum":1,"maximum":200},
         "angle":{"type":"integer","minimum":0,"maximum":180},
-        "reduction":{"type":"integer","minimum":0,"maximum":100},
+        "reduction":{"type":"integer","minimum":0,"maximum":100,"description":"Coverage reduction in %. Midtones when the tones are separate."},
         "tolerance":{"type":"integer","minimum":0,"maximum":100},
         "color":{"type":"string","pattern":"^#[0-9a-fA-F]{6}$"},
-        "shape":{"type":"string","enum":SHAPES}
+        "shape":{"type":"string","enum":SHAPES,"description":"Stochastic ignores lpi and angle and uses dot."},
+        "shadows":{"type":"integer","minimum":0,"maximum":100,"description":"Reduction in % of dark colors. Set shadows and highlights equal to reduction to use one value again."},
+        "highlights":{"type":"integer","minimum":0,"maximum":100,"description":"Reduction in % of light colors."},
+        "detail":{"type":"integer","minimum":0,"maximum":100,"description":"Strength in % of the fine-detail protection. Needs fine."},
+        "detailWidth":{"type":"number","minimum":0.05,"maximum":2,"description":"Widest protected stroke in mm."},
+        "edge":{"type":"integer","minimum":0,"maximum":100,"description":"Remove pixels below this opacity in %."},
+        "dot":{"type":"number","minimum":0.05,"maximum":2,"description":"Stochastic dot in mm."},
+        "wear":{"type":"integer","minimum":0,"maximum":100,"description":"Distressed look in %. Needs screen."},
+        "wearSize":{"type":"number","minimum":0.2,"maximum":20,"description":"Size of the worn patches in mm."},
+        "seed":{"type":"integer","minimum":0,"maximum":9999,"description":"Variation of the wear."}
     });
-    for name in &FIELDS[8..] {
+    for name in &FIELDS[8..16] {
         fields[*name] = json!({"type":"boolean"})
     }
     json!({"type":"object","properties":fields,"additionalProperties":false,"minProperties":1})
@@ -100,14 +130,12 @@ fn changes(v: &Value) -> Option<String> {
             out.push("-".to_owned());
             continue;
         };
+        if let Some(range) = millimetres(field) {
+            let mm = value.as_f64().filter(|mm| range.contains(mm))?;
+            out.push(((mm * 1000.).round() as u64).to_string());
+            continue;
+        }
         let num = match field {
-            "width" => {
-                let mm = value.as_f64()?;
-                if !(1.0..=2000.0).contains(&mm) {
-                    return None;
-                }
-                (mm * 1000.).round() as u64
-            }
             "color" => {
                 let s = value.as_str()?.strip_prefix('#')?;
                 if s.len() != 6 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -119,8 +147,10 @@ fn changes(v: &Value) -> Option<String> {
                 let s = value.as_str()?;
                 SHAPES.iter().position(|k| *k == s)? as u64
             }
-            "ppi" | "lpi" | "angle" | "tolerance" | "reduction" => value.as_u64()?,
-            _ => value.as_bool()? as u64,
+            "black" | "white" | "custom" | "screen" | "fine" | "glow" | "smooth" | "clean" => {
+                value.as_bool()? as u64
+            }
+            _ => value.as_u64()?,
         };
         out.push(num.to_string());
     }
@@ -343,8 +373,18 @@ mod tests {
         let encoded = payload("propose", args.as_object().unwrap()).unwrap();
         assert_eq!(
             encoded,
-            format!("{id} 2 9007199254740993\n25400 - - - - - - - 1 - - - - - -")
+            format!("{id} 2 9007199254740993\n25400 - - - - - - - 1 - - - - - - - - - - - - - - - -")
         );
+        args["changes"] = json!({"shape":"stochastic","clean":true,"shadows":60,"dot":0.3,"seed":9});
+        assert!(payload("propose", args.as_object().unwrap())
+            .unwrap()
+            .ends_with("\n- - - - - - - 7 - - - - - - - 1 60 - - - - 300 - - 9"));
+        for bad in [json!({"shape":"custom"}), json!({"dot":3}), json!({"clean":1}), json!({"wear":-1})] {
+            args["changes"] = bad;
+            assert!(payload("propose", args.as_object().unwrap()).is_none());
+        }
+        let schema = changes_schema();
+        assert!(FIELDS.iter().all(|f| schema["properties"][*f].is_object()));
         args["changes"]["script"] = json!("foo");
         assert!(payload("propose", args.as_object().unwrap()).is_none());
         assert!(batch.get_tool("document_state").is_none());

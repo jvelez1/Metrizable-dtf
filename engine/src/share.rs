@@ -85,7 +85,7 @@ const SHAPES: [&str; 9] = [
     "custom",
 ];
 // Name, limits and whether the value is in micrometres. Same order as the render command.
-const LATER: [(&str, u32, u32, bool); 9] = [
+pub const LATER: [(&str, u32, u32, bool); 9] = [
     ("shadows", 0, 100, false),
     ("highlights", 0, 100, false),
     ("detail", 0, 100, false),
@@ -617,7 +617,7 @@ mod tests {
     #[test]
     fn proposals_are_isolated() {
         let (mut b, now, a, c, base) = setup();
-        let body = format!("{base}\n280000 - - - - - - - - - - - - - -");
+        let body = format!("{base}\n280000 - - - - - - - - - - - - - - - - - - - - - - - -");
         let p = b.handle(false, &c, "propose", body.as_bytes(), 42, now);
         assert_eq!(p.0, 200);
         assert_eq!(
@@ -685,7 +685,7 @@ mod tests {
         let (mut b, now, a, c, base) = setup();
         let dir = std::env::temp_dir().join(random(16).unwrap());
         std::fs::create_dir(&dir).unwrap();
-        let req = format!("{base}\n280000 - - - - - - - - - - - - - -");
+        let req = format!("{base}\n280000 - - - - - - - - - - - - - - - - - - - - - - - -");
         assert_eq!(b.handle(false, &c, "undo", base.as_bytes(), 42, now).0, 409);
         assert_eq!(
             b.handle(false, &c, "propose", req.as_bytes(), 42, now).0,

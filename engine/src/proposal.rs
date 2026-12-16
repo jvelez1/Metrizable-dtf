@@ -1,4 +1,5 @@
 //! Numeric patches only. Text from an agent never reaches the operator UI.
+use super::share::LATER;
 use std::time::{Duration, Instant};
 
 pub struct Proposal {
@@ -29,7 +30,7 @@ impl Proposal {
 }
 
 // Micrometres, ppi, lpi, angle, flags, tolerance, RGB, reduction, shape and the later settings
-// in share.rs. A patch cannot change those yet, so a proposal always keeps them.
+// in share.rs.
 pub type Settings = [u32; 19];
 // Stochastic dots ignore the LPI and its limit.
 pub fn screened(s: &Settings) -> bool {
@@ -49,9 +50,9 @@ pub fn patch(current: Settings, fields: &str) -> Option<Settings> {
         (0, 100),
         (0, 100),
         (0, 0xffffff),
-        (0, 6),
+        (0, 7), // Not the custom shape, which needs an image.
     ];
-    if tokens.len() != 15 {
+    if tokens.len() != 25 {
         return None;
     }
     for (i, s) in tokens.iter().enumerate() {
@@ -62,12 +63,18 @@ pub fn patch(current: Settings, fields: &str) -> Option<Settings> {
         if *s != n.to_string() {
             return None;
         }
-        let (min, max) = limits.get(i).copied().unwrap_or((0, 1));
+        let (min, max) = match i {
+            0..8 => limits[i],
+            8..16 => (0, 1),
+            _ => (LATER[i - 16].1, LATER[i - 16].2),
+        };
         if !(min..=max).contains(&n) {
             return None;
         }
         if i < 8 {
             next[[0, 2, 3, 4, 8, 6, 7, 9][i]] = n
+        } else if i >= 16 {
+            next[i - 6] = n
         } else {
             let bit = 1 << (i - 8);
             next[5] = (next[5] & !bit) | (n * bit);
@@ -87,13 +94,22 @@ pub fn patch(current: Settings, fields: &str) -> Option<Settings> {
 #[test]
 fn proportional_patch() {
     let mut v = [254000, 127000, 300, 35, 22, 192, 18, 0, 0, 0, 60, 5, 80, 330, 12, 300, 45, 3500, 9];
-    let next = patch(v, "280000 - - - - - - - 1 - - 1 - - -").unwrap();
+    let next = patch(v, "280000 - - - - - - - 1 - - 1 - - - - - - - - - - - - -").unwrap();
     assert_eq!(next[..10], [280000, 140000, 300, 35, 22, 201, 18, 0, 0, 0]);
     assert_eq!(next[10..], v[10..]);
-    assert!(patch(v, "280000 - 200 - - - - - 1 - - 1 - - -").is_none());
+    assert!(patch(v, "280000 - 200 - - - - - 1 - - 1 - - - - - - - - - - - - -").is_none());
     assert!(patch(v, "../path").is_none());
-    let low = "- 72 - - - - - - - - - 1 - - -";
+    let low = "- 72 - - - - - - - - - 1 - - - - - - - - - - - - -";
     assert!(patch(v, low).is_none());
     v[9] = romy_dtf::STOCHASTIC;
     assert!(patch(v, low).is_some());
+    let all = "- - - - - - - 5 - - - - - - - 0 10 90 70 500 20 1000 30 5000 4";
+    let next = patch(v, all).unwrap();
+    assert_eq!((next[5], next[9]), (64, 5));
+    assert_eq!(next[10..], [10, 90, 70, 500, 20, 1000, 30, 5000, 4]);
+    for (at, bad) in [(7, "8"), (15, "2"), (16, "101"), (19, "49"), (23, "20001"), (24, "10000")] {
+        let mut tokens = ["-"; 25];
+        tokens[at] = bad;
+        assert!(patch(v, &tokens.join(" ")).is_none(), "{at}");
+    }
 }

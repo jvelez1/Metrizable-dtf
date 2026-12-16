@@ -109,7 +109,7 @@ export async function exercise({ w, host, button, click, files, until }) {
   const first = await op('state')
   assert.equal(first.settings.width, 280)
   const base = target(first)
-  const proposal = await op('propose', base + '\n25400 - - - - - - - 1 - - - - - -')
+  const proposal = await op('propose', base + '\n25400 - - - - - - 7 1 - - - - - - 1 60 5 - - - 400 30 - 7')
   await until(() => button('MCP · 1'))
   click('MCP · 1')
   assert(!button('Apply and save'))
@@ -123,6 +123,8 @@ export async function exercise({ w, host, button, click, files, until }) {
   const after = await op('state')
   assert.equal(after.revision, '1001')
   assert.equal(after.settings.width, 25.4)
+  const { shape, clean, shadows, highlights, dot, wear, seed } = after.settings
+  assert.deepEqual([shape, clean, shadows, highlights, dot, wear, seed], ['stochastic', true, 60, 5, 0.4, 30, 7])
   assert.equal((await op('measure', target(after))).widthPx, 300)
   const exp = await op('export', target(after))
   await until(() => button('MCP · 1'))
