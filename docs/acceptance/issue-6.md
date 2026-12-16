@@ -65,9 +65,9 @@ The original persistence changes kept the service requests and stored file forma
 
 ```sh
 npm run verify
-node tests/persistence.mjs
+node --import tsx tests/persistence.ts
 # Same steps in disposable containers on port 8080
-PODMAN_IMAGE=localhost/romy-dtf:0.1.0 node tests/persistence.mjs
+PODMAN_IMAGE=localhost/romy-dtf:0.1.0 node --import tsx tests/persistence.ts
 ```
 
 It needs `cargo` and Playwright Chromium. `ONLY=tabs,restart` limits the steps. The container mode never uses the `romy-dtf` container, its volume or its key. It removes only what it created.

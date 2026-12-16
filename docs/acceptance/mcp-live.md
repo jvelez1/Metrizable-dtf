@@ -30,7 +30,7 @@ Pruebas con síntesis de respuesta perdida, revisión ajena, intento de confirma
 
 `export_create` pide aprobación independiente para la revisión actual. Confirmar escala inferida en el editor antes. El editor enseña medidas y advertencias, usa el mismo worker y el render nativo del botón manual, comprueba la revisión otra vez y pide la descarga al navegador. `request_status` puede mostrar requested, rendering, generated, cancelled, failed, declined o expired. «generated» no confirma la descarga en disco. No se entrega archivo, ruta ni nombre a MCP. La última solicitud ya generada para la misma revisión devuelve su recibo. Cada solicitud nueva requiere otro clic.
 
-Tras `npm run verify`, ejecutar `node tests/editor.mjs --share`. La prueba acciona el editor empaquetado con DOM simulado y conecta sus peticiones HTTP al enrutador Rust mediante tuberías, sin abrir puertos. Verifica autorización, cambio del ejemplo a 25,4 mm con eliminación de negro, aplicación, revisión, exportación de 300 px de ancho, igualdad byte a byte con la descarga manual y revocación. Esta prueba pasó aquí y no cubre el transporte rmcp, el comportamiento de descarga del navegador ni el cliente real.
+Tras `npm run verify`, ejecutar `node --import tsx tests/editor.ts --share`. La prueba acciona el editor empaquetado con DOM simulado y conecta sus peticiones HTTP al enrutador Rust mediante tuberías, sin abrir puertos. Verifica autorización, cambio del ejemplo a 25,4 mm con eliminación de negro, aplicación, revisión, exportación de 300 px de ancho, igualdad byte a byte con la descarga manual y revocación. Esta prueba pasó aquí y no cubre el transporte rmcp, el comportamiento de descarga del navegador ni el cliente real.
 
 ## 07 · Lotes independientes
 

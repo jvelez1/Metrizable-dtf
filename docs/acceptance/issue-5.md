@@ -19,15 +19,15 @@ The launcher itself was not part of this run. Issue #4 covers it. Later changes 
 
 ```sh
 npm run verify
-node --import tsx tests/backend.mjs
+node --import tsx tests/backend.ts
 ```
 
-[tests/backend.mjs](../../tests/backend.mjs) starts the service's socket loop on a free loopback port, with a random key and a temporary data folder. It does not use Podman or port 3847. Only the container run covers the start-up code in `main()`, which reads the secret and opens port 8080.
+[tests/backend.ts](../../tests/backend.ts) starts the service's socket loop on a free loopback port, with a random key and a temporary data folder. It does not use Podman or port 3847. Only the container run covers the start-up code in `main()`, which reads the secret and opens port 8080.
 
 For a container, use an **isolated, empty volume**. The script saves test projects, and stops if the container already holds one. Set `ROMY_DTF_PORT` if the published port is not 3847.
 
 ```sh
-ROMY_DTF_KEY_FILE=path/to/key ROMY_DTF_PORT=38475 node --import tsx tests/backend.mjs
+ROMY_DTF_KEY_FILE=path/to/key ROMY_DTF_PORT=38475 node --import tsx tests/backend.ts
 podman --connection podman-machine-default logs CONTAINER
 ```
 

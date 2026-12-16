@@ -1,5 +1,5 @@
 // Issue #5 acceptance: authorization of the local service, and native export against file-mode WASM.
-// Run after `npm run verify` with: node --import tsx tests/backend.mjs
+// Run after `npm run verify` with: node --import tsx tests/backend.ts
 // By default it starts the service's own socket loop from engine/src/main.rs on a free loopback port.
 // For the real container set ROMY_DTF_KEY_FILE to its launch key file, and ROMY_DTF_PORT if it is not 3847.
 // The script saves projects, so it refuses a container that already holds one. Use an isolated volume.
@@ -15,18 +15,27 @@ import { setTimeout as wait } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 import assert from 'node:assert/strict'
 import { PNG } from 'pngjs'
-import { pack } from '../src/files.ts'
-import { base, header, headerBytes, patternBytes, patternText, rust, shapes } from '../src/model.ts'
+import type { ChildProcessWithoutNullStreams } from 'node:child_process'
+import type { OutgoingHttpHeaders, IncomingHttpHeaders } from 'node:http'
+import type { Browser } from 'playwright'
+import { pack } from '../src/files'
+import { base, header, headerBytes, patternBytes, patternText, rust, shapes } from '../src/model'
+import type { Settings } from '../src/model'
 import { insertChunk } from './png-fixture.mjs'
+import { loadEngine, sourceOf } from './support'
 
-const pass = (text) => console.log('PASS', text)
+type CallOptions = { headers?: OutgoingHttpHeaders; body?: string | Uint8Array }
+type Reply = { status: number; headers: IncomingHttpHeaders; body: Buffer }
+type Refusal = [status: number, method: string, path: string, options?: CallOptions]
+
+const pass = (text: string) => console.log('PASS', text)
 const container = process.env.ROMY_DTF_KEY_FILE
 const dir = mkdtempSync(join(tmpdir(), 'romy-dtf-backend-'))
 const key = container ? readFileSync(container, 'utf8').trim() : randomBytes(32).toString('hex')
 // Everything the service or the browser writes. Searched for the key at the end.
-const written = []
-let server,
-  browser,
+const written: (Buffer | string)[] = []
+let server: ChildProcessWithoutNullStreams | undefined,
+  browser: Browser | undefined,
   port = Number(process.env.ROMY_DTF_PORT ?? 3847)
 if (!container) {
   writeFileSync(join(dir, 'key'), key, { mode: 0o600 })
@@ -38,39 +47,42 @@ if (!container) {
       env: { ...process.env, ROMY_DTF_TEST_KEY: join(dir, 'key'), ROMY_DTF_TEST_DATA: dir },
     },
   )
-  server.stderr.on('data', (b) => written.push(b))
-  port = await new Promise((done, fail) => {
-    server.stdout.on('data', (b) => {
+  const started = server
+  started.stderr.on('data', (b: Buffer) => written.push(b))
+  port = await new Promise<number>((done, fail) => {
+    started.stdout.on('data', (b: Buffer) => {
       written.push(b)
-      const found = /listening (\d+)/.exec(b)
-      if (found) done(Number(found[1]))
+      const found = /listening (\d+)/.exec(String(b))
+      if (found?.[1]) done(Number(found[1]))
     })
-    server.on('error', fail)
-    server.on('exit', () => fail(Error(written.join(''))))
+    started.on('error', fail)
+    started.on('exit', () => fail(Error(written.join(''))))
   })
 }
 const host = '127.0.0.1:3847',
   bearer = { Authorization: 'Bearer ' + key }
-function call(method, path, { headers = bearer, body } = {}) {
-  return new Promise((done, fail) => {
+function call(method: string, path: string, { headers = bearer, body }: CallOptions = {}): Promise<Reply> {
+  return new Promise<Reply>((done, fail) => {
     const r = http.request({ port, host: '127.0.0.1', method, path, agent: false, headers: { Host: host, ...headers } })
     r.on('error', fail)
     r.on('response', async (res) => {
-      const parts = []
+      const parts: Buffer[] = []
       for await (const part of res) parts.push(part)
-      done({ status: res.statusCode, headers: res.headers, body: Buffer.concat(parts) })
+      done({ status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(parts) })
     })
     r.end(body)
   })
 }
 // Bytes no HTTP client would send. Resolves with the status, or null without a reply.
-function raw(text, body = '') {
-  return new Promise((done) => {
+function raw(text: string | Uint8Array, body: string | Uint8Array = ''): Promise<number | null> {
+  return new Promise<number | null>((done) => {
     const socket = net.connect(port, '127.0.0.1'),
-      parts = []
-    socket.on('data', (b) => parts.push(b))
+      parts: Buffer[] = []
+    socket.on('data', (b: Buffer) => parts.push(b))
     socket.on('error', () => {})
-    socket.on('close', () => done(Number(/^HTTP\/1\.1 (\d+)/.exec(Buffer.concat(parts))?.[1]) || null))
+    socket.on('close', () =>
+      done(Number(/^HTTP\/1\.1 (\d+)/.exec(Buffer.concat(parts).toString())?.[1]) || null),
+    )
     socket.write(text)
     socket.write(body)
   })
@@ -88,15 +100,17 @@ const recovers = async () => {
     await wait(50)
   }
 }
-const raster = (width, height, color) => {
+const raster = (width: number, height: number, color: (x: number, y: number) => ArrayLike<number>) => {
   const p = new PNG({ width, height })
   for (let y = 0; y < height; y++)
     for (let x = 0; x < width; x++) p.data.set(color(x, y), (y * width + x) * 4)
   return PNG.sync.write(p)
 }
-const project = async (name, bytes, settings) =>
+const project = async (name: string, bytes: string | Uint8Array, settings: Partial<Settings>) =>
   Buffer.from(
-    await (await pack({ source: { name, bytes: Buffer.from(bytes) }, snapshots: [{ ...base, ...settings }], cursor: 0 })).arrayBuffer(),
+    await (
+      await pack({ source: sourceOf(name, bytes), snapshots: [{ ...base, ...settings }], cursor: 0 })
+    ).arrayBuffer(),
   )
 
 try {
@@ -114,7 +128,7 @@ try {
   const save = '/api/current/' + kept.revision
   const wrong = { Authorization: 'Bearer ' + '0'.repeat(64) }
   const large = Buffer.alloc(36 * 1024 * 1024 + 1)
-  for (const [status, method, path, options] of [
+  const refusals: Refusal[] = [
     [401, 'GET', '/api/current', { headers: {} }],
     [401, 'GET', '/api/current', { headers: wrong }],
     [401, 'GET', '/api/current?key=' + (container ? 'test-only' : key), { headers: {} }],
@@ -136,7 +150,8 @@ try {
     [422, 'POST', save],
     [404, 'DELETE', '/api/current'],
     [404, 'GET', '/api/current/../../etc/passwd'],
-  ]) {
+  ]
+  for (const [status, method, path, options] of refusals) {
     const label = `${status} ${method} ${path.split('?')[0]}`
     const reply = await call(method, path, options)
     assert.equal(reply.status, status, label)
@@ -146,7 +161,7 @@ try {
     assert.equal(Buffer.compare((await current()).body, kept.body), 0, label)
   }
   const lines = `Host: ${host}\r\nAuthorization: Bearer ${key}\r\n`
-  for (const [label, text] of [
+  const malformed: [label: string, text: string | Uint8Array][] = [
     ['no request line', '\r\n'],
     ['HTTP/1.0', `POST ${save} HTTP/1.0\r\n${lines}Content-Length: ${first.length}\r\n\r\n`],
     ['bare line feeds', `POST ${save} HTTP/1.1\n${lines.replaceAll('\r', '')}\n`],
@@ -156,7 +171,8 @@ try {
     ['chunked', `POST ${save} HTTP/1.1\r\n${lines}Transfer-Encoding: chunked\r\n\r\n`],
     ['long header', `POST ${save} HTTP/1.1\r\n${lines}X: ${'a'.repeat(9000)}\r\n\r\n`],
     ['not UTF-8', Buffer.concat([Buffer.from(`POST ${save} HTTP/1.1\r\n${lines}X: `), Buffer.from([0xff, 13, 10, 13, 10])])],
-  ]) {
+  ]
+  for (const [label, text] of malformed) {
     // A malformed sender may lose the reply, because its body is not read.
     assert([400, null].includes(await raw(text, first)), label)
     assert.equal(Buffer.compare((await current()).body, kept.body), 0, label)
@@ -207,8 +223,8 @@ try {
   pass('interrupted saves change nothing · a fifth connection gets 503 and the service recovers')
 
   // 3. The native command against the same command in WASM, reply header included.
-  const engine = (await WebAssembly.instantiate(readFileSync('src/engine.wasm'))).instance.exports
-  const native = async (head, rgba = Buffer.alloc(0)) =>
+  const engine = await loadEngine()
+  const native = async (head: Uint32Array, rgba: Uint8Array = Buffer.alloc(0)) =>
     call('POST', '/api/render', { body: Buffer.concat([Buffer.from(head.buffer), rgba]) })
   const w = 160,
     h = 120,
@@ -217,17 +233,17 @@ try {
   for (let i = 0; i < w * h; i++)
     art.set([(i * 7) % 256, (i >> 3) % 256, i % 5 ? (i * 13) % 256 : 0, i % 3 ? (i * 31) % 256 : 255], i * 4)
   for (let i = 0; i < w * 20; i++) art.set(i % w < 80 ? [0, 0, 0, 255] : [255, 255, 255, 255 - (i % 80)], i * 4)
-  const source = { width: w, height: h },
+  const source = sourceOf('fixture.png', '', w, h),
     width = (w * 25.4) / 300
-  let commands = 0,
-    variant = []
+  let commands = 0
+  const variant: (Partial<Settings> & { pixels: number; most: number })[] = []
   // A ring with soft edges.
   const pattern = patternText(
     Uint8Array.from({ length: 4096 }, (_, i) =>
       Math.min(255, Math.abs(Math.hypot((i % 64) - 30, (i >> 6) - 34) - 18) * 30),
     ),
   )
-  const compare = async (settings) => {
+  const compare = async (settings: Partial<Settings>) => {
     const custom = settings.shape === 'custom',
       tile = custom ? patternBytes(pattern) : new Uint8Array(0),
       head = header({ ...base, width, ...settings, ...(custom && { pattern: '00000000' }) }, source, w, h),
@@ -262,7 +278,7 @@ try {
           await compare({ screen: true, reduction: 24, shape, angle, lpi, smooth })
   const tones = { shadows: 70, highlights: 5 },
     wear = { wear: 60, wearSize: 1.5, seed: 77 }
-  for (const shape of ['circle', 'lines', 'stochastic', 'custom'])
+  for (const shape of ['circle', 'lines', 'stochastic', 'custom'] as const)
     for (const ppi of [300, 221])
       for (const more of [tones, wear, { dot: 0.4 }, { edge: 35, clean: true }, { fine: true, detail: 40, detailWidth: 0.6 }, { ...tones, ...wear, clean: true, edge: 5, fine: true, glow: true, black: true }]) // prettier-ignore
         for (const smooth of [true, false])
@@ -276,7 +292,7 @@ try {
   assert.equal(variant.length, 0, 'native and WASM differ. Record the fixture before accepting it.')
   pass(`${commands} render commands match WASM on every byte, every angle from 0 to 180 degrees included`)
 
-  for (const [label, edit, cut = 0] of [
+  const invalid: [label: string, edit: (d: Uint32Array) => void, cut?: number][] = [
     ['version', (d) => (d[0] = 1)],
     ['angle', (d) => (d[5] = 181)],
     ['flags', (d) => (d[6] = 256)],
@@ -297,7 +313,8 @@ try {
     ['raster above output', (d) => ((d[1] = 1000), (d[2] = 1000))],
     ['missing pixel', () => {}, 4],
     ['missing byte', () => {}, 1],
-  ]) {
+  ]
+  for (const [label, edit, cut = 0] of invalid) {
     const head = header({ ...base, width }, source, w, h)
     edit(head)
     assert.equal((await native(head, Buffer.from(art).subarray(0, art.length - cut))).status, 422, label)
@@ -313,12 +330,13 @@ try {
     // Keeps the published name and port in Host and Origin. The fixed port stays free.
     args: [`--host-resolver-rules=MAP localhost:3847 127.0.0.1:${port}`],
   })
-  const problems = []
-  const tab = async (url, { fails = false } = {}) => {
-    const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true })
+  const problems: string[] = []
+  const chromium_ = browser
+  const tab = async (url: string, { fails = false } = {}) => {
+    const context = await chromium_.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true })
     context.setDefaultTimeout(30000)
     const page = await context.newPage()
-    const log = { renders: [], downloads: 0 }
+    const log: { renders: number[]; downloads: number } = { renders: [], downloads: 0 }
     page.on('pageerror', (e) => problems.push(e.message))
     page.on('console', (m) => {
       written.push(m.text())
@@ -333,7 +351,7 @@ try {
     page.on('dialog', (d) => d.accept())
     // Playwright includes the navigation URL in errors, including the private fragment.
     await page.goto(url).catch(() => { throw Error('Could not open the editor') })
-    const button = (name) => page.getByRole('button', { name, exact: true })
+    const button = (name: string) => page.getByRole('button', { name, exact: true })
     const ready = async () => {
       await page.waitForTimeout(30)
       await page.waitForFunction(
@@ -341,24 +359,28 @@ try {
       )
     }
     const name = () => page.locator('.filename strong').textContent()
-    const value = (label) => page.getByLabel(label, { exact: true }).inputValue()
-    const toast = (text) => page.locator('.toast', { hasText: text }).waitFor()
-    const choose = (file, buffer) =>
+    const value = (label: string) => page.getByLabel(label, { exact: true }).inputValue()
+    const toast = (text: string) => page.locator('.toast', { hasText: text }).waitFor()
+    const choose = (file: string, buffer: string | Uint8Array) =>
       page
         .locator('input[accept=".mdtf,.svg,.png"]')
         .setInputFiles({ name: file, mimeType: 'application/octet-stream', buffer: Buffer.from(buffer) })
-    const open = async (title, buffer) => {
+    const open = async (title: string, buffer: Uint8Array) => {
       await choose('project.mdtf', buffer)
       await page.waitForFunction(
         (t) =>
-          document.querySelector('dialog[open]') || document.querySelector('.filename strong').textContent === t,
+          !!document.querySelector('dialog[open]') ||
+          document.querySelector('.filename strong')?.textContent === t,
         title,
       )
       if (await page.locator('dialog[open]').isVisible()) await button('Replace').click()
-      await page.waitForFunction((t) => document.querySelector('.filename strong').textContent === t, title)
+      await page.waitForFunction(
+        (t) => document.querySelector('.filename strong')?.textContent === t,
+        title,
+      )
       await ready()
     }
-    const set = async (label, v) => {
+    const set = async (label: string, v: string | number) => {
       await page.getByLabel(label, { exact: true }).fill(String(v))
       await page.getByLabel(label, { exact: true }).press('Enter')
       await ready()
@@ -392,7 +414,9 @@ try {
   assert.equal(edited.revision, kept.revision + 1n)
   const n = edited.project.readUInt32BE(6)
   assert.deepEqual(
-    JSON.parse(edited.project.subarray(10, 10 + n)).snapshots.map((s) => s.width),
+    (JSON.parse(edited.project.subarray(10, 10 + n).toString()) as { snapshots: Settings[] }).snapshots.map(
+      (s) => s.width,
+    ),
     [20, 21.5],
   )
   assert.equal(edited.project.subarray(10 + n, -32).toString(), square)
@@ -449,22 +473,24 @@ try {
       await hosted.open(title, file)
       await offline.open(title, file)
       const before = hosted.log.renders.length
-      const files = [await hosted.output(), await offline.output()]
+      const files: [Buffer, Buffer] = [await hosted.output(), await offline.output()]
       assert.deepEqual(hosted.log.renders.slice(before), [200], title)
-      const { width, ppi = 300 } = settings
-      const side = (mm) => Math.round((mm * ppi) / 25.4),
+      const { width, ppi = 300 } = settings as Partial<Settings>
+      const side = (mm: number) => Math.round((mm * ppi) / 25.4),
         ppm = Math.round(ppi / 0.0254)
-      const [a, b] = files.map((data) => {
+      const [a, b] = files.map((data: Buffer) => {
         const image = PNG.sync.read(data, { checkCRC: true })
+        assert(width !== undefined, title + ' needs a width')
         assert.deepEqual([image.width, image.height], [side(width), side(width / 2)], title)
         const at = data.indexOf('pHYs')
         assert.deepEqual([data.readUInt32BE(at + 4), data.readUInt32BE(at + 8), data[at + 12]], [ppm, ppm, 1], title)
-        const corner = (x, y) => {
+        const corner = (x: number, y: number) => {
           const i = (Math.floor(y * (image.height - 1)) * image.width + Math.floor(x * (image.width - 1))) * 4
           return [...image.data.subarray(i, i + 3)]
         }
         // Color is kept under screening, so it shows a mirrored or rotated file in every case.
-        for (const [x, y, color] of [[0.02, 0.04, [255, 0, 0]], [0.98, 0.04, [0, 255, 0]], [0.02, 0.96, [0, 0, 255]]]) // prettier-ignore
+        const corners: [x: number, y: number, color: number[]][] = [[0.02, 0.04, [255, 0, 0]], [0.98, 0.04, [0, 255, 0]], [0.02, 0.96, [0, 0, 255]]] // prettier-ignore
+        for (const [x, y, color] of corners)
           assert(corner(x, y).every((v, c) => Math.abs(v - color[c]) < 3), `${title} ${corner(x, y)}`)
         let ink = 0
         for (let i = 3; i < image.data.length; i += 4) ink += image.data[i]
@@ -473,6 +499,7 @@ try {
       let pixels = 0,
         alpha = 0,
         most = 0
+      assert(a && b, title)
       for (let i = 0; i < a.data.length; i += 4) {
         const d = Math.max(...[0, 1, 2, 3].map((c) => Math.abs(a.data[i + c] - b.data[i + c])))
         pixels += +(d > 0)
@@ -480,7 +507,7 @@ try {
         most = Math.max(most, d)
       }
       assert(a.ink > 5 && a.ink < 95, title)
-      report.push({ title, size: `${a.width}x${a.height}`, ppm, native: a.ink.toFixed(3), wasm: b.ink.toFixed(3), pixels, alpha, most, 'same file': !Buffer.compare(...files) }) // prettier-ignore
+      report.push({ title, size: `${a.width}x${a.height}`, ppm, native: a.ink.toFixed(3), wasm: b.ink.toFixed(3), pixels, alpha, most, 'same file': !Buffer.compare(files[0], files[1]) }) // prettier-ignore
     }
   console.table(report)
   assert.equal(offline.log.renders.length, 0)
@@ -531,12 +558,13 @@ try {
   broken[broken.indexOf('IDAT') + 20] ^= 255
   const damaged = Buffer.from(blank)
   damaged[damaged.length - 40] ^= 1
-  for (const [file, data, text] of [
+  const rejected: [file: string, data: string | Uint8Array, text: string][] = [
     ['script.svg', '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><script/></svg>', 'External references'],
     ['cut.svg', artwork.slice(0, 300), 'Invalid SVG.'],
     ['broken.png', broken, 'Unable to read this PNG.'],
     ['damaged.mdtf', damaged, 'Project checksum failed.'],
-  ]) {
+  ]
+  for (const [file, data, text] of rejected) {
     await hosted.choose(file, data)
     await hosted.toast(text)
     await hosted.button('Dismiss').click()

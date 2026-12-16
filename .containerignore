@@ -5,6 +5,8 @@
 !package.json
 !package-lock.json
 !tsconfig.json
+!tsconfig.base.json
+!tsconfig.node.json
 !vite.config.ts
 !THIRD_PARTY.md
 !index.html
@@ -14,7 +16,11 @@
 !src/*.svg
 !src/*.ts
 !src/*.css
-!tests/*.mjs
+!tests/*.mts
 !tests/*.ts
+!mcp/*.ts
+!mcp/batch/*.ts
+!mcp/batch/*.mts
+!scripts/*.ts
 src/engine.wasm
 **/.DS_Store
