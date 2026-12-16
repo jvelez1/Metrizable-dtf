@@ -93,10 +93,13 @@ export function usedPatterns(doc: DocumentState) {
   return used.length ? Object.fromEntries(used) : undefined
 }
 export function addPattern(doc: DocumentState, text: string): [DocumentState, string] {
-  const key = patternKey(text),
-    patterns = { ...usedPatterns(doc), [key]: text }
-  if (Object.keys(patterns).length > 8) throw Error('patterns')
-  return [{ ...doc, patterns }, key]
+  const key = patternKey(text)
+  // Count what remains after the next edit, which drops the undone steps and, in a full history,
+  // the oldest one. Their patterns stay until then, because the edit may change nothing.
+  const snapshots = doc.snapshots.slice(0, doc.cursor + 1).slice(-99)
+  const kept = new Set(Object.keys(usedPatterns({ ...doc, snapshots }) ?? {})).add(key)
+  if (kept.size > 8) throw Error('patterns')
+  return [{ ...doc, patterns: { ...usedPatterns(doc), [key]: text } }, key]
 }
 // The history drops old steps, so the imported width comes from the source.
 export const importWidth = (source: Source) =>

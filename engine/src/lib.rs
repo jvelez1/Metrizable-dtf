@@ -74,6 +74,10 @@ fn diamond_rank(d: f64, stretch: f64) -> f64 {
     (2. * (d * d - tips) / stretch).clamp(0., 1.)
 }
 pub const STOCHASTIC: u32 = 7;
+/// Stochastic dots take whole output pixels, never below the requested micrometres.
+pub fn dot_pixels(um: u32, ppi: u32) -> u32 {
+    (um * ppi).div_ceil(25400)
+}
 const CUSTOM: u32 = 8;
 const SHAPES: u32 = 9;
 /// Fraction of the cell that fills before this position, from -0.5 to 0.5 on each axis.
@@ -303,8 +307,7 @@ pub fn execute(bytes: &mut [u8]) -> Result<(), u32> {
     let (shadows, midtones, highlights) = (field(20) as f32, field(9) as f32, field(21) as f32);
     let (strength, faint, worn) = (percent(22), percent(24), percent(26));
     let (detail, patch, seed) = (field(23) as f64 / 1000., field(27) as f64 / 1000., field(28));
-    // Whole output pixels, never below the requested dot.
-    let dot = (field(25) * ppi).div_ceil(25400);
+    let dot = dot_pixels(field(25), ppi);
     let pattern = if shape == CUSTOM { PATTERN } else { 0 };
     let (w, h) = (field(10), field(11));
     for (i, v) in [target.width, target.height, target.ppm].iter().enumerate() {
@@ -417,6 +420,7 @@ pub fn execute(bytes: &mut [u8]) -> Result<(), u32> {
         }
         let (x, y) = (i % w, i / w);
         let (mut c, protected) = coverage(data, i);
+        let own = c;
         let out = if !has(SCREEN) || c <= 0. || c >= 1. {
             c
         } else if shape == STOCHASTIC {
@@ -435,8 +439,9 @@ pub fn execute(bytes: &mut [u8]) -> Result<(), u32> {
                         c = other
                     }
                 }
+                // Protection keeps the opacity of this pixel, not the one at the center.
                 let ink = (c > scatter(at(x) as usize, at(y) as usize)) as u8 as f32;
-                ink + (c - ink) * protected
+                ink + (own - ink) * protected
             }
         } else if pitch >= 2. {
             // Pixel centers plus a fixed phase. Without it, whole-pixel cells at 0 or 90
@@ -833,6 +838,27 @@ mod tests {
         assert_eq!(run(FINE, 80, &src, 5)[4 * 12 + 3], 255);
         assert_eq!(run(0, 80, &src, 5)[4 * 12 + 3], 51);
         assert_eq!(run(GLOW | SCREEN | SMOOTH, 50, &[255, 0, 55, 80], 1)[3], 80);
+    }
+    #[test]
+    fn stochastic_dots_keep_a_protected_glow() {
+        // A solid colored core, where dot centers land, and a glow that fades out around it.
+        let w = 40;
+        let px: Vec<u8> = (0..w * w)
+            .flat_map(|i| {
+                let d = ((i % w) as f64 - 20.).hypot((i / w) as f64 - 20.);
+                [255, 0, 55, (255. * (1. - (d - 6.) / 12.)).clamp(0., 255.) as u8]
+            })
+            .collect();
+        let out = extra(STOCHASTIC, SCREEN | GLOW, 0, &px, w, &[(25, 500)]);
+        let mut faint = 0;
+        for (a, b) in px.chunks(4).zip(out.chunks(4)) {
+            // Below half opacity the protection is complete.
+            if (1..=127).contains(&a[3]) {
+                assert!(a[3].abs_diff(b[3]) <= 1, "{} became {}", a[3], b[3]);
+                faint += 1
+            }
+        }
+        assert!(faint > 300);
     }
     #[test]
     fn malformed() {

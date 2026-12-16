@@ -12,6 +12,7 @@ import {
   added,
   addPattern,
   patternText,
+  usedPatterns,
   base,
   check,
   rust,
@@ -145,6 +146,18 @@ test('a pattern is stored once, follows undo and is checked on opening', async (
   }
   assert.throws(() => addPattern(full, tile(9)), /patterns/)
   assert.equal(addPattern(full, tile(3))[1], full.snapshots[6].pattern)
+  // A new edit drops the undone steps, so their patterns do not count. Until then they stay.
+  const undone = { ...full, cursor: full.cursor - 1 }
+  const [room, ninth] = addPattern(undone, tile(9))
+  assert(room.patterns![full.snapshots.at(-1)!.pattern!])
+  const edit = advance(room, { ...base, shape: 'custom', pattern: ninth })
+  assert.equal(Object.keys(usedPatterns(edit)!).length, 8)
+  // The same for the oldest step of a full history.
+  let old = advance(doc, { ...base, shape: 'custom', pattern: key })
+  old = { ...full, snapshots: [old.snapshots[1], ...Array(92).fill(base), ...full.snapshots.slice(-7)], cursor: 99 }
+  assert.equal(old.snapshots.length, 100)
+  assert.equal(Object.keys(usedPatterns(old)!).length, 8)
+  addPattern(old, tile(9))
   // The largest allowed content still opens.
   while (full.snapshots.length < 100)
     full = advance(full, {
@@ -173,6 +186,11 @@ test('recipes keep the print size, carry their pattern and reject foreign data',
     '[1]',
     '[null]',
     JSON.stringify([{ ...own, name: ' ' }]),
+    // Incomplete recipes would replace a good one with defaults.
+    JSON.stringify([{ name: 'a' }]),
+    JSON.stringify([{ name: 'a', settings: {} }]),
+    JSON.stringify([{ name: 'a', settings: null }]),
+    JSON.stringify([{ name: 'a', settings: { screen: true, lpi: 30 } }]),
     JSON.stringify([{ ...own, pattern: undefined }]),
     JSON.stringify([{ name: 'a', settings: { lpi: 999 } }]),
     JSON.stringify([{ name: 'a', settings: { other: 1 } }]),

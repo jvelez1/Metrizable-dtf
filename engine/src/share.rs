@@ -217,8 +217,10 @@ impl Snapshot {
                 flags & 128 != 0
             ),
             "measure" if screen && shape == romy_dtf::STOCHASTIC => {
-                let dot = self.settings[15] as f64 / 1000.;
-                format!(r#"{size},"dotMm":{dot},"shape":"{pattern}""#)
+                // The printed size. The settings in document_state hold the requested one.
+                let dot = romy_dtf::dot_pixels(self.settings[15], ppi);
+                let mm = (dot as f64 * 254_000. / ppi as f64).round() / 10_000.;
+                format!(r#"{size},"dotPx":{dot},"dotMm":{mm},"shape":"{pattern}""#)
             }
             "measure" if screen => {
                 format!(r#"{size},"lpi":{lpi},"angle":{angle},"shape":"{pattern}""#)
@@ -764,7 +766,9 @@ mod tests {
         assert!(state.contains(r#""clean":true,"shadows":60,"highlights":5,"detail":80,"detailWidth":0.33,"edge":12,"dot":0.3,"wear":45,"wearSize":3.5,"seed":9}"#));
         let id = &state[15..47];
         let (_, size) = call(false, "measure", &format!("{id} 2 42"));
-        assert!(size.contains(r#""widthPx":720"#) && size.contains(r#""dotMm":0.3"#));
+        assert!(size.contains(r#""widthPx":720"#));
+        // 0.3 mm takes a whole pixel of 72 ppi.
+        assert!(size.contains(r#""dotPx":1,"dotMm":0.3528,"#), "{size}");
         assert!(!size.contains("lpi"));
         // The same sequence cannot change them, and every limit is enforced.
         assert_eq!(call(true, "sync", &next.replace(" 45 ", " 46 ")).0, 409);

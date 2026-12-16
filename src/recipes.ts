@@ -56,6 +56,9 @@ export function parse(text: string): Recipe[] {
     if (!Array.isArray(list) || list.length > 100) throw Error()
     return list.map(({ name, settings, pattern }) => {
       if (typeof name !== 'string' || !name.trim() || name.length > 40) throw Error()
+      const { width, ppi, ...needed } = base
+      // Missing settings would become defaults, and could replace a good recipe of the same name.
+      if (!Object.keys(needed).every((k) => Object.hasOwn(settings, k))) throw Error()
       const clean = capture(name, applied({ name, settings }, base))
       if (!clean.settings.pattern) return clean
       patternBytes(pattern)
