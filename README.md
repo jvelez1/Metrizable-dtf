@@ -47,7 +47,7 @@ The launcher is prepared for the local rootless connection named `podman-machine
 
 The Containerfile builds the Rust library for native and wasm32 targets, runs unit tests and builds the single-page editor in Node 22. For a local build without starting any service, use Rust 1.85 with the `wasm32-unknown-unknown` target, Node 22.12 or newer in the 22 series and npm. Run `npm ci --ignore-scripts` followed by `npm run verify`. The latter builds both binaries, checks Svelte, bundles the UI, runs the test suite and writes a test export to `test-results/export.png`. A standalone frontend build needs the compiled `src/engine.wasm` first.
 
-The optional command `npm run test:browser` needs Playwright Chromium installed or a compatible executable specified by `CHROMIUM_PATH`. It opens the offline bundle and runs the startup check, the [artwork acceptance script](tests/artwork.mjs) and the [project and export acceptance script](tests/project.mjs). The DOM harness exercises the bundled code using simulated browser APIs. It does not establish real browser layout, download permissions or container connectivity.
+The optional command `npm run test:browser` needs Playwright Chromium installed or a compatible executable specified by `CHROMIUM_PATH`. It opens the offline bundle and runs the startup check, the [artwork acceptance script](tests/artwork.ts) and the [project and export acceptance script](tests/project.ts). The DOM harness exercises the bundled code using simulated browser APIs. It does not establish real browser layout, download permissions or container connectivity.
 
 See [component notices](THIRD_PARTY.md).
 

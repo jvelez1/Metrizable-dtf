@@ -9,63 +9,67 @@ import { PNG } from 'pngjs'
 import assert from 'node:assert/strict'
 
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH })
-const pass = (text) => console.log('PASS', text)
+const pass = (text: string) => console.log('PASS', text)
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, offline: true })
   page.setDefaultTimeout(30000)
-  const errors = [],
-    outside = []
+  const errors: string[] = [],
+    outside: string[] = []
   page.on('pageerror', (e) => errors.push(e.message))
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
   page.on('request', (r) => {
     if (!/^(file|blob|data):/.test(r.url())) outside.push(r.url())
   })
   await page.goto(pathToFileURL(resolve('dist/index.html')).href)
-  const button = (name) => page.getByRole('button', { name, exact: true })
-  const toggle = (name) => page.getByRole('switch', { name, exact: true })
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const toggle = (name: string) => page.getByRole('switch', { name, exact: true })
   const ready = async () => {
     await page.waitForTimeout(30)
     await page.waitForFunction(
       () => !document.querySelector('footer .spin') && document.querySelector('header .primary:enabled'),
     )
   }
-  const set = async (label, value) => {
+  const set = async (label: string, value: string | number) => {
     const field = page.getByLabel(label, { exact: true })
     await field.fill(String(value))
     await field.press('Enter')
     await ready()
   }
-  const slide = async (label, value) => {
+  const slide = async (label: string, value: string | number) => {
     await page.getByLabel(label, { exact: true }).fill(String(value))
     await ready()
   }
-  const value = (label) => page.getByLabel(label, { exact: true }).inputValue()
+  const value = (label: string) => page.getByLabel(label, { exact: true }).inputValue()
   const artwork = () => page.locator('.filename strong').textContent()
   // Read a canvas through the browser. 0 is the original, 1 the processed result.
-  const canvas = async (index) => {
+  const canvas = async (index: number) => {
     const { w, h, hex } = await page.evaluate((i) => {
       const c = document.querySelectorAll('canvas')[i]
-      const { data } = c.getContext('2d').getImageData(0, 0, c.width, c.height)
+      if (!c) throw Error('no canvas ' + i)
+      const ctx = c.getContext('2d')
+      if (!ctx) throw Error('no 2d context')
+      const { data } = ctx.getImageData(0, 0, c.width, c.height)
       let text = ''
       for (let n = 0; n < data.length; n += 32768)
         text += String.fromCharCode(...data.subarray(n, n + 32768))
       return { w: c.width, h: c.height, hex: btoa(text) }
     }, index)
     const data = Buffer.from(hex, 'base64')
-    return { w, h, data, at: (x, y) => [...data.subarray((y * w + x) * 4, (y * w + x) * 4 + 4)] }
+    return { w, h, data, at: (x: number, y: number) => [...data.subarray((y * w + x) * 4, (y * w + x) * 4 + 4)] }
   }
-  const choose = (name, buffer) =>
+  type Bytes = string | Uint8Array | number[]
+  const choose = (name: string, buffer: Bytes) =>
     page
       .locator('input[accept=".png,.svg"]')
-      .setInputFiles({ name, mimeType: 'application/octet-stream', buffer: Buffer.from(buffer) })
-  const drop = async (name, buffer) => {
+      .setInputFiles({ name, mimeType: 'application/octet-stream', buffer: bytes(buffer) })
+  const drop = async (name: string, buffer: Bytes) => {
     const transfer = await page.evaluateHandle(
-      ([n, b]) => {
+      ([n, b]: string[]) => {
         const t = new DataTransfer()
-        t.items.add(new File([Uint8Array.from(atob(b), (c) => c.charCodeAt(0))], n))
+        t.items.add(new File([Uint8Array.from(atob(b!), (c) => c.charCodeAt(0))], n!))
         return t
       },
-      [name, Buffer.from(buffer).toString('base64')],
+      [name, bytes(buffer).toString('base64')],
     )
     await page.dispatchEvent('.stage', 'drop', { dataTransfer: transfer })
   }
@@ -73,18 +77,20 @@ try {
     await button('Replace').click()
     await ready()
   }
-  const open = async (name, buffer) => {
+  const open = async (name: string, buffer: Bytes) => {
     await choose(name, buffer)
     await replace()
     assert.equal(await artwork(), name)
   }
-  const raster = (width, height, color) => {
+  const raster = (width: number, height: number, color: (x: number, y: number) => ArrayLike<number>) => {
     const p = new PNG({ width, height })
     for (let y = 0; y < height; y++)
       for (let x = 0; x < width; x++) p.data.set(color(x, y), (y * width + x) * 4)
     return PNG.sync.write(p)
   }
-  const svg = (attrs, content) => `<svg xmlns="http://www.w3.org/2000/svg" ${attrs}>${content}</svg>`
+  const bytes = (data: Bytes) => (typeof data === 'string' ? Buffer.from(data) : Buffer.from(data))
+  const svg = (attrs: string, content: string) =>
+    `<svg xmlns="http://www.w3.org/2000/svg" ${attrs}>${content}</svg>`
   const density = [0, 0, 0x2e, 0x23, 0, 0, 0x2e, 0x23, 1] // 11,811 px/m
   mkdirSync('test-results', { recursive: true })
   await ready()
@@ -98,7 +104,9 @@ try {
     density,
   )
   await choose('margins.png', margins) // The untouched sample is replaced without a prompt.
-  await page.waitForFunction(() => document.querySelector('.filename strong').textContent === 'margins.png')
+  await page.waitForFunction(
+    () => document.querySelector('.filename strong')?.textContent === 'margins.png',
+  )
   await ready()
   assert.equal(await value('Width'), '25.4')
   assert.equal(await value('Height'), '12.7')
@@ -126,7 +134,7 @@ try {
 
   assert.equal(await value('Width'), '254')
   assert.equal(await value('Height'), '127')
-  assert.match(await page.locator('footer').textContent(), /3,000 × 1,500 px/)
+  assert.match((await page.locator('footer').textContent()) ?? '', /3,000 × 1,500 px/)
   await button('Exact preview').click()
   await ready()
   image = await canvas(0)
@@ -145,7 +153,7 @@ try {
 
   // 2. Rejections leave the edited design and settings alone and fetch nothing.
   const before = (await canvas(1)).data
-  for (const [name, data, text] of [
+  const refused: [name: string, data: Bytes, text: string][] = [
     ['script.svg', svg('viewBox="0 0 1 1"', '<script>fetch("https://example.test/")</script>'), 'blocked'],
     ['link.svg', svg('viewBox="0 0 1 1"', '<rect fill="url(https://example.test/a)"/>'), 'blocked'],
     ['set.svg', svg('viewBox="0 0 1 1"', '<rect style="fill:image-set(\'//example.test/a\' 1x)"/>'), 'blocked'],
@@ -154,7 +162,8 @@ try {
     ['big.png', raster(5001, 5000, () => [1, 2, 3, 255]), '25 MP'],
     ['wide.png', raster(16385, 200, () => [1, 2, 3, 255]), '25 MP'],
     ['long.svg', svg('width="1mm" height="101mm"', '<rect/>'), '25 MP'],
-  ]) {
+  ]
+  for (const [name, data, text] of refused) {
     await choose(name, data)
     await page.locator('.toast', { hasText: text }).waitFor()
     assert.equal(await artwork(), 'offset.svg', name)
@@ -173,7 +182,7 @@ try {
         Worker.prototype.postMessage = post
         task = { ...task, normalized: '<svg' }
       }
-      return post.call(this, task, ...rest)
+      return post.call(this, task, ...(rest as [StructuredSerializeOptions?]))
     }
   })
   await choose('failed-render.svg', offset)
@@ -221,7 +230,10 @@ try {
   assert.equal(await artwork(), 'large.png')
   assert.equal(await value('Width'), '705.467')
   assert(await button('Export PNG').isDisabled())
-  assert.deepEqual(await page.locator('.sheet canvas').evaluateAll((cs) => cs.map((c) => c.width)), [0, 0])
+  assert.deepEqual(
+    await page.locator('.sheet canvas').evaluateAll((cs: HTMLCanvasElement[]) => cs.map((c) => c.width)),
+    [0, 0],
+  )
   await set('Width', 25.4)
   image = await canvas(0)
   assert.deepEqual([image.w, image.h], [300, 300])
@@ -229,7 +241,7 @@ try {
   pass('72 ppi import clears both old canvases, keeps physical width and recovers in place')
 
   await open('limit.png', raster(5000, 5000, () => [1, 2, 3, 255]))
-  assert.match(await page.locator('footer').textContent(), /5,000 × 5,000 px/)
+  assert.match((await page.locator('footer').textContent()) ?? '', /5,000 × 5,000 px/)
   await button('Preflight').click()
   await page.getByText('Source size was inferred').waitFor()
   await button('Prepare').click()
@@ -277,7 +289,7 @@ try {
   assert.equal(await artwork(), 'editor.svg')
   await button('Dismiss').click()
   // A color the renderer would paint black never replaces the design.
-  const refuse = async (css, text, close) => {
+  const refuse = async (css: string, text: string, close: string) => {
     await choose('paint.svg', svg('width="1mm" height="1mm"', `<rect width="1" height="1" style="${css}"/>`))
     await page.locator('.toast', { hasText: text }).waitFor()
     assert.equal(await artwork(), 'editor.svg')
@@ -293,8 +305,9 @@ try {
 
   // 4. Knockout. One column per color, the lower half at partial opacity.
   const palette = [[0, 0, 0], [8, 8, 8], [255, 255, 255], [247, 247, 247], [240, 0, 16], [244, 4, 20], [255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 0], [128, 128, 128], [0, 0, 0]] // prettier-ignore
-  const alpha = (x, y) => (x === 11 ? 0 : y < 10 ? 255 : [200, 128, 60, 20, 7, 1][y % 6])
-  await open('palette.png', raster(12, 20, (x, y) => [...palette[x], alpha(x, y)]))
+  const alpha = (x: number, y: number) =>
+    x === 11 ? 0 : y < 10 ? 255 : [200, 128, 60, 20, 7, 1][y % 6]!
+  await open('palette.png', raster(12, 20, (x, y) => [...palette[x]!, alpha(x, y)]))
   // Width stays at one output pixel per source pixel.
   assert.deepEqual([(await canvas(0)).w, (await canvas(0)).h], [12, 20])
   const survivors = async () => {
@@ -310,7 +323,7 @@ try {
       return none ? '-' : full ? 'K' : '~'
     })
   }
-  const knock = async (names, tolerance) => {
+  const knock = async (names: string[], tolerance: number) => {
     for (const n of names) await button(n).click()
     await slide('Tolerance', tolerance)
     const result = (await survivors()).join('')
@@ -338,6 +351,7 @@ try {
   )
   await button('Pick from artwork').first().click()
   const box = await page.locator('canvas').first().boundingBox()
+  assert(box, 'the artwork canvas must be laid out')
   await page.mouse.click(box.x + box.width / 4, box.y + box.height / 2)
   await ready()
   assert.equal(await page.getByLabel('Color to remove').inputValue(), '#f00010')
@@ -364,14 +378,16 @@ try {
   await button('Exact preview').click()
   await ready()
   const source = await canvas(0)
-  const mean = (c, x0, y0, x1, y1) => {
+  type Frame = Awaited<ReturnType<typeof canvas>>
+  type Area = [x0: number, y0: number, x1: number, y1: number]
+  const mean = (c: Frame, x0: number, y0: number, x1: number, y1: number) => {
     let sum = 0
     for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) sum += c.data[(y * c.w + x) * 4 + 3]
     return sum / (x1 - x0) / (y1 - y0) / 2.55
   }
-  const solid = [40, 40, 360, 440],
-    glow = [485, 20, 940, 455],
-    line = [396, 50, 408, 400]
+  const solid: Area = [40, 40, 360, 440],
+    glow: Area = [485, 20, 940, 455],
+    line: Area = [396, 50, 408, 400]
   await toggle('Halftone').click()
   await ready()
   const unscreened = mean(await canvas(1), ...solid)
@@ -401,9 +417,15 @@ try {
     }
   pass('35 LPI keeps 60% tone within one point at 0, 22 and 45° with smoothing on and off')
   // The loop ends at 45° with hard edges.
-  const shape = (name) => page.getByRole('radio', { name, exact: true })
+  const shape = (name: string) => page.getByRole('radio', { name, exact: true })
+  assert(screened, 'the screened preview must exist')
   const round = Buffer.from(screened.data)
   const seen = [round]
+  const newest = () => {
+    const last = seen.at(-1)
+    assert(last, 'at least one shape was compared')
+    return last
+  }
   for (const name of ['Square', 'Diamond', 'Rhombus', 'Ellipse', 'Lines', 'Crosshatch']) {
     await shape(name).check()
     await ready()
@@ -429,7 +451,7 @@ try {
   await button('Use 45° for a classic crosshatch').click()
   await ready()
   assert.equal(await value('Angle'), '45')
-  assert(Buffer.from((await canvas(1)).data).equals(seen.at(-1)))
+  assert(Buffer.from((await canvas(1)).data).equals(newest()))
   const warning = page.getByText('This shape shifts tones')
   await set('Frequency', 60)
   await button('Preflight').click()
@@ -441,7 +463,7 @@ try {
   await button('Prepare').click()
   for (let i = 0; i < 2; i++) await button('Undo').click()
   await ready()
-  assert(Buffer.from((await canvas(1)).data).equals(seen.at(-1)))
+  assert(Buffer.from((await canvas(1)).data).equals(newest()))
   await page.screenshot({ path: 'test-results/shape-inspector.png' })
   await shape('Circle').check()
   await ready()
@@ -481,7 +503,8 @@ try {
 
   // 8. A burst of edits ends on the last value.
   await page.evaluate(async () => {
-    const input = document.querySelector('[aria-label="Coverage reduction"]')
+    const input = document.querySelector<HTMLInputElement>('[aria-label="Coverage reduction"]')
+    if (!input) throw Error('no coverage field')
     for (let i = 0; i < 60; i++) {
       input.value = String(i === 59 ? 25 : (i * 37) % 100)
       input.dispatchEvent(new Event('input', { bubbles: true }))
@@ -588,7 +611,7 @@ try {
       const ink = x < 20 || x >= 180 || (x >= 60 && x < 85 && y >= 30 && y < 130) || (x >= 60 && x < 140 && y >= 105 && y < 130)
       letter.data.set(ink ? [0, 0, 0, 255] : [0, 0, 0, 0], (y * 200 + x) * 4)
     }
-  const pattern = (name, buffer) =>
+  const pattern = (name: string, buffer: Buffer) =>
     page.getByLabel('Pattern image').setInputFiles({ name, mimeType: 'image/png', buffer })
   await pattern('L.png', PNG.sync.write(letter))
   await shape('Custom').waitFor()
@@ -599,7 +622,7 @@ try {
   await slide('Coverage reduction', 84)
   const marks = await canvas(1)
   assert(Math.abs(mean(marks, 50, 50, 550, 300) - 16) < 1)
-  const inked = (u, v) => marks.at(Math.floor((4 + u) * 25), Math.floor((4 + v) * 25))[3]
+  const inked = (u: number, v: number) => marks.at(Math.floor((4 + u) * 25), Math.floor((4 + v) * 25))[3]
   assert.deepEqual([inked(0.32, 0.5), inked(0.7, 0.73), inked(0.7, 0.4), inked(0.1, 0.5)].map((a) => a > 127), [true, true, false, false]) // prettier-ignore
   await page.locator('.stage').screenshot({ path: 'test-results/pattern.png' })
   await pattern('broken.png', Buffer.from('no image'))
@@ -628,7 +651,7 @@ try {
   const saved = readFileSync(await file.path())
   await button('Delete recipe My letters').click()
   assert.equal(await button('My letters').count(), 0)
-  const recipes = (buffer) =>
+  const recipes = (buffer: Buffer) =>
     page.getByLabel('Recipe file').setInputFiles({ name: 'r.json', mimeType: 'application/json', buffer })
   await recipes(Buffer.from('[{"name":"x","settings":{"lpi":0}}]'))
   await page.getByText('The recipes could not be read.').waitFor()
