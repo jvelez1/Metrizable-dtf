@@ -45,6 +45,7 @@ does not control a printer. [Supported artwork and output limits](docs/guide.md#
 | Prepare a transfer or recover work | [User guide](docs/guide.md) |
 | Share one editor tab with an AI client | [Optional local MCP](mcp/README.md) |
 | Render a reviewed set of files | [Experimental batch mode](mcp/batch/README.md) |
+| Follow progress toward 450 × 500 mm transfers | [Roadmap to RomyDTF 1.0](docs/planning/v1.md) |
 | Understand the engine or explore project history | [Documentation index](docs/README.md) |
 
 ## Development and verification

@@ -16,6 +16,12 @@
 - [SVG compatibility](research/svg-exports.md) records the source and behavior of import fixtures.
 - [Third-party notices](../THIRD_PARTY.md) cover dependencies and external assets.
 
+## Next release
+
+The [roadmap to RomyDTF 1.0](planning/v1.md) tracks the full-press export target,
+creative workspace, variants, garment placement and physical proof. Start at the
+first unchecked milestone and review its evidence before moving on.
+
 ## Design history and proposals
 
 The [product plan](planning/README.md) preserves the original scope, [architecture](planning/architecture.md),
