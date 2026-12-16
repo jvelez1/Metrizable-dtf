@@ -4,7 +4,7 @@
   import { candidate, differences } from './proposal'
   import { checks, messages } from './share'
   import { translate, issue } from './strings'
-  import { heightMM, type DocumentState, type Outputs } from './model'
+  import { heightMM, patternOf, type DocumentState, type Outputs } from './model'
   import { inspectSvg } from './files'
   export let doc: DocumentState
   export let proposal: string
@@ -38,8 +38,20 @@
     fine: 'Fine detail',
     glow: 'Glow & neon',
     smooth: 'Smooth edges',
+    shadows: 'Shadows',
+    highlights: 'Highlights',
+    detail: 'Protection strength',
+    detailWidth: 'Stroke width',
+    edge: 'Remove faint pixels',
+    clean: 'Clean edge color',
+    dot: 'Dot size',
+    wear: 'Wear',
+    wearSize: 'Patch size',
+    seed: 'Variation',
+    pattern: 'Pattern image',
   }
   function show(value: string | boolean | number, language: string) {
+    if (value === '') return '—'
     if (typeof value === 'boolean') return translate(language, value ? 'On' : 'Off')
     if (typeof value === 'string') return translate(language, value[0].toUpperCase() + value.slice(1))
     return String(value)
@@ -74,6 +86,7 @@
         id: 1,
         source,
         settings: after,
+        pattern: patternOf(proposed, after),
         mode: 'draft',
         normalized: source.type === 'svg' ? inspectSvg(source.bytes).normalized : undefined,
       })

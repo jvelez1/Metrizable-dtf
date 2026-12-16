@@ -8,7 +8,7 @@ context=$(mktemp -d "${TMPDIR:-/tmp}/romy-probe.XXXXXXXX")
 trap 'rm -rf "$context"' EXIT
 mkdir -p "$context/engine/src" "$context/mcp/src"
 cp Cargo.toml Cargo.lock "$context/"
-cp engine/src/lib.rs "$context/engine/src/"
+cp engine/src/lib.rs engine/src/bluenoise.bin "$context/engine/src/"
 cp mcp/Cargo.toml mcp/Cargo.lock mcp/rmcp-LICENSE.txt "$context/mcp/"
 cp mcp/src/main.rs mcp/src/live.rs mcp/src/batch.rs "$context/mcp/src/"
 cp mcp/Containerfile "$context/"

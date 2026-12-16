@@ -1,4 +1,4 @@
-import { base, check, importWidth, MAX_INPUT } from './model'
+import { base, check, importWidth, MAX_INPUT, patternBytes, usedPatterns } from './model'
 import type { Source, DocumentState, Settings } from './model'
 import { flat, inspectAttribute, inspectStylesheet, unsafe } from './css'
 const encoder = new TextEncoder()
@@ -192,6 +192,7 @@ export async function pack(doc: DocumentState) {
       // Older v1 readers require a boolean. Keep the undo position separately.
       confirmed: typeof doc.confirmed === 'number' ? doc.cursor >= doc.confirmed : doc.confirmed,
       confirmationStep: typeof doc.confirmed === 'number' ? doc.confirmed : undefined,
+      patterns: usedPatterns(doc),
     }),
   )
   const header = new Uint8Array(10)
@@ -222,10 +223,18 @@ export async function load(name: string, bytes: Uint8Array<ArrayBuffer>): Promis
     cursor: number
     confirmed?: number | boolean
     confirmationStep?: number
+    patterns?: Record<string, string>
   }
+  let patterns: DocumentState['patterns']
   try {
     meta = JSON.parse(decoder.decode(bytes.subarray(10, 10 + n)))
     meta.snapshots = meta.snapshots.map(check)
+    for (const { pattern } of meta.snapshots)
+      if (pattern) {
+        const text = Object.hasOwn(meta.patterns ?? {}, pattern) ? meta.patterns![pattern] : undefined
+        patternBytes(text)
+        patterns = { ...patterns, [pattern]: text! }
+      }
   } catch {
     throw Error('project')
   }
@@ -250,6 +259,7 @@ export async function load(name: string, bytes: Uint8Array<ArrayBuffer>): Promis
     snapshots,
     cursor: meta.cursor,
     ...(confirmed !== undefined && { confirmed }),
+    ...(patterns && { patterns }),
   }
 }
 

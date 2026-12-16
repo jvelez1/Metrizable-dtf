@@ -2,7 +2,7 @@ import { svgPixels } from './svgPixels'
 import { initWasm } from '@resvg/resvg-wasm'
 import resvg from '@resvg/resvg-wasm/index_bg.wasm?url&inline'
 import core from './engine.wasm?url&inline'
-import { draftScale, header, rust } from './model'
+import { draftScale, header, headerBytes, patternBytes, rust } from './model'
 import type { Request, Outputs, Engine } from './model'
 import { png } from './png'
 
@@ -60,19 +60,21 @@ async function process(task: Task) {
   head[10] = w
   head[11] = h
   const rendered = await pixels(task, w, h)
+  const pattern = settings.shape === 'custom' ? patternBytes(task.pattern) : undefined
   const before = mode !== 'export' ? rendered.slice() : undefined
   if (task.endpoint && mode === 'export') {
     const res = await fetch(task.endpoint + '/api/render', {
       method: 'POST',
       headers: { Authorization: 'Bearer ' + task.token },
-      body: new Blob([head, rendered]),
+      body: new Blob([head, ...(pattern ? [pattern] : []), rendered]),
     })
     if (!res.ok) throw Error(res.status === 401 ? 'auth' : 'render')
     const data = await res.arrayBuffer()
-    if (data.byteLength !== 80 + rendered.byteLength) throw Error('render')
-    head.set(new Uint32Array(data, 0, 20))
-    rendered.set(new Uint8Array(data, 80))
-  } else rust(instance, head, rendered)
+    const start = headerBytes + (pattern?.length ?? 0)
+    if (data.byteLength !== start + rendered.byteLength) throw Error('render')
+    head.set(new Uint32Array(data, 0, headerBytes / 4))
+    rendered.set(new Uint8Array(data, start))
+  } else rust(instance, head, rendered, pattern)
   const info: Outputs = {
     id,
     w,

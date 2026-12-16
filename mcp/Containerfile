@@ -1,7 +1,7 @@
 FROM docker.io/library/rust:1.100.1-bookworm AS build
 WORKDIR /build
 COPY Cargo.toml Cargo.lock ./
-COPY engine/src/lib.rs engine/src/lib.rs
+COPY engine/src/lib.rs engine/src/bluenoise.bin engine/src/
 COPY mcp/Cargo.toml mcp/Cargo.lock mcp/
 COPY mcp/src/ mcp/src/
 WORKDIR /build/mcp

@@ -7,7 +7,7 @@ context=$(mktemp -d "${TMPDIR:-/tmp}/romy-runner.XXXXXXXX")
 trap 'rm -rf "$context"' EXIT
 mkdir -p "$context/engine/src" "$context/src" "$context/mcp/batch"
 cp Cargo.toml Cargo.lock package.json package-lock.json "$context/"
-cp engine/src/lib.rs engine/src/main.rs engine/src/share.rs engine/src/proposal.rs "$context/engine/src/"
+cp engine/src/lib.rs engine/src/bluenoise.bin engine/src/main.rs engine/src/share.rs engine/src/proposal.rs "$context/engine/src/"
 cp src/model.ts src/files.ts src/css.ts src/png.ts src/checks.ts src/svgPixels.ts "$context/src/"
 cp mcp/batch/run.mjs "$context/mcp/batch/"
 cp mcp/batch/Containerfile "$context/"

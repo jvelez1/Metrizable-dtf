@@ -36,7 +36,7 @@ export function snapshot(
     doc.cursor,
     doc.snapshots.length,
     ...head.slice(1, 10),
-    head[19],
+    ...head.slice(19, 29), // Shape, and the later settings up to the seed.
   ].join(' ')
 }
 

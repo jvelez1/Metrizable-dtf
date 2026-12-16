@@ -33,6 +33,47 @@ const es: Record<string, string> = {
   Ellipse: 'Elipse',
   Lines: 'Líneas',
   Crosshatch: 'Líneas cruzadas',
+  Stochastic: 'Estocástico',
+  'Pattern image': 'Imagen del patrón',
+  'Use an image as pattern': 'Usar una imagen como patrón',
+  'Replace the pattern image': 'Cambiar la imagen del patrón',
+  'Dark areas fill first. Simple marks on a white background work best.':
+    'Las zonas oscuras se llenan primero. Funcionan mejor las figuras simples sobre fondo blanco.',
+  'These cells are too small to recognize the image. Lower the LPI.':
+    'Las celdas son muy pequeñas para reconocer la imagen. Baja las LPI.',
+  Recipes: 'Recetas',
+  'A recipe replaces every setting except print size and resolution. Undo brings them back.':
+    'Una receta cambia todos los ajustes menos el tamaño de impresión y la resolución. Puedes deshacerlo.',
+  'Logo on white': 'Logo sobre blanco',
+  'Soft feel': 'Tacto suave',
+  'Photo on dark shirt': 'Foto en camiseta oscura',
+  Vintage: 'Vintage',
+  'Engraved lines': 'Líneas grabadas',
+  'Recipe name': 'Nombre de la receta',
+  'Recipe file': 'Archivo de recetas',
+  'Save recipe': 'Guardar receta',
+  'Delete recipe': 'Eliminar receta',
+  'Import recipes': 'Importar recetas',
+  'Export recipes': 'Exportar recetas',
+  'Recipe saved': 'Receta guardada',
+  'Recipes imported': 'Recetas importadas',
+  'Recipes stay in this browser. Export them to keep a copy or use them elsewhere.':
+    'Las recetas se guardan en este navegador. Expórtalas para tener una copia o usarlas en otro.',
+  'Dot size': 'Tamaño de punto',
+  Shadows: 'Sombras',
+  Midtones: 'Medios tonos',
+  Highlights: 'Luces',
+  'Separate shadows, midtones and highlights': 'Separar sombras, medios tonos y luces',
+  Wear: 'Desgaste',
+  'Patch size': 'Tamaño de mancha',
+  Variation: 'Variación',
+  Edges: 'Bordes',
+  'Clean edge color': 'Limpiar color del borde',
+  'Remove faint pixels': 'Quitar píxeles débiles',
+  'Pixels below this opacity are removed, also in soft glows.':
+    'Se quitan los píxeles por debajo de esta opacidad, también en brillos suaves.',
+  'Protection strength': 'Fuerza de la protección',
+  'Stroke width': 'Grosor del trazo',
   Frequency: 'Frecuencia',
   Angle: 'Ángulo',
   'Coverage reduction': 'Reducción de cobertura',
@@ -106,8 +147,10 @@ const es: Record<string, string> = {
   'Use 45° for a classic crosshatch': 'Usar 45° para un rayado clásico',
   'Thinnest ink': 'Trazo más fino',
   'Thinnest gap': 'Hueco más fino',
-  'Measured in solid areas without protection. Ask your supplier for their limits.':
-    'Medidas en zonas sólidas sin protección. Consulta los límites de tu proveedor.',
+  'Measured in solid areas without protection or wear. Ask your supplier for their limits.':
+    'Medidas en zonas sólidas sin protección ni desgaste. Consulta los límites de tu proveedor.',
+  'Between two tones the size changes gradually and can be smaller near 0%.':
+    'Entre dos tonos el tamaño cambia poco a poco y puede ser menor cerca del 0 %.',
   'Unscreened opacity is reduced continuously.':
     'Sin semitono, la opacidad se reduce de forma continua.',
   'Confirm print width. Source size was inferred.':
@@ -262,6 +305,23 @@ const errors: Record<string, [string, string]> = {
   render: [
     'Could not render. Try a smaller size or a different file.',
     'No se pudo procesar. Prueba con un tamaño menor u otro archivo.',
+  ],
+  image: [
+    'This image could not be read. Use a PNG, JPEG or WebP.',
+    'No se pudo leer la imagen. Usa un PNG, JPEG o WebP.',
+  ],
+  flat: [
+    'This image has too little contrast for a pattern.',
+    'La imagen tiene muy poco contraste para un patrón.',
+  ],
+  patterns: [
+    'This project already uses 8 patterns in its history.',
+    'El proyecto ya usa 8 patrones en su historial.',
+  ],
+  recipes: ['The recipes could not be read.', 'No se pudieron leer las recetas.'],
+  storage: [
+    'The browser did not save the recipe. Export your recipes to keep them.',
+    'El navegador no guardó la receta. Exporta tus recetas para conservarlas.',
   ],
   sample: ['Choose a non-transparent pixel.', 'Selecciona un píxel no transparente.'],
 }

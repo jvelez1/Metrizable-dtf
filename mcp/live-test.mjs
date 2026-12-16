@@ -77,17 +77,19 @@ await run('editor', [], async (call) => {
     ],
     { encoding: 'utf8', timeout: 8000 },
   )
-  const snap = '1 ' + revision + ' 1 0 0 1 0 0 1 254000 127000 300 35 22 8 18 123456 35 0'
+  const snap = '1 ' + revision + ' 1 0 0 1 0 0 1 254000 127000 300 35 22 136 18 123456 35 7 60 5 80 330 12 300 45 3500 9'
   editor('grant', compare + ' ' + snap)
-  const { documentId, sequence } = await call('document_state')
+  const { documentId, sequence, settings } = await call('document_state')
+  assert.deepEqual([settings.shape, settings.shadows, settings.wear], ['stochastic', 60, 45])
   const target = { documentId, sequence, revision }
   const size = await call('geometry_measure', target)
   assert.deepEqual([size.widthPx, size.heightPx], [3000, 1500])
   assert.equal((await call('preflight_run', target)).supplierVerified, false)
   assert.equal(await call('preview_render', target, true), 'share_preview_in_editor')
-  const { proposalId } = await call('commands_propose', { ...target, changes: { width: 280, black: true } })
+  const { proposalId } = await call('commands_propose', { ...target, changes: { width: 280, black: true, wear: 20, dot: 0.4 } })
   await call('commands_apply', { ...target, proposalId })
   assert(editor('sync', snap).startsWith(proposalId + ' edit requested 280000 '))
+  assert(editor('sync', snap).endsWith(' 400 20 - -'))
   editor('decline', proposalId)
   assert.equal((await call('request_status', { proposalId })).status, 'declined')
   editor('stop')

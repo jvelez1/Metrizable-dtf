@@ -1,4 +1,4 @@
-import { advance, shapes, type DocumentState, type Settings } from './model'
+import { added, advance, full, shapes, type DocumentState, type Settings } from './model'
 
 const fields = [
   'width',
@@ -16,6 +16,16 @@ const fields = [
   'fine',
   'glow',
   'smooth',
+  'clean',
+  'shadows',
+  'highlights',
+  'detail',
+  'detailWidth',
+  'edge',
+  'dot',
+  'wear',
+  'wearSize',
+  'seed',
 ] as const
 export function candidate(doc: DocumentState, proposal: string) {
   const [id, action, status, ...values] = proposal.split(' ')
@@ -31,29 +41,40 @@ export function candidate(doc: DocumentState, proposal: string) {
     values.length !== fields.length
   )
     throw Error('project')
-  const current = doc.snapshots[doc.cursor]
-  const next = { ...current }
+  const snapshot = doc.snapshots[doc.cursor]
+  const current = full(snapshot)
+  const next: Settings = { ...snapshot }
   values.forEach((value, i) => {
     if (value === '-') return
     const n = Number(value)
     if (!/^\d+$/.test(value) || !Number.isSafeInteger(n)) throw Error('range')
     const key = fields[i]
-    if (key === 'width') next.width = n / 1000
+    if (['width', 'detailWidth', 'dot', 'wearSize'].includes(key)) Object.assign(next, { [key]: n / 1000 })
     else if (key === 'color') next.color = '#' + n.toString(16).padStart(6, '0')
     else if (key === 'shape') {
-      if (!shapes[n]) throw Error('range')
+      if (!shapes[n] || shapes[n] === 'custom') throw Error('range') // It needs an image.
       next.shape = shapes[n]
     } else if (typeof current[key] === 'boolean') {
       if (n > 1) throw Error('range')
       Object.assign(next, { [key]: !!n })
     } else Object.assign(next, { [key]: n })
   })
+  // The tones are stored together or not at all. The one that was not requested keeps its value.
+  if (values[16] !== '-' || values[17] !== '-') {
+    const { shadows = current.shadows, highlights = current.highlights } = next
+    const uniform = shadows === next.reduction && highlights === next.reduction
+    Object.assign(next, uniform ? { shadows: undefined, highlights: undefined } : { shadows, highlights })
+  }
   return advance(doc, next)
 }
 
 export function differences(before: Settings, after: Settings) {
-  const read = (s: Settings, key: keyof Settings) => s[key] ?? 'circle'
-  return fields
+  // Undo and redo can change every setting. An empty value is a tone that follows the reduction,
+  // or no pattern.
+  const normal = { ...added, shadows: '', highlights: '' }
+  const keys = [...fields, 'pattern'] as const
+  const read = (s: Settings, key: (typeof keys)[number]) => s[key] ?? normal[key as keyof typeof normal]
+  return keys
     .filter((k) => read(before, k) !== read(after, k))
     .map((k) => [k, read(before, k), read(after, k)] as const)
 }

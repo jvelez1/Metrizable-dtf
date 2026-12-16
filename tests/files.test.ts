@@ -9,12 +9,18 @@ import {
   heightMM,
   importWidth,
   unconfirmed,
+  added,
+  addPattern,
+  patternText,
+  usedPatterns,
   base,
+  check,
   rust,
   shapes,
   finest,
 } from '../src/model'
 import type { Engine } from '../src/model'
+import { applied, builtin, capture, parse } from '../src/recipes'
 import { readFileSync } from 'node:fs'
 import { png } from '../src/png'
 
@@ -81,14 +87,115 @@ test('a screen shape is stored only when it is not the circle', async () => {
     const bytes = new Uint8Array(await (await pack({ ...doc, snapshots })).arrayBuffer())
     return (await load('a.mdtf', bytes)).snapshots[0]
   }
-  for (const [i, shape] of shapes.entries()) {
+  for (const [i, shape] of shapes.slice(0, -1).entries()) {
     const [saved] = advance(doc, { ...base, shape }, true).snapshots
     assert.equal('shape' in saved, i > 0)
     assert.deepEqual(await reopen(shape), saved)
     assert.equal(header(saved, doc.source)[19], i)
   }
   assert.deepEqual(await reopen(undefined), base) // As written by earlier versions.
-  for (const bad of ['star', '', 1, null]) await assert.rejects(reopen(bad), /project/)
+  for (const bad of ['star', '', 1, null, 'custom']) await assert.rejects(reopen(bad), /project/)
+})
+test('later settings are validated, and stored only when they change something', () => {
+  assert.equal(JSON.stringify(check({ ...base, ...added })), JSON.stringify(base))
+  const all = {
+    ...base,
+    shape: 'stochastic' as const,
+    detail: 50,
+    detailWidth: 0.4,
+    edge: 20,
+    clean: true,
+    dot: 0.3,
+    wear: 40,
+    wearSize: 1.5,
+    seed: 9,
+    shadows: 60,
+    highlights: 0,
+  }
+  assert.deepEqual(check(all), all)
+  const head = header({ ...all, reduction: 24 }, { width: 10, height: 10 } as never)
+  assert.deepEqual([...head.slice(19, 29)], [7, 60, 0, 50, 400, 20, 300, 40, 1500, 9])
+  assert.equal(head[6] & 128, 128)
+  // Without separate tones the three values are the same.
+  const plain = header({ ...base, reduction: 24 }, { width: 10, height: 10 } as never)
+  assert.deepEqual([plain[9], plain[20], plain[21]], [24, 24, 24])
+  for (const bad of [{ shadows: 5 }, { clean: 1 }, { dot: '1' }, { other: 1 }, { wear: null }])
+    assert.throws(() => check({ ...base, ...bad } as never), /project/, JSON.stringify(bad))
+  for (const bad of [{ dot: 0 }, { dot: NaN }, { wear: 101 }, { seed: 1.5 }, { detailWidth: 3 }, { shadows: -1, highlights: 0 }]) // prettier-ignore
+    assert.throws(() => check({ ...base, ...bad }), /range/, JSON.stringify(bad))
+})
+test('a pattern is stored once, follows undo and is checked on opening', async () => {
+  const doc = await load('a.svg', source)
+  const tile = (n: number) =>
+    patternText(Uint8Array.from({ length: 4096 }, (_, i) => ((i % 64) * 3 + n) % 256))
+  let [edited, key] = addPattern(doc, tile(0))
+  for (const lpi of [10, 12, 14]) edited = advance(edited, { ...base, shape: 'custom', pattern: key, lpi })
+  const [unused] = addPattern(edited, tile(1))
+  const bytes = new Uint8Array(await (await pack(unused)).arrayBuffer())
+  assert.deepEqual(await load('a.mdtf', bytes), { ...edited, patterns: { [key]: tile(0) } })
+  assert.equal(new TextDecoder().decode(bytes).split(tile(0)).length, 2)
+  assert(!(await (await pack(doc)).text()).includes('patterns')) // Same file as before this field.
+  for (const patterns of [undefined, {}, { [key]: 'AAAA' }, { [key]: 5 }, { [key]: '*' }]) {
+    const broken = new Uint8Array(await (await pack({ ...edited, patterns: patterns as never })).arrayBuffer())
+    await assert.rejects(load('a.mdtf', broken), /project/)
+  }
+  let full = edited
+  for (let n = 1; n < 8; n++) {
+    const [next, pattern] = addPattern(full, tile(n))
+    full = advance(next, { ...base, shape: 'custom', pattern })
+  }
+  assert.throws(() => addPattern(full, tile(9)), /patterns/)
+  assert.equal(addPattern(full, tile(3))[1], full.snapshots[6].pattern)
+  // A new edit drops the undone steps, so their patterns do not count. Until then they stay.
+  const undone = { ...full, cursor: full.cursor - 1 }
+  const [room, ninth] = addPattern(undone, tile(9))
+  assert(room.patterns![full.snapshots.at(-1)!.pattern!])
+  const edit = advance(room, { ...base, shape: 'custom', pattern: ninth })
+  assert.equal(Object.keys(usedPatterns(edit)!).length, 8)
+  // The same for the oldest step of a full history.
+  let old = advance(doc, { ...base, shape: 'custom', pattern: key })
+  old = { ...full, snapshots: [old.snapshots[1], ...Array(92).fill(base), ...full.snapshots.slice(-7)], cursor: 99 }
+  assert.equal(old.snapshots.length, 100)
+  assert.equal(Object.keys(usedPatterns(old)!).length, 8)
+  addPattern(old, tile(9))
+  // The largest allowed content still opens.
+  while (full.snapshots.length < 100)
+    full = advance(full, {
+      ...full.snapshots.at(-1)!,
+      ...{ width: 1000.001 + full.snapshots.length, detailWidth: 0.333, dot: 0.333, wear: 33, wearSize: 13.3 },
+      ...{ seed: 9999, edge: 33, detail: 33, clean: true, shadows: 33, highlights: 33 },
+    })
+  const large = new Uint8Array(await (await pack(full)).arrayBuffer())
+  assert.deepEqual(await load('a.mdtf', large), full)
+})
+test('recipes keep the print size, carry their pattern and reject foreign data', () => {
+  const current = { ...base, width: 91, ppi: 240, shape: 'custom' as const, pattern: '0123abcd', wear: 20 }
+  const grey = patternText(new Uint8Array(4096))
+  const own = capture('Mine', current, { '0123abcd': grey })
+  assert.equal(own.pattern, grey)
+  assert(!('width' in own.settings) && !('ppi' in own.settings))
+  assert.deepEqual(parse(JSON.stringify([own])), [own])
+  for (const recipe of [own, ...builtin]) {
+    const after = applied(recipe, { ...base, width: 50, ppi: 300, edge: 70 })
+    assert.deepEqual([after.width, after.ppi], [50, 300])
+    if (recipe.name !== 'Logo on white') assert.equal(after.edge, undefined)
+  }
+  for (const bad of [
+    '',
+    '{}',
+    '[1]',
+    '[null]',
+    JSON.stringify([{ ...own, name: ' ' }]),
+    // Incomplete recipes would replace a good one with defaults.
+    JSON.stringify([{ name: 'a' }]),
+    JSON.stringify([{ name: 'a', settings: {} }]),
+    JSON.stringify([{ name: 'a', settings: null }]),
+    JSON.stringify([{ name: 'a', settings: { screen: true, lpi: 30 } }]),
+    JSON.stringify([{ ...own, pattern: undefined }]),
+    JSON.stringify([{ name: 'a', settings: { lpi: 999 } }]),
+    JSON.stringify([{ name: 'a', settings: { other: 1 } }]),
+  ])
+    assert.throws(() => parse(bad), /recipes/, bad)
 })
 test('imported width outlives the history and an inferred size can be confirmed', async () => {
   let doc = await load('pixels.svg', sample('width="960" height="480"'))

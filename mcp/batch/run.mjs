@@ -21,7 +21,7 @@ import { JSDOM } from 'jsdom'
 import { PNG } from 'pngjs'
 import { initWasm } from '@resvg/resvg-wasm'
 import { inspect, inspectSvg } from '../../src/files.ts'
-import { check, base, header, MAX_INPUT } from '../../src/model.ts'
+import { check, base, full, header, headerBytes, MAX_INPUT } from '../../src/model.ts'
 import { png } from '../../src/png.ts'
 import { checks } from '../../src/checks.ts'
 import { svgPixels } from '../../src/svgPixels.ts'
@@ -60,7 +60,7 @@ function recipe(input, digest) {
   keys(m, ['version', 'items', 'defaults'])
   if (m.version !== 1 || !Array.isArray(m.items) || !m.items.length || m.items.length > 20)
     throw Error('manifest')
-  const props = [...Object.keys(base), 'shape']
+  const props = Object.keys(full(base))
   if (m.defaults !== undefined) keys(m.defaults, props)
   const ids = new Set()
   return m.items.map((item) => {
@@ -83,6 +83,8 @@ function recipe(input, digest) {
       Math.abs(settings.width * 1000 - Math.round(settings.width * 1000)) > 1e-6
     )
       throw Error('manifest')
+    // The manifest has no place for the image of a custom shape.
+    if (settings.shape === 'custom' || settings.pattern) throw Error('manifest')
     return { ...item, settings: check({ ...base, ...settings }) }
   })
 }
@@ -94,8 +96,8 @@ function render(engine, head, pixels) {
   const p = spawnSync(engine, ['batch-render'], { input, maxBuffer: input.length + 65536, timeout: 60000 })
   if (p.status !== 0 || p.stdout?.length !== input.length)
     throw Error({ 11: 'range', 12: 'lpi', 13: 'size' }[p.status] ?? 'render')
-  head.set(new Uint32Array(p.stdout.buffer, p.stdout.byteOffset, 20))
-  if (pixels) pixels.set(p.stdout.subarray(80))
+  head.set(new Uint32Array(p.stdout.buffer, p.stdout.byteOffset, head.length))
+  if (pixels) pixels.set(p.stdout.subarray(headerBytes))
 }
 // PNG v1 is deliberately 1:1. Canvas downsampling and profile conversion
 // vary by browser. Reject these until a shared resampler is qualified.
