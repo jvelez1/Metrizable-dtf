@@ -63,11 +63,19 @@ async function process(task: Task) {
   const pattern = settings.shape === 'custom' ? patternBytes(task.pattern) : undefined
   const before = mode !== 'export' ? rendered.slice() : undefined
   if (task.endpoint && mode === 'export') {
-    const res = await fetch(task.endpoint + '/api/render', {
-      method: 'POST',
-      headers: { Authorization: 'Bearer ' + task.token },
-      body: new Blob([head, ...(pattern ? [pattern] : []), rendered]),
-    })
+    const body = new Blob([head, ...(pattern ? [pattern] : []), rendered])
+    // The service runs one full-size render at a time and answers 503 while another finishes,
+    // including one whose export was just cancelled. Wait and repeat, up to about 60 seconds.
+    let res: Response
+    for (let tries = 0; ; tries++) {
+      res = await fetch(task.endpoint + '/api/render', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + task.token },
+        body,
+      })
+      if (res.status !== 503 || tries >= 120) break
+      await new Promise((done) => setTimeout(done, 500))
+    }
     if (!res.ok) throw Error(res.status === 401 ? 'auth' : 'render')
     const data = await res.arrayBuffer()
     const start = headerBytes + (pattern?.length ?? 0)

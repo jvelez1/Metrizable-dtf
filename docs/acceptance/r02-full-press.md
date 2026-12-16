@@ -39,8 +39,8 @@ raised blindly:
 | Headless batch, `mcp/batch/run.mts` | Raised 12,000,000 → 40,000,000 | Aligned with the single system ceiling above; batch runs one image at a time (no concurrency) in a 1,200 MiB container, so it has more memory headroom per item than the concurrent editor path, not less. The check is now redundant with the Rust planner's own limit (which fires first) but is kept as a defensive, independently-readable guard. |
 | PNG input byte size, `src/model.ts::MAX_INPUT` (32 MiB) | Unchanged | A byte-size DoS guard, not a pixel-count guard; real DTF artwork (flat colors, logos, limited gradients) compresses far below 32 MiB at 40 MP. An incompressible 40 MP PNG can exceed 32 MiB and is correctly still refused — see the new "incompressible input" test. |
 | Hosted project byte size (36 MiB) | Unchanged | `36 = 32 (max PNG) + 4` MiB headroom for JSON metadata; unaffected by the pixel ceiling since a project embeds the original compressed file bytes, not raw pixels. |
-| Editor container memory (1 GiB) / general connection concurrency (4) | Unchanged | The general 4-connection cap stays; it is not what bounds memory for large renders (see below). Raising the 1 GiB limit was not needed once `clean_edges()` was bounded and a second, smaller concurrency cap was added for renders past draft size. |
-| Concurrent *heavy* (past-draft-size) renders, new `HEAVY_BYTES`/`HEAVY_LIMIT` in `engine/src/main.rs` | New: any `/api/render` body over 16,000,000 bytes (bigger than the largest possible draft, 12,960,256 bytes) claims one of 2 slots, refused with 503 before the body is read if both are taken | Measured: with `clean_edges()` fixed but *no* concurrency cap, 2 concurrent worst-case 40 MP requests (knockout + transparency) succeeded but 3 and 4 OOM-killed the 1 GiB container outright. The naive arithmetic (3 × 345.2 MiB ≈ 1,036 MiB, under 1,074 MiB) said this should fit; it did not — allocator and container overhead beyond the request buffers themselves eat the naive headroom. The cap was sized from this measurement, not from arithmetic alone, and verified again afterward (see "Concurrency" below). |
+| Editor container memory (1 GiB) / general connection concurrency (4) | Unchanged | The general 4-connection cap stays; it is not what bounds memory for large renders (see below). Raising the 1 GiB limit was not needed once `clean_edges()` was bounded and a second concurrency cap was added for renders past draft size (since lowered to one at a time, see "Final correction"). |
+| Concurrent *heavy* (past-draft-size) renders, new `HEAVY_BYTES`/`HEAVY_LIMIT` in `engine/src/main.rs` | New: any `/api/render` body over 16,000,000 bytes (bigger than the largest possible draft, 12,960,256 bytes) claims the single slot (`HEAVY_LIMIT` = 1), refused with 503 before the body is read if it is taken | Measured: with `clean_edges()` fixed but *no* concurrency cap, 2 concurrent worst-case 40 MP requests (knockout + transparency) succeeded but 3 and 4 OOM-killed the 1 GiB container outright. The naive arithmetic (3 × 345.2 MiB ≈ 1,036 MiB, under 1,074 MiB) said this should fit; it did not — allocator and container overhead beyond the request buffers themselves eat the naive headroom. The cap was sized from this measurement, not from arithmetic alone, and verified again afterward (see "Concurrency" below). |
 | MCP preview bound (`share::PREVIEW`, 1024×1024 px) | Unchanged | Deliberately independent of the full export size — previews stay small by design; this is the existing "reduced-resolution preview" mechanism the brief asks to preserve. |
 | WASM memory | No explicit cap exists (grows with `MAX_BYTES`, which already scales with `LIMIT`) | Nothing to change. |
 | EN/ES validation strings (`src/strings.ts`) | Updated "25 MP" → "40 MP" in both languages | User-facing text must match the enforced limit. |
@@ -52,7 +52,7 @@ raised blindly:
   new unit tests (`full_press_size`, `pixel_ceiling_boundary`,
   `clean_edges_pulls_partial_alpha_color_from_a_solid_neighbor_without_knockout`).
 - `engine/src/main.rs` — new `HEAVY_BYTES`/`HEAVY_LIMIT` constants, a `heavy: AtomicUsize` field on
-  `State`, and a `HeavySlot` RAII guard that caps concurrent past-draft-size renders at 2,
+  `State`, and a `HeavySlot` RAII guard that serializes past-draft-size renders (`HEAVY_LIMIT` = 1),
   independent of the existing general 4-connection cap (see "Follow-up" below).
 - `mcp/batch/run.mts` — per-item pixel cap 12,000,000 → 40,000,000.
 - `mcp/batch/test.ts` — new case: 450 × 500 mm success, 500 × 450 mm rotated success, and an
@@ -134,8 +134,8 @@ container under the general 4-connection cap: 4 × 345.2 MiB ≈ 1,381 MiB, well
 this was confirmed as a real OOM kill, not just arithmetic — see "Native HTTP service" below. A
 second, independent concurrency cap was added in `engine/src/main.rs`: any `/api/render` request
 whose body exceeds `HEAVY_BYTES` (16,000,000 bytes — bigger than the largest possible draft/preview
-request, 12,960,256 bytes at the existing 1,800 px draft cap) claims one of `HEAVY_LIMIT` (2) slots
-before its body is even read, and is refused with 503 if both are taken. A `HeavySlot` RAII guard
+request, 12,960,256 bytes at the existing 1,800 px draft cap) claims one of `HEAVY_LIMIT` slots
+before its body is even read, and is refused with 503 if none is free. (First written with 2 slots; see "Final correction" below.) A `HeavySlot` RAII guard
 releases the slot on every return path, including a failed or short body read. Draft and preview
 renders, which never exceed the draft cap, are never gated and are unaffected.
 
@@ -186,7 +186,7 @@ Container started with the exact flags `Start.command` uses
 | **4 concurrent full 40 MP renders, realistic worst case (`CLEAN`+`SCREEN`, transparency), `clean_edges()` fixed, no concurrency gate** | **Container OOM-killed** (`OOMKilled: true`, exit 137); all 4 requests reset |
 | **3 concurrent, same worst-case input, no gate** | **Also OOM-killed** |
 | **2 concurrent, same worst-case input, no gate** | Both succeeded (200 OK) |
-| **4 concurrent, same worst-case input, with the new `HEAVY_LIMIT=2` gate** | 2 succeeded (200 OK), 2 refused (503) before their bodies were read; container stayed up (`OOMKilled: false`) |
+| **4 concurrent, same worst-case input, with the first `HEAVY_LIMIT=2` gate** (superseded by `HEAVY_LIMIT=1`) | 2 succeeded (200 OK), 2 refused (503) before their bodies were read; container stayed up (`OOMKilled: false`) |
 | A draft-sized request (1,800×1,800) alongside 2 concurrent heavy requests that fill the gate | Succeeded immediately — the gate does not affect draft/preview traffic |
 | 5 sequential full 40 MP renders (flag-free input), same long-lived service | Memory returned to ~1–2 MB baseline between requests each time — no retention or leak across repeated full-size exports |
 
@@ -282,9 +282,8 @@ by the full `npm test` / `npm run test:browser` runs above, not duplicated here.
 - **The concurrency finding is verified manually, not by an automated test in the regular suite.**
   Confirming it requires starting a disposable container at the production memory limit and
   deliberately OOM-killing it, which does not belong in `npm test`/`npm run test:browser`. The
-  `HEAVY_LIMIT=2` gate's own code path (counting, refusing, and releasing the slot on every return,
-  including a short body read) is ordinary, fully-covered Rust control flow; what is not
-  automatically re-verified on every run is the empirical "2 fits, 3 does not" measurement itself.
+  `HEAVY_LIMIT` gate's atomic reservation is covered by `heavy_slots_are_reserved_atomically`; what is
+  not automatically re-verified on every run is the empirical memory measurement itself.
   Follow-up: if a future milestone changes `clean_edges()`, `HEAVY_BYTES`/`HEAVY_LIMIT`, or the
   container memory limit, repeat this measurement rather than assuming the old numbers still hold.
 - **The Node 22.12+ floor is still not enforced** (`package.json` has no `engines` field); this is
@@ -315,3 +314,31 @@ and verified by real OOM testing rather than arithmetic alone. A second, indepen
 concurrency gate's own `then_some` eagerness silently corrupting its counter — was also found and
 fixed before it could ship, caught by the new end-to-end browser test this same follow-up added.
 **Recommendation: GO — close R02 on this evidence, pending the owner's own review of the open PR.**
+
+## Final correction: atomic admission and one heavy render at a time
+
+Review of PR #40 found two further problems in the gate, both fixed in this follow-up.
+
+1. **Race in admission.** The gate did `load()` then `fetch_add()`, so two simultaneous heavy
+   requests could both pass the check and both take a slot. Slots are now reserved with a single
+   `fetch_update` (`HeavySlot::reserve`), which only increments while the count is below
+   `HEAVY_LIMIT`. The slot is also now held until the response has been written (or the write
+   failed), not just until `fetch()` returned, so the reply buffer is covered. Every early return
+   and error path still releases it because the guard drops with the connection thread.
+2. **Alternating transparency was not the worst case.** An independent release benchmark by the
+   reviewer measured **525.7 MiB** at 6400 × 6250 with `CLEAN` + `SCREEN`, 300 ppi, 35 LPI, one
+   opaque pixel centered in each 5 × 5 cell and every other pixel at alpha 128. That figure is the
+   reviewer's measurement; it was not reproduced here. At that size two renders (about 1,051 MiB)
+   cannot share a 1 GiB container, so `HEAVY_LIMIT` is now **1**: full-size renders run one at a
+   time, which suits a single-user local application. Drafts are never gated.
+
+**Busy handling.** A second heavy request gets 503 before its body is read. The render worker
+(`src/render.worker.ts`) now repeats an export that gets 503 every 500 ms for up to 60 s, so a
+retry immediately after a cancelled export waits for the first, uncancellable native render to
+finish instead of failing. Cancelling the export ends the wait.
+
+**Tests.** `heavy_slots_are_reserved_atomically` (Rust, `engine/src/main.rs`): 32 threads release
+together against the gate; exactly `HEAVY_LIMIT` hold a slot, the count never exceeds it, a slot is
+free again after drop, and the counter returns to 0. The existing cancel-and-retry section of
+`tests/backend.ts` covers the 503 wait in the browser. The 525.7 MiB worst case itself is not
+reproduced in the suite.

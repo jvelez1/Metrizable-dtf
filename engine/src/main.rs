@@ -15,7 +15,9 @@ const MAX_PROJECT: usize = 36 * 1024 * 1024;
 // Bigger than a bounded draft (at most 1800 px a side, 12,960,256 bytes with the header), so only
 // a near-full-size render claims a slot.
 const HEAVY_BYTES: usize = 16_000_000;
-const HEAVY_LIMIT: usize = 2;
+// A single-user app: full-size renders run one at a time. Worst-case cleanup measured 525.7 MiB at
+// 6400 x 6250, so two at once would not leave room in the container's 1 GiB.
+const HEAVY_LIMIT: usize = 1;
 type Reply = (u16, &'static str, Vec<u8>);
 fn error(status: u16) -> Reply {
     (status, "text/plain", status.to_string().into_bytes())
@@ -30,6 +32,14 @@ struct State {
 }
 // Released when a request past draft size finishes, whichever way it returns.
 struct HeavySlot<'a>(&'a AtomicUsize);
+impl<'a> HeavySlot<'a> {
+    fn reserve(counter: &'a AtomicUsize) -> Option<Self> {
+        counter
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |c| (c < HEAVY_LIMIT).then_some(c + 1))
+            .ok()
+            .map(|_| HeavySlot(counter))
+    }
+}
 impl Drop for HeavySlot<'_> {
     fn drop(&mut self) {
         self.0.fetch_sub(1, Ordering::AcqRel);
@@ -92,7 +102,12 @@ fn write_project(dir: &Path, revision: &mut u64, body: &[u8]) -> Reply {
 
 // Sets unread to the body bytes a refused editor request still owes. Malformed and foreign
 // requests leave it at zero, so another site cannot hold a slot with a large upload.
-fn route<T: Read>(input: T, state: &State, unread: &mut usize) -> Reply {
+fn route<'s, T: Read>(
+    input: T,
+    state: &'s State,
+    unread: &mut usize,
+    slot: &mut Option<HeavySlot<'s>>,
+) -> Reply {
     let mut reader = BufReader::new(input);
     let mut total = 0;
     let mut line = String::new();
@@ -226,13 +241,12 @@ fn route<T: Read>(input: T, state: &State, unread: &mut usize) -> Reply {
     // limit keeps four such renders at once from exceeding the container's memory limit the way
     // four draft-sized ones cannot. See docs/acceptance/r02-full-press.md.
     let heavy = path == "/api/render" && n > HEAVY_BYTES;
-    if heavy && state.heavy.load(Ordering::Acquire) >= HEAVY_LIMIT {
-        return error(503);
-    }
     if heavy {
-        state.heavy.fetch_add(1, Ordering::AcqRel);
+        let Some(reserved) = HeavySlot::reserve(&state.heavy) else {
+            return error(503);
+        };
+        *slot = Some(reserved);
     }
-    let _slot = heavy.then(|| HeavySlot(&state.heavy));
     let mut data = vec![0; n];
     if reader.read_exact(&mut data).is_err() {
         return error(400);
@@ -321,8 +335,11 @@ fn serve(listener: TcpListener, state: Arc<State>) {
         let state = state.clone();
         std::thread::spawn(move || {
             let mut unread = 0;
-            let reply = route(&socket, &state, &mut unread);
+            let mut slot = None;
+            let reply = route(&socket, &state, &mut unread, &mut slot);
             respond(&socket, reply);
+            // Held until the response buffer is written or the write fails.
+            drop(slot);
             discard(&socket, unread);
             count.fetch_sub(1, Ordering::AcqRel);
         });
@@ -335,7 +352,35 @@ mod tests {
     use romy_dtf::HEADER;
 
     fn route<T: Read>(input: T, state: &State) -> Reply {
-        super::route(input, state, &mut 0)
+        super::route(input, state, &mut 0, &mut None)
+    }
+
+    #[test]
+    fn heavy_slots_are_reserved_atomically() {
+        let counter = AtomicUsize::new(0);
+        let barrier = std::sync::Barrier::new(32);
+        let granted = AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            for _ in 0..32 {
+                scope.spawn(|| {
+                    barrier.wait();
+                    let slot = HeavySlot::reserve(&counter);
+                    if slot.is_some() {
+                        granted.fetch_add(1, Ordering::AcqRel);
+                    }
+                    barrier.wait();
+                    assert!(counter.load(Ordering::Acquire) <= HEAVY_LIMIT);
+                    barrier.wait();
+                    drop(slot);
+                });
+            }
+        });
+        assert_eq!(granted.load(Ordering::Acquire), HEAVY_LIMIT);
+        assert_eq!(counter.load(Ordering::Acquire), 0);
+        let held = HeavySlot::reserve(&counter);
+        assert!(held.is_some() && HeavySlot::reserve(&counter).is_none());
+        drop(held);
+        assert!(HeavySlot::reserve(&counter).is_some());
     }
 
     /// The same socket loop as the container, for tests/backend.ts. It needs no secret mount
