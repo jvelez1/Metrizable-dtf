@@ -109,7 +109,7 @@ fn match_weight(distance: u8, alpha: u8, tolerance: u32) -> f32 {
 }
 
 // Dots of one size whose number follows the tone. Every cell of the tile has its own rank, in
-// blue-noise order, so dots spread evenly. See scripts/bluenoise.mjs.
+// blue-noise order, so dots spread evenly. See scripts/bluenoise.ts.
 fn scatter(x: usize, y: usize) -> f32 {
     const SIDE: usize = 128; // Larger than a custom pattern.
     static TILE: &[u8; 2 * SIDE * SIDE] = include_bytes!("bluenoise.bin");

@@ -313,10 +313,10 @@ mod tests {
         super::route(input, state, &mut 0)
     }
 
-    /// The same socket loop as the container, for tests/backend.mjs. It needs no secret mount
+    /// The same socket loop as the container, for tests/backend.ts. It needs no secret mount
     /// or fixed port, and the released binary gains no extra settings. Ends when stdin closes.
     #[test]
-    #[ignore = "started by tests/backend.mjs"]
+    #[ignore = "started by tests/backend.ts"]
     fn local_server() {
         let state = State {
             token: fs::read_to_string(std::env::var("ROMY_DTF_TEST_KEY").unwrap()).unwrap(),
@@ -333,7 +333,7 @@ mod tests {
     // Exercise the HTTP parser and real persistence on hosts where opening a socket
     // is not available. Only compiled into the test executable.
     #[test]
-    #[ignore = "started by tests/mcp-host.mjs"]
+    #[ignore = "started by tests/mcp-host.ts"]
     fn stdio_fixture() {
         let state = State {
             token: "fixture".into(),

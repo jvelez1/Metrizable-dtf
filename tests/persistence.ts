@@ -16,26 +16,32 @@ import { pathToFileURL } from 'node:url'
 import { insertChunk } from './png-fixture.mjs'
 import { PNG } from 'pngjs'
 import assert from 'node:assert/strict'
+import type { ChildProcess } from 'node:child_process'
+import type { AddressInfo } from 'node:net'
+import type { Settings } from '../src/model'
+
+// The project metadata this test reads back out of a saved .mdtf file.
+type Meta = { name: string; snapshots: Settings[]; cursor: number }
 
 const image = process.env.PODMAN_IMAGE
-const pass = (text) => console.log('PASS', text)
-const sleep = (ms) => new Promise((done) => setTimeout(done, ms))
+const pass = (text: string) => console.log('PASS', text)
+const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms))
 const work = mkdtempSync(join(tmpdir(), 'romy-dtf-persistence-'))
 const freePort = () =>
-  new Promise((done) => {
+  new Promise<number>((done) => {
     const s = createServer().listen(0, '127.0.0.1', () => {
-      const { port } = s.address()
+      const { port } = s.address() as AddressInfo
       s.close(() => done(port))
     })
   })
 // The service accepts only its own host names. 8080 is the one that does not clash with the launcher.
 const port = image ? 8080 : await freePort()
 const origin = 'http://127.0.0.1:' + port
-const podman = (args, input) =>
+const podman = (args: string[], input?: string) =>
   execFileSync('podman', ['--connection', 'podman-machine-default', ...args], { input, encoding: 'utf8' })
 const newKey = () => randomBytes(32).toString('hex')
 
-let binary
+let binary: string | undefined
 if (!image) {
   let source = readFileSync('engine/src/main.rs', 'utf8')
   for (const [from, to] of [
@@ -49,7 +55,7 @@ if (!image) {
   const crate = join(work, 'crate')
   mkdirSync(crate)
   for (const path of ['Cargo.toml', 'Cargo.lock', 'engine/src']) cpSync(path, join(crate, path), { recursive: true })
-  writeFileSync(join(crate, 'engine/src/main.rs'), source.replaceAll('8080', port))
+  writeFileSync(join(crate, 'engine/src/main.rs'), source.replaceAll('8080', String(port)))
   execFileSync('cargo', ['build', '--quiet', '--offline', '--locked', '--release', '--bin', 'romy-dtf'], {
     cwd: crate,
     stdio: 'inherit',
@@ -58,13 +64,14 @@ if (!image) {
 }
 
 // One disposable installation: a data folder or volume, a key, and the process or container using them.
-const installs = []
-function install(label) {
+// Only removal is needed at the end, so naming that much avoids a circular type.
+const installs: { remove: () => Promise<void> }[] = []
+function install(label: string) {
   const name = `romy-dtf-test-${process.pid}-${label}`
   const dir = join(work, label)
-  let child,
+  let child: ChildProcess | undefined,
     key = newKey()
-  const exited = () => new Promise((done) => (child.exitCode ?? child.signalCode) === null ? child.once('exit', done) : done()) // prettier-ignore
+  const exited = () => new Promise<void>((done) => child && (child.exitCode ?? child.signalCode) === null ? child.once('exit', () => done()) : done()) // prettier-ignore
   const ready = async () => {
     for (let i = 0; i < 60; i++) {
       if (await fetch(origin + '/health').then((r) => r.ok, () => false)) return
@@ -91,16 +98,21 @@ function install(label) {
     link: () => origin + '/#key=' + key,
     async start() {
       if (image) podman(['start', name])
-      else
+      else {
+        assert(binary, 'the test binary must be built first')
         child = spawn(binary, {
           env: { TEST_DATA: join(dir, 'data'), TEST_KEY: join(dir, 'key') },
           stdio: ['ignore', 'inherit', 'inherit'],
         })
+      }
       await ready()
     },
-    async stop(signal = 'SIGTERM') {
-      if (image) return podman(signal === 'SIGKILL' ? ['kill', name] : ['stop', '--time', '15', name])
-      child.kill(signal)
+    async stop(signal: NodeJS.Signals = 'SIGTERM') {
+      if (image) {
+        podman(signal === 'SIGKILL' ? ['kill', name] : ['stop', '--time', '15', name])
+        return
+      }
+      child?.kill(signal)
       await exited()
     },
     // What Start.command --build does: a new container and key, the same volume.
@@ -111,7 +123,7 @@ function install(label) {
       create()
       await app.start()
     },
-    api: (path, init, bearer = key) =>
+    api: (path: string, init?: RequestInit, bearer = key) =>
       fetch(origin + path, { ...init, headers: { Authorization: 'Bearer ' + bearer } }),
     async stored() {
       const res = await app.api('/api/current')
@@ -119,12 +131,18 @@ function install(label) {
       const body = Buffer.from(await res.arrayBuffer())
       return { revision: body.readBigUInt64LE(0), bytes: body.subarray(8) }
     },
-    async put(bytes) {
+    async put(bytes: Uint8Array) {
       const { revision } = await app.stored()
-      assert.equal((await app.api('/api/current/' + revision, { method: 'POST', body: bytes })).status, 200)
+      assert.equal(
+        (await app.api('/api/current/' + revision, { method: 'POST', body: new Uint8Array(bytes) })).status,
+        200,
+      )
     },
     async remove() {
-      if (!image) return child?.kill('SIGKILL')
+      if (!image) {
+        child?.kill('SIGKILL')
+        return
+      }
       for (const args of [['rm', '--force', '--time', '0', name], ['volume', 'rm', name], ['secret', 'rm', name]])
         try {
           podman(args)
@@ -137,15 +155,21 @@ function install(label) {
   return app
 }
 
-const sha = (bytes) => createHash('sha256').update(bytes).digest()
+const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest()
+// The newest undo step. Every project this test writes has at least one.
+const latest = (meta: Meta) => {
+  const step = meta.snapshots.at(-1)
+  assert(step, 'the project has no undo steps')
+  return step
+}
 // An independent reading of the project container.
-const unpack = (file) => {
+const unpack = (file: Buffer): { meta: Meta; source: Buffer } => {
   assert.equal(file.toString('latin1', 0, 6), 'MDTF1\n')
   assert.deepEqual(file.subarray(-32), sha(file.subarray(0, -32)))
   const n = file.readUInt32BE(6)
-  return { meta: JSON.parse(file.toString('utf8', 10, 10 + n)), source: file.subarray(10 + n, -32) }
+  return { meta: JSON.parse(file.toString('utf8', 10, 10 + n)) as Meta, source: file.subarray(10 + n, -32) }
 }
-const raster = (width, height, color) => {
+const raster = (width: number, height: number, color: (x: number, y: number) => ArrayLike<number>) => {
   const p = new PNG({ width, height })
   for (let y = 0; y < height; y++)
     for (let x = 0; x < width; x++) p.data.set(color(x, y), (y * width + x) * 4)
@@ -163,14 +187,14 @@ const browser = await chromium.launch({
   executablePath: process.env.CHROMIUM_PATH,
   args: ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'],
 })
-const errors = [],
-  outside = []
+const errors: string[] = [],
+  outside: string[] = []
 async function session() {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } })
   context.setDefaultTimeout(20000)
-  return async (url) => {
+  return async (url: string) => {
     const page = await context.newPage()
-    const dialogs = []
+    const dialogs: string[] = []
     page.on('pageerror', (e) => errors.push(e.message))
     page.on('request', (r) => {
       if (!/^(file|blob|data):/.test(r.url()) && !r.url().startsWith(origin + '/')) outside.push(r.url())
@@ -179,25 +203,25 @@ async function session() {
       dialogs.push(d.type())
       d.accept()
     })
-    const button = (name) => page.getByRole('button', { name, exact: true })
-    const field = (label) => page.getByLabel(label, { exact: true })
+    const button = (name: string) => page.getByRole('button', { name, exact: true })
+    const field = (label: string) => page.getByLabel(label, { exact: true })
     const status = page.locator('.local')
     const tab = {
       page,
       dialogs,
       button,
-      status: async () => (await status.textContent()).trim(),
-      is: (text) => status.filter({ hasText: text }).waitFor(),
-      toast: (text) => page.locator('.toast', { hasText: text }).waitFor(),
+      status: async () => (await status.textContent())?.trim(),
+      is: (text: string) => status.filter({ hasText: text }).waitFor(),
+      toast: (text: string) => page.locator('.toast', { hasText: text }).waitFor(),
       name: () => page.locator('.filename strong').textContent(),
-      value: (label) => field(label).inputValue(),
+      value: (label: string) => field(label).inputValue(),
       async ready() {
         await page.waitForTimeout(30)
         await page.waitForFunction(
           () => !document.querySelector('footer .spin') && document.querySelector('header .primary:enabled'),
         )
       },
-      async go(to) {
+      async go(to: string) {
         await page.goto(to)
         await tab.ready()
       },
@@ -205,17 +229,17 @@ async function session() {
         await page.reload()
         await tab.ready()
       },
-      async set(label, v) {
+      async set(label: string, v: string | number) {
         await field(label).fill(String(v))
         await field(label).press('Enter')
         await tab.ready()
       },
-      async press(name) {
+      async press(name: string) {
         await button(name).click()
         await tab.ready()
       },
       // An edited or stored design asks before it is replaced. The untouched sample does not.
-      async open(name, buffer, { replace = true, shows = name } = {}) {
+      async open(name: string, buffer: Buffer, { replace = true, shows = name } = {}) {
         await page
           .locator('input[accept=".mdtf,.svg,.png"]')
           .setInputFiles({ name, mimeType: 'application/octet-stream', buffer })
@@ -223,7 +247,7 @@ async function session() {
         await page.locator('.filename strong', { hasText: shows }).waitFor()
         await tab.ready()
       },
-      async download(action) {
+      async download(action: () => Promise<unknown>) {
         const next = page.waitForEvent('download')
         await action()
         return readFileSync(await (await next).path())
@@ -242,8 +266,11 @@ async function session() {
       }),
       pixels: () =>
         page.evaluate(async () => {
-          const c = document.querySelectorAll('.sheet canvas')[1]
-          const { data } = c.getContext('2d').getImageData(0, 0, c.width, c.height)
+          const c = document.querySelectorAll('canvas')[1]
+          if (!c) throw Error('no processed canvas')
+          const ctx = c.getContext('2d')
+          if (!ctx) throw Error('no 2d context')
+          const { data } = ctx.getImageData(0, 0, c.width, c.height)
           const hash = await crypto.subtle.digest('SHA-256', data)
           return [c.width, c.height, ...new Uint8Array(hash)].join()
         }),
@@ -259,7 +286,8 @@ async function session() {
     return tab
   }
 }
-const same = (a, b, label) => assert.equal(Buffer.compare(a, b), 0, label)
+const same = (a: Uint8Array, b: Uint8Array, label: string) =>
+  assert.equal(Buffer.compare(a, b), 0, label)
 const saved = 'Saved locally',
   unsaved = 'Unsaved changes',
   conflict = 'Another tab saved changes. Download a copy before reloading.',
@@ -267,15 +295,16 @@ const saved = 'Saved locally',
   expired = 'Access expired. Download a project copy, then reopen from the Podman launcher.',
   relaunch = 'Reopen the private link from the Podman launcher.'
 const only = process.env.ONLY // Comma-separated step names, for diagnosis.
-const failures = []
-async function step(name, text, run) {
+const failures: string[] = []
+async function step(name: string, text: string, run: () => Promise<void>) {
   if (only && !only.split(',').includes(name)) return
   try {
     await run()
     pass(text)
   } catch (e) {
     failures.push(name)
-    console.log('FAIL', `[${name}]`, text, '\n ', e.message.split('\n').slice(0, 6).join('\n  '))
+    const detail = e instanceof Error ? e.message : String(e)
+    console.log('FAIL', `[${name}]`, text, '\n ', detail.split('\n').slice(0, 6).join('\n  '))
   }
 }
 
@@ -284,7 +313,7 @@ try {
   await app.start()
   const tabs = await session()
   let a = await tabs(app.link())
-  let backup
+  let backup: Buffer = Buffer.alloc(0)
 
   // Every step starts from this project, saved, in a single open tab.
   const begin = async () => {
@@ -309,7 +338,7 @@ try {
     same((await app.stored()).bytes, backup, 'autosave and portable copy')
     const { meta, source } = unpack(backup)
     same(source, photo, 'original artwork')
-    assert.equal(meta.snapshots.at(-1).ppi, 400)
+    assert.equal(latest(meta).ppi, 400)
     assert.equal(meta.cursor, meta.snapshots.length - 2)
     await a.reload()
     assert.deepEqual(a.dialogs, []) // Saved, so nothing to confirm.
@@ -340,7 +369,7 @@ try {
     await a.set('Width', 21)
     await a.is(saved)
     const winner = (await app.stored()).bytes
-    assert.equal(unpack(winner).meta.snapshots.at(-1).width, 21)
+    assert.equal(latest(unpack(winner).meta).width, 21)
     await b.set('Width', 22)
     await b.toast(conflict)
     assert.equal(await b.status(), unsaved)
@@ -364,11 +393,13 @@ try {
     await b.set('Width', 23)
     await b.toast(conflict)
     const copy = await b.copy()
-    assert.equal(unpack(copy).meta.snapshots.at(-1).width, 23)
+    assert.equal(latest(unpack(copy).meta).width, 23)
     same(unpack(copy).source, photo, 'artwork in the stale copy')
     await b.reload()
     await b.open('copy.mdtf', copy, { shows: 'diseño ñ.png' })
-    await b.page.waitForFunction(() => document.querySelector('[aria-label="Width"]').value === '23')
+    await b.page.waitForFunction(
+      () => document.querySelector<HTMLInputElement>('[aria-label="Width"]')?.value === '23',
+    )
     await b.is(saved)
     same((await app.stored()).bytes, copy, 'recovered copy')
     await b.close()
@@ -381,7 +412,7 @@ try {
     await sleep(1500)
     const states = [await a.status(), await b.status()]
     assert.deepEqual([...states].sort(), [saved, unsaved])
-    const width = unpack((await app.stored()).bytes).meta.snapshots.at(-1).width
+    const width = latest(unpack((await app.stored()).bytes).meta).width
     assert.equal(width, states[0] === saved ? 31 : 32)
     await b.close()
   })
@@ -395,7 +426,7 @@ try {
     await sleep(700)
     idle.forEach((s) => s.destroy())
     await a.is(saved)
-    assert.equal(unpack((await app.stored()).bytes).meta.snapshots.at(-1).width, 41)
+    assert.equal(latest(unpack((await app.stored()).bytes).meta).width, 41)
     await a.set('Width', 42)
     await a.is(saved)
   })
@@ -413,7 +444,7 @@ try {
     assert(lost > 0)
     await a.set('Width', 44)
     await a.is(saved)
-    assert.equal(unpack((await app.stored()).bytes).meta.snapshots.at(-1).width, 44)
+    assert.equal(latest(unpack((await app.stored()).bytes).meta).width, 44)
   })
 
   await step('stopped', 'with the app stopped, edits stay in the tab, can be downloaded and closing asks', async () => {
@@ -422,7 +453,7 @@ try {
     await a.set('Width', 45)
     await a.toast(failed)
     assert.equal(await a.status(), unsaved)
-    assert.equal(unpack(await a.copy()).meta.snapshots.at(-1).width, 45)
+    assert.equal(latest(unpack(await a.copy()).meta).width, 45)
     assert.deepEqual(await a.close(), ['beforeunload'])
     await app.start()
     same((await app.stored()).bytes, backup, 'stored project')
@@ -439,7 +470,7 @@ try {
     await app.start()
     await a.is(saved)
     assert.equal(await a.page.locator('.toast').count(), 0)
-    assert.equal(unpack((await app.stored()).bytes).meta.snapshots.at(-1).width, 47)
+    assert.equal(latest(unpack((await app.stored()).bytes).meta).width, 47)
     await a.set('Width', 48)
     await a.is(saved)
   })
@@ -475,7 +506,7 @@ try {
     await app.start()
     await a.set('Width', 51)
     await a.is(saved)
-    assert.equal(unpack((await app.stored()).bytes).meta.snapshots.at(-1).width, 51)
+    assert.equal(latest(unpack((await app.stored()).bytes).meta).width, 51)
   })
 
   await step('restart-stale', 'a restart does not let a stale tab overwrite newer work', async () => {
@@ -487,14 +518,14 @@ try {
     await app.start()
     await b.set('Width', 53)
     await b.toast(conflict)
-    assert.equal(unpack((await app.stored()).bytes).meta.snapshots.at(-1).width, 52)
+    assert.equal(latest(unpack((await app.stored()).bytes).meta).width, 52)
     await b.close()
   })
 
   await step('kill', 'ten forced stops during large saves always leave a complete project', async () => {
     await begin()
     const { meta } = unpack(backup)
-    const large = (i) => {
+    const large = (i: number) => {
       const json = Buffer.from(JSON.stringify({ ...meta, name: i + '.png' })),
         head = Buffer.from('MDTF1\n\0\0\0\0')
       head.writeUInt32BE(json.length, 6)
@@ -526,17 +557,18 @@ try {
     const old = app.key
     await app.replace()
     assert.notEqual(app.key, old)
-    for (const [path, init] of [
+    const stale: [path: string, init?: RequestInit][] = [
       ['/api/current'],
-      ['/api/current/0', { method: 'POST', body: backup }],
+      ['/api/current/0', { method: 'POST', body: new Uint8Array(backup) }],
       ['/api/render', { method: 'POST' }],
-    ])
+    ]
+    for (const [path, init] of stale)
       // The service answers before reading a refused body, so the client can see a reset instead of the 401.
-      assert.equal(await app.api(path, init, old).then((r) => r.status, () => init && 401), 401)
+      assert.equal(await app.api(path, init, old).then((r: Response) => r.status, () => init && 401), 401)
     same((await app.stored()).bytes, backup, 'refused requests change nothing')
     await a.set('Width', 61) // The old tab cannot save, says so and keeps the edit.
     await a.toast(expired)
-    assert.equal(unpack(await a.copy()).meta.snapshots.at(-1).width, 61)
+    assert.equal(latest(unpack(await a.copy()).meta).width, 61)
     const b = await tabs(app.link())
     assert.deepEqual([await b.settings(), await b.pixels()], before)
     assert.equal(await b.status(), saved)
@@ -565,7 +597,7 @@ try {
     assert.equal(await a.value('Width'), '15')
     await a.set('Width', 64)
     await a.is(saved)
-    assert.equal(unpack((await app.stored()).bytes).meta.snapshots.at(-1).width, 64)
+    assert.equal(latest(unpack((await app.stored()).bytes).meta).width, 64)
   })
 
   await step('update', 'a project autosaved by the first release opens and saves without loss', async () => {
@@ -612,7 +644,7 @@ try {
     await a.button('Recover').click()
     await a.button('Start again').click()
     await a.is(saved)
-    assert.equal(unpack((await app.stored()).bytes).meta.snapshots.at(-1).width, 71)
+    assert.equal(latest(unpack((await app.stored()).bytes).meta).width, 71)
     await a.reload()
     assert.equal(await a.value('Width'), '71')
   })

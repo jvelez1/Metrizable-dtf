@@ -11,8 +11,8 @@ podman --connection podman-machine-default info --format '{{.Host.Security.Rootl
   exit 1
 }
 ./mcp/build.sh
-node mcp/test.mjs
-node mcp/clients.mjs
+node --import tsx mcp/test.ts
+node --import tsx mcp/clients.ts
 
 # Test the real launcher with only its image tag replaced. Never remove a user's image.
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/romy-lifecycle.XXXXXXXX")

@@ -8,18 +8,37 @@ import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as wait } from 'node:timers/promises'
 
+// The two local control protocols: Codex app-server JSON-RPC, and the Claude
+// Code control channel. Only the fields this check reads are declared.
+type CodexReply = { id?: number; error?: unknown; result?: unknown }
+type ClaudeReply = {
+  type?: string
+  response: { request_id: string; subtype: string; response: unknown }
+}
+type Reply = CodexReply & Partial<ClaudeReply>
+type Discovered = { name: string; tools?: Record<string, unknown> }
+type Thread = { thread: { id: string } }
+type ServerStatus = { data: Discovered[] }
+type ToolResult = { structuredContent: unknown }
+type ClaudeStatus = {
+  mcpServers: { name: string; status: string; tools: { name: string }[] }[]
+}
+
 const launcher = fileURLToPath(new URL('./stdio.sh', import.meta.url))
 const server = 'romy_dtf_probe'
 const tool = 'romy_dtf_sample'
 const root = await mkdtemp(join(tmpdir(), 'romy-mcp-clients-'))
 
 const command = process.argv[2] ? resolve(process.argv[2]) : join(root, 'podman-probe')
-const quote = (value) => "'" + value.replaceAll("'", "'\\''") + "'"
+const quote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'"
 
-async function run(name, args, check) {
+type Request = <T>(method: string, params?: Record<string, unknown>) => Promise<T>
+type Send = (message: Record<string, unknown>) => void
+
+async function run(name: string, args: string[], check: (request: Request, send: Send) => Promise<void>) {
   const cwd = join(root, name)
   await mkdir(cwd)
-  const env = {
+  const env: NodeJS.ProcessEnv = {
     PATH: process.env.PATH,
     HOME: cwd,
     CODEX_HOME: join(root, 'codex-config'),
@@ -28,8 +47,10 @@ async function run(name, args, check) {
     DISABLE_AUTOUPDATER: '1',
   }
   const proc = spawn(name, args, { cwd, env, stdio: ['pipe', 'pipe', 'ignore'] })
-  const lines = createInterface({ input: proc.stdout })[Symbol.asyncIterator]()
-  const done = new Promise((resolve) => {
+  assert(proc.stdout && proc.stdin, name + ' must expose piped stdio')
+  const { stdout, stdin } = proc
+  const lines = createInterface({ input: stdout })[Symbol.asyncIterator]()
+  const done = new Promise<number | null>((resolve) => {
     proc.once('error', () => resolve(-1))
     proc.once('close', resolve)
   })
@@ -38,12 +59,11 @@ async function run(name, args, check) {
     timedOut = true
     proc.kill('SIGKILL')
   }, 45000)
-  proc.stdin.on('error', () => {}) // The next read reports early exit.
+  stdin.on('error', () => {}) // The next read reports early exit.
   let id = 0
-  function send(message) {
-    proc.stdin.write(JSON.stringify(message) + '\n')
-  }
-  async function request(method, params = {}) {
+  const send: Send = (message) => void stdin.write(JSON.stringify(message) + '\n')
+  // Each control method answers with its own documented payload, named by the caller.
+  const request: Request = async <T,>(method: string, params: Record<string, unknown> = {}) => {
     const current = ++id
     send(
       name === 'codex'
@@ -53,20 +73,20 @@ async function run(name, args, check) {
     while (true) {
       const line = await lines.next()
       if (line.done) throw Error(name + (timedOut ? ' timed out' : ' stopped before responding'))
-      const reply = JSON.parse(line.value)
+      const reply: Reply = JSON.parse(line.value)
       if (name === 'codex' && reply.id === current) {
         if (reply.error) throw Error('Codex rejected ' + method)
-        return reply.result
+        return reply.result as T
       }
-      if (reply.type === 'control_response' && reply.response.request_id === String(current)) {
+      if (reply.type === 'control_response' && reply.response?.request_id === String(current)) {
         if (reply.response.subtype !== 'success') throw Error('Claude Code rejected ' + method)
-        return reply.response.response
+        return reply.response.response as T
       }
     }
   }
   try {
     await check(request, send)
-    proc.stdin.end()
+    stdin.end()
     assert.equal(await done, 0, name + ' did not exit cleanly')
   } finally {
     clearTimeout(timer)
@@ -79,6 +99,7 @@ try {
   // Only the Podman CLI needs the operator's machine configuration. Both AI
   // clients use disposable homes. No host paths are mounted into the container.
   if (!process.argv[2]) {
+    assert(process.env.HOME, 'the launcher needs the operator HOME to find the Podman machine')
     await writeFile(
       command,
       '#!/bin/sh\nexport HOME=' + quote(process.env.HOME) + '\nexec ' + quote(launcher) + '\n',
@@ -96,15 +117,23 @@ try {
       capabilities: { experimentalApi: true },
     })
     send({ method: 'initialized', params: {} })
-    const { thread } = await request('thread/start', {
+    const { thread } = await request<Thread>('thread/start', {
       ephemeral: true,
       approvalPolicy: 'never',
       sandbox: 'read-only',
     })
-    const { data } = await request('mcpServerStatus/list', { threadId: thread.id, serverName: server })
+    const { data } = await request<ServerStatus>('mcpServerStatus/list', {
+      threadId: thread.id,
+      serverName: server,
+    })
     const entry = data.find((s) => s.name === server)
     assert.deepEqual(Object.keys(entry?.tools ?? {}), [tool], 'Codex discovery failed')
-    const result = await request('mcpServer/tool/call', { threadId: thread.id, server, tool, arguments: {} })
+    const result = await request<ToolResult>('mcpServer/tool/call', {
+      threadId: thread.id,
+      server,
+      tool,
+      arguments: {},
+    })
     assert.deepEqual(result.structuredContent, {
       synthetic: true,
       editorConnected: false,
@@ -136,7 +165,7 @@ try {
     async (request) => {
       await request('initialize')
       for (let i = 0; i < 60; i++) {
-        const { mcpServers } = await request('mcp_status')
+        const { mcpServers } = await request<ClaudeStatus>('mcp_status')
         const entry = mcpServers.find((item) => item.name === server)
         if (entry?.status === 'connected') {
           assert.deepEqual(

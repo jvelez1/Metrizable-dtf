@@ -19,7 +19,7 @@ import {
   shapes,
   finest,
 } from '../src/model'
-import type { Engine } from '../src/model'
+import { loadEngine, sourceOf } from './support'
 import { applied, builtin, capture, parse } from '../src/recipes'
 import { readFileSync } from 'node:fs'
 import { png } from '../src/png'
@@ -113,12 +113,13 @@ test('later settings are validated, and stored only when they change something',
     highlights: 0,
   }
   assert.deepEqual(check(all), all)
-  const head = header({ ...all, reduction: 24 }, { width: 10, height: 10 } as never)
+  const head = header({ ...all, reduction: 24 }, sourceOf('a.svg', '', 10, 10))
   assert.deepEqual([...head.slice(19, 29)], [7, 60, 0, 50, 400, 20, 300, 40, 1500, 9])
   assert.equal(head[6] & 128, 128)
   // Without separate tones the three values are the same.
-  const plain = header({ ...base, reduction: 24 }, { width: 10, height: 10 } as never)
+  const plain = header({ ...base, reduction: 24 }, sourceOf('a.svg', '', 10, 10))
   assert.deepEqual([plain[9], plain[20], plain[21]], [24, 24, 24])
+  // Deliberately invalid input: the assertions below prove check() refuses it at runtime.
   for (const bad of [{ shadows: 5 }, { clean: 1 }, { dot: '1' }, { other: 1 }, { wear: null }])
     assert.throws(() => check({ ...base, ...bad } as never), /project/, JSON.stringify(bad))
   for (const bad of [{ dot: 0 }, { dot: NaN }, { wear: 101 }, { seed: 1.5 }, { detailWidth: 3 }, { shadows: -1, highlights: 0 }]) // prettier-ignore
@@ -228,8 +229,7 @@ test('PNG header physics, malformed streams and oversize inputs', () => {
   assert.throws(() => inspect('oversize.png', valid), /size/)
 })
 test('actual WASM gives the expected full size and blocks invalid screen pitch', async () => {
-  const { instance } = await WebAssembly.instantiate(readFileSync('src/engine.wasm'))
-  const engine = instance.exports as unknown as Engine
+  const engine = await loadEngine()
   const d = inspect('test.svg', source)
   const h = header({ ...base, width: 254 }, d)
   rust(engine, h)
@@ -238,14 +238,13 @@ test('actual WASM gives the expected full size and blocks invalid screen pitch',
   assert.throws(() => rust(engine, header({ ...base, width: 2000, ppi: 1200 }, d)), /size/)
 })
 test('thinnest ink and gap match what the engine draws', async () => {
-  const { instance } = await WebAssembly.instantiate(readFileSync('src/engine.wasm'))
-  const engine = instance.exports as unknown as Engine
+  const engine = await loadEngine()
   // One 300 px cell per inch, sampled along a line through it. Steps are in pixels.
   const size = 600
   const run = (shape: (typeof shapes)[number], reduction: number, dx: number, dy: number, gap: boolean) => {
     const settings = { ...base, width: 50.8, lpi: 1, angle: 0, screen: true, smooth: false, shape, reduction }
     const px = new Uint8ClampedArray(size * size * 4).fill(255)
-    rust(engine, header(settings, { width: size, height: size } as never, size, size), px)
+    rust(engine, header(settings, sourceOf('cell.svg', '', size, size), size, size), px)
     let [x, y] = gap && shape !== 'square' && shape !== 'ellipse' ? [300, 300] : [150, 150]
     const ink = () => px[(y * size + x) * 4 + 3] > 0
     while (gap && ink()) [x, y] = [x + dx, y + dy]

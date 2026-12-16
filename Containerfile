@@ -11,9 +11,12 @@ FROM docker.io/library/node:22-bookworm-slim AS editor
 WORKDIR /build
 COPY package.json package-lock.json ./
 RUN npm ci --include=dev --ignore-scripts --no-audit --no-fund
-COPY index.html vite.config.ts tsconfig.json THIRD_PARTY.md ./
+COPY index.html vite.config.ts tsconfig.json tsconfig.base.json tsconfig.node.json THIRD_PARTY.md ./
 COPY src/ src/
 COPY tests/ tests/
+# npm run check type checks these too, so the image must not silently skip them.
+COPY mcp/ mcp/
+COPY scripts/ scripts/
 COPY --from=engine /build/target/wasm32-unknown-unknown/release/romy_dtf.wasm src/engine.wasm
 RUN npm run check && npm run build && npm test
 

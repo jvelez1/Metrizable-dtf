@@ -13,7 +13,7 @@ try {
     acceptDownloads: true,
   })
   page.setDefaultTimeout(20000)
-  const errors = []
+  const errors: string[] = []
   page.on('request', (request) => {
     if (/^https?:/.test(request.url())) errors.push(request.url())
   })
@@ -22,7 +22,7 @@ try {
     if (msg.type() === 'error') errors.push(msg.text())
   })
   await page.goto(pathToFileURL(resolve('dist/index.html')).href)
-  const button = (name) => page.getByRole('button', { name, exact: true })
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
   const ready = async () => page.locator('header .primary:enabled').waitFor()
   await page.locator('header .primary:enabled, .canvasError').first().waitFor()
   assert.deepEqual(await page.locator('.canvasError').allTextContents(), [])
@@ -38,16 +38,21 @@ try {
   ))
   assert.equal(await page.locator('.rule:visible').count(), 2)
   const sheet = page.locator('.sheet')
-  const fit = await sheet.boundingBox()
+  const box = async () => {
+    const found = await sheet.boundingBox()
+    assert(found, 'the sheet must be laid out')
+    return found
+  }
+  const fit = await box()
   await page.mouse.move(fit.x + fit.width / 2, fit.y + fit.height / 2)
   await page.mouse.down()
   await page.mouse.move(fit.x + fit.width / 2 + 40, fit.y + fit.height / 2)
   await page.mouse.up()
-  assert(Math.abs((await sheet.boundingBox()).x - fit.x - 40) < 1)
+  assert(Math.abs((await box()).x - fit.x - 40) < 1)
   await page.keyboard.press('f')
-  assert(Math.abs((await sheet.boundingBox()).x - fit.x) < 1)
+  assert(Math.abs((await box()).x - fit.x) < 1)
   await button('Zoom in').click()
-  assert((await sheet.boundingBox()).width > fit.width)
+  assert((await box()).width > fit.width)
   await page.keyboard.press('1')
   await ready()
   assert.equal((await page.locator('.zoom').innerText()).trim(), '100%')
@@ -80,6 +85,7 @@ try {
   await button('Download PNG').click()
   const file = await next
   const p = await file.path()
+  assert(p, 'the download must have a local path')
   const image = PNG.sync.read(await readFile(p))
   assert.equal(image.width, 600)
   assert.equal(image.height, 686)

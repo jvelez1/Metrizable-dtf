@@ -15,7 +15,7 @@
 
 ## Checkpoints 6 and 7 · integration review, 15 December 2026
 
-**Issue #1, automated.** The offline [Chromium test](tests/browser.mjs) from 013a51e passed in the browser runs recorded for the project and export review below. At 1280 × 800 it checks the local font and worker, keyboard focus, rulers, pan, fit, zoom, split view, EN → ES → EN, translated LPI errors, PNG download and reimport. It fails on HTTP requests or reported page errors.
+**Issue #1, automated.** The offline [Chromium test](tests/browser.ts) from 013a51e passed in the browser runs recorded for the project and export review below. At 1280 × 800 it checks the local font and worker, keyboard focus, rulers, pan, fit, zoom, split view, EN → ES → EN, translated LPI errors, PNG download and reimport. It fails on HTTP requests or reported page errors.
 
 **Issue #1, manual.** Opened a local integration build of #27, #28 and #30 in Brave on Apple Silicon. Checked the sample, dark editor, icons, focus indicator, actual pixels, fit, language switch, preflight and Spanish export review. No clipping was apparent in these views. The Mac stayed connected. Offline isolation was part of the automated runs.
 
@@ -64,7 +64,7 @@ Dot positions and some edge pixels differ slightly from e982020, so a saved proj
 
 ## Issue #3 · project recovery and the downloaded PNG
 
-Tested on 15 December 2026 on an Apple M5 Pro with macOS 26.6.2, from main at e3c4bd4 plus the fixes below. The offline bundle ran in headless Chromium 148 with public-safe fixtures. `npm run verify` and all three browser scripts passed, which also covers the browser confirmation left pending in #18. `npm run test:browser` repeats the browser part. The new script is [tests/project.mjs](tests/project.mjs).
+Tested on 15 December 2026 on an Apple M5 Pro with macOS 26.6.2, from main at e3c4bd4 plus the fixes below. The offline bundle ran in headless Chromium 148 with public-safe fixtures. `npm run verify` and all three browser scripts passed, which also covers the browser confirmation left pending in #18. `npm run test:browser` repeats the browser part. The new script is [tests/project.ts](tests/project.ts).
 
 | Check | Result |
 | --- | --- |
@@ -93,6 +93,10 @@ A confirmed size is saved in the project. Since #25 confirming is an undo step, 
 **Open findings, not changed here**
 
 - Headless Chromium only. Safari, Firefox, the visible macOS file dialogs and physical prints were not tested.
+
+## TypeScript and the native compiler
+
+The remaining hand-written JavaScript moved to strict TypeScript and the tests, scripts and MCP tools are type checked for the first time. The bundle is byte-identical and the deterministic test artifacts are unchanged. TypeScript 7, the native Go compiler, passed a diagnostic-parity comparison and runs as an optional parallel check; the required build stays on TypeScript 6. [The record](docs/acceptance/typescript-migration.md) lists the benchmarks, what was blocked and what was left off.
 
 ## Later decisions
 

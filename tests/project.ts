@@ -8,15 +8,28 @@ import { resolve } from 'node:path'
 import { insertChunk } from './png-fixture.mjs'
 import { PNG } from 'pngjs'
 import assert from 'node:assert/strict'
+import type { Page } from 'playwright'
+import type { PNG as PNGImage } from 'pngjs'
+import type { Settings } from '../src/model'
 
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH })
-const pass = (text) => console.log('PASS', text)
-const errors = [],
-  outside = []
+const pass = (text: string) => console.log('PASS', text)
+const errors: string[] = [],
+  outside: string[] = []
 try {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, offline: true })
   context.setDefaultTimeout(30000)
-  let page, dialogs, downloads
+  type Meta = { name: string; snapshots: Settings[]; cursor: number; confirmed?: boolean }
+  // The page records whether the editor claimed the shortcut, for the test to read back.
+  type KeyLog = Window & { handled?: boolean }
+  // The newest undo step. Every project saved here has at least one.
+  const latest = (meta: Meta) => {
+    const step = meta.snapshots.at(-1)
+    assert(step, 'the project has no undo steps')
+    return step
+  }
+  // tab() assigns all three before the first step runs.
+  let page!: Page, dialogs!: string[], downloads!: string[]
   const tab = async () => {
     page = await context.newPage()
     dialogs = []
@@ -41,12 +54,12 @@ try {
     await closed
     return dialogs
   }
-  const button = (name) => page.getByRole('button', { name, exact: true })
-  const toggle = (name) => page.getByRole('switch', { name, exact: true })
-  const field = (label) => page.getByLabel(label, { exact: true })
-  const value = (label) => field(label).inputValue()
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const toggle = (name: string) => page.getByRole('switch', { name, exact: true })
+  const field = (label: string) => page.getByLabel(label, { exact: true })
+  const value = (label: string) => field(label).inputValue()
   const artwork = () => page.locator('.filename strong').textContent()
-  const status = async () => (await page.locator('.local').textContent()).trim()
+  const status = async () => (await page.locator('.local').textContent())?.trim()
   const modal = () => page.locator('dialog')
   const ready = async () => {
     await page.waitForTimeout(30)
@@ -54,27 +67,29 @@ try {
       () => !document.querySelector('footer .spin') && document.querySelector('header .primary:enabled'),
     )
   }
-  const type = async (label, v) => {
+  const type = async (label: string, v: string | number) => {
     await field(label).fill(String(v))
     await field(label).press('Enter')
   }
-  const set = async (label, v) => {
+  const set = async (label: string, v: string | number) => {
     await type(label, v)
     await ready()
   }
-  const slide = async (label, v) => {
+  const slide = async (label: string, v: string | number) => {
     await field(label).fill(String(v))
     await ready()
   }
-  const press = async (name) => {
+  const press = async (name: string) => {
     await button(name).click()
     await ready()
   }
-  const downloaded = async (action) => {
+  const downloaded = async (action: () => Promise<unknown>) => {
     const next = page.waitForEvent('download')
     await action()
     const file = await next
-    return { name: file.suggestedFilename(), bytes: readFileSync(await file.path()) }
+    const path = await file.path()
+    assert(path, 'the download must have a local path')
+    return { name: file.suggestedFilename(), bytes: readFileSync(path) }
   }
   const save = () => downloaded(() => button('Save project').click())
   const exportPNG = async () => {
@@ -84,26 +99,29 @@ try {
     return file
   }
   // Uses the visible button and the file chooser it opens.
-  const choose = async (name, buffer, opener = 'Open project') => {
+  const choose = async (name: string, buffer: string | Uint8Array, opener = 'Open project') => {
     const chooser = page.waitForEvent('filechooser')
     await button(opener).click()
     await (await chooser).setFiles({ name, mimeType: 'application/octet-stream', buffer: Buffer.from(buffer) })
   }
-  const open = async (name, buffer) => {
+  const open = async (name: string, buffer: string | Uint8Array) => {
     await choose(name, buffer)
     await press('Replace')
   }
-  const canvas = async (index) => {
+  const canvas = async (index: number) => {
     const { w, h, text } = await page.evaluate((i) => {
-      const c = document.querySelectorAll('.sheet canvas')[i]
-      const { data } = c.getContext('2d').getImageData(0, 0, c.width, c.height)
+      const c = document.querySelectorAll<HTMLCanvasElement>('.sheet canvas')[i]
+      if (!c) throw Error('no canvas ' + i)
+      const ctx = c.getContext('2d')
+      if (!ctx) throw Error('no 2d context')
+      const { data } = ctx.getImageData(0, 0, c.width, c.height)
       let text = ''
       for (let n = 0; n < data.length; n += 32768)
         text += String.fromCharCode(...data.subarray(n, n + 32768))
       return { w: c.width, h: c.height, text: btoa(text) }
     }, index)
     const data = Buffer.from(text, 'base64')
-    return { w, h, data, at: (x, y) => [...data.subarray((y * w + x) * 4, (y * w + x) * 4 + 4)] }
+    return { w, h, data, at: (x: number, y: number) => [...data.subarray((y * w + x) * 4, (y * w + x) * 4 + 4)] }
   }
   const settings = async () => ({
     width: await value('Width'),
@@ -118,21 +136,25 @@ try {
     fine: await toggle('Fine detail').getAttribute('aria-checked'),
     smooth: await page.getByLabel('Smooth edges').isChecked(),
   })
-  const raster = (width, height, color) => {
+  const raster = (width: number, height: number, color: (x: number, y: number) => ArrayLike<number>) => {
     const p = new PNG({ width, height })
     for (let y = 0; y < height; y++)
       for (let x = 0; x < width; x++) p.data.set(color(x, y), (y * width + x) * 4)
     return PNG.sync.write(p)
   }
   const density = [0, 0, 0x2e, 0x23, 0, 0, 0x2e, 0x23, 1] // 11,811 px/m
-  const tagged = (png) => insertChunk(png, 'pHYs', density)
-  const sha = (bytes) => createHash('sha256').update(bytes).digest()
+  const tagged = (png: Uint8Array) => insertChunk(png, 'pHYs', density)
+  const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest()
   // An independent reading of the project container.
-  const unpack = (file) => {
+  const unpack = (file: Buffer) => {
     assert.equal(file.toString('latin1', 0, 6), 'MDTF1\n')
     assert.deepEqual(file.subarray(-32), sha(file.subarray(0, -32)))
     const n = file.readUInt32BE(6)
-    return { n, meta: JSON.parse(file.toString('utf8', 10, 10 + n)), source: file.subarray(10 + n, -32) }
+    return {
+      n,
+      meta: JSON.parse(file.toString('utf8', 10, 10 + n)) as Meta,
+      source: file.subarray(10 + n, -32),
+    }
   }
   mkdirSync('test-results', { recursive: true })
   const summit = readFileSync('src/summit.svg')
@@ -182,7 +204,9 @@ try {
     [0, 0, 0],
   )
   await choose(project.name, project.bytes)
-  await page.waitForFunction(() => document.querySelector('[aria-label="Width"]').value === '254')
+  await page.waitForFunction(
+    () => document.querySelector<HTMLInputElement>('[aria-label="Width"]')?.value === '254',
+  )
   await ready()
   assert.equal(await artwork(), 'Summit Trail Club.svg')
   assert.deepEqual(await settings(), edited)
@@ -209,7 +233,7 @@ try {
   assert.equal(await status(), 'Local file')
   assert.deepEqual(await close(), [])
   await tab()
-  assert.match(await page.locator('.local').getAttribute('title'), /File mode · download a project/)
+  assert.match((await page.locator('.local').getAttribute('title')) ?? '', /File mode · download a project/)
   await set('Width', 111)
   assert.equal(await status(), 'Unsaved changes')
   await page.waitForTimeout(800) // Longer than the hosted autosave delay.
@@ -221,11 +245,11 @@ try {
 
   // 3. Keyboard save commits the number being typed instead of saving the web page.
   await page.evaluate(() =>
-    addEventListener('keydown', (e) => (window.handled = e.defaultPrevented)),
+    addEventListener('keydown', (e) => ((window as KeyLog).handled = e.defaultPrevented)),
   )
   await field('Width').fill('254')
   const typed = await downloaded(() => page.keyboard.press('Meta+s'))
-  assert.equal(unpack(typed.bytes).meta.snapshots.at(-1).width, 254)
+  assert.equal(latest(unpack(typed.bytes).meta).width, 254)
   await ready()
   await page.getByLabel('Smooth edges').uncheck()
   await page.keyboard.press('Meta+z')
@@ -234,19 +258,19 @@ try {
   await page.keyboard.press('Meta+e')
   await button('Download PNG').waitFor()
   await page.keyboard.press('Meta+s')
-  assert(await page.evaluate(() => window.handled))
+  assert(await page.evaluate(() => (window as KeyLog).handled))
   await button('Cancel').click()
   assert.equal(downloads.length, 1)
   pass('⌘S saves the project with the value being typed, ⌘Z works after a checkbox')
 
   // 4. Damaged projects are refused. The current design, history and pixels stay.
-  const flip = (i) => {
+  const flip = (i: number) => {
     const copy = Buffer.from(project.bytes)
     copy[i < 0 ? copy.length + i : i] ^= 1
     return copy
   }
   // Valid checksum around invalid metadata.
-  const sealed = (metadata) => {
+  const sealed = (metadata: string) => {
     const json = Buffer.from(metadata),
       head = Buffer.from('MDTF1\n\0\0\0\0')
     head.writeUInt32BE(json.length, 6)
@@ -257,7 +281,7 @@ try {
     shown = await canvas(1)
   const invalid = 'Invalid or unsupported project.',
     damaged = 'Project checksum failed.'
-  for (const [label, data, text] of [
+  const broken: [label: string, data: Uint8Array, text: string][] = [
     ['first byte', flip(0), invalid],
     ['version', flip(4), invalid],
     ['empty', Buffer.alloc(0), invalid],
@@ -271,7 +295,8 @@ try {
     ['setting out of range', sealed(JSON.stringify({ ...meta, snapshots: [{ ...meta.snapshots[0], lpi: 999 }], cursor: 0 })), invalid], // prettier-ignore
     ['cursor out of range', sealed(JSON.stringify({ ...meta, cursor: 6 })), invalid],
     ['missing name', sealed(JSON.stringify({ ...meta, name: 3 })), invalid],
-  ]) {
+  ]
+  for (const [label, data, text] of broken) {
     await choose('copy.mdtf', data)
     await page.locator('.toast', { hasText: text }).waitFor()
     assert.equal(await modal().isVisible(), false, label)
@@ -311,7 +336,7 @@ try {
     partial = 'Check partial opacity and screened gaps with your supplier.',
     opaque = 'No clear pixels detected. Check the background.',
     nothing = 'No ink left'
-  const red = (a) => (x) => [200, 30, 60, x < 30 ? 0 : a]
+  const red = (a: number) => (x: number) => [200, 30, 60, x < 30 ? 0 : a]
   await open('clean.png', tagged(raster(300, 150, red(255))))
   assert.equal(await value('Width'), '25.4')
   assert.deepEqual(await warnings(), [])
@@ -401,11 +426,12 @@ try {
   writeFileSync('test-results/issue-3-summit-254mm.png', final.bytes) // For external decoders.
   pass('export cancels with the button and Escape without a download, then succeeds on retry')
 
-  const chunks = []
+  const chunks: [id: string, data: Buffer][] = []
   for (let i = 8; i < final.bytes.length; i += 12 + final.bytes.readUInt32BE(i))
     chunks.push([final.bytes.toString('latin1', i + 4, i + 8), final.bytes.subarray(i + 8, i + 8 + final.bytes.readUInt32BE(i))]) // prettier-ignore
   assert.deepEqual(chunks.map(([id]) => id), ['IHDR', 'sRGB', 'pHYs', 'IDAT', 'IEND'])
   const [ihdr, srgb, phys] = chunks.map(([, data]) => data)
+  assert(ihdr && srgb && phys, 'the export must carry IHDR, sRGB and pHYs')
   assert.deepEqual([ihdr.readUInt32BE(0), ihdr.readUInt32BE(4), ...ihdr.subarray(8)], [3000, 3429, 8, 6, 0, 0, 0])
   assert.deepEqual([...srgb], [0])
   assert.deepEqual([phys.readUInt32BE(0), phys.readUInt32BE(4), phys[8]], [11811, 11811, 1])
@@ -416,19 +442,24 @@ try {
   const exact = await canvas(1)
   assert.deepEqual([exact.w, exact.h], [3000, 3429])
   // A canvas stores premultiplied color. Pass the decoded file through one before comparing.
-  const differing = (image) =>
+  const differing = (image: PNGImage) =>
     page.evaluate(
-      async ([encoded, w, h]) => {
+      async ([encoded, w, h]: [string, number, number]) => {
         const rgba = Uint8ClampedArray.from(atob(encoded), (c) => c.charCodeAt(0))
         const c = new OffscreenCanvas(w, h).getContext('2d')
+        if (!c) throw Error('no offscreen context')
         c.putImageData(new ImageData(rgba, w, h), 0, 0)
+        const onscreen = document
+          .querySelectorAll<HTMLCanvasElement>('.sheet canvas')[1]
+          ?.getContext('2d')
+        if (!onscreen) throw Error('no processed canvas')
         const file = c.getImageData(0, 0, w, h).data,
-          shown = document.querySelectorAll('.sheet canvas')[1].getContext('2d').getImageData(0, 0, w, h).data
+          shown = onscreen.getImageData(0, 0, w, h).data
         let count = Math.abs(file.length - shown.length)
         for (let i = 0; i < file.length; i++) if (file[i] !== shown[i]) count++
         return count
       },
-      [image.data.toString('base64'), image.width, image.height],
+      [image.data.toString('base64'), image.width, image.height] as [string, number, number],
     )
   assert.equal(await differing(decoded), 0)
   let alphaDiff = 0,
@@ -459,7 +490,7 @@ try {
   const corners = '<svg xmlns="http://www.w3.org/2000/svg" width="40mm" height="20mm" viewBox="0 0 40 20"><path fill="#f00" d="M0 0h10v5H0z"/><path fill="#0f0" d="M30 0h10v5H30z"/><path fill="#00f" d="M0 15h10v5H0z"/></svg>' // prettier-ignore
   await open('corners.svg', corners)
   const oriented = PNG.sync.read((await exportPNG()).bytes)
-  const at = (x, y) => [...oriented.data.subarray((y * oriented.width + x) * 4, (y * oriented.width + x) * 4 + 4)]
+  const at = (x: number, y: number) => [...oriented.data.subarray((y * oriented.width + x) * 4, (y * oriented.width + x) * 4 + 4)]
   assert.deepEqual([oriented.width, oriented.height], [472, 236])
   assert.deepEqual(
     [at(5, 5), at(466, 5), at(5, 230), at(466, 230)],
@@ -530,7 +561,9 @@ try {
   await close()
   await tab()
   await choose(png.name, png.bytes)
-  await page.waitForFunction(() => document.querySelector('[aria-label="Width"]').value === '12')
+  await page.waitForFunction(
+    () => document.querySelector<HTMLInputElement>('[aria-label="Width"]')?.value === '12',
+  )
   await ready()
   assert.equal(await artwork(), 'diseño ñ.png')
   await press('Undo')
@@ -541,11 +574,11 @@ try {
   pass('PNG project keeps its original bytes, physical size and accented name')
 
   // 9. Issue #25. An SVG without a print size asks for the document resolution.
-  const page25 = (size) =>
+  const page25 = (size: string) =>
     `<svg xmlns="http://www.w3.org/2000/svg" ${size}><path d="M0 0h200v200z" fill="#f00010"/></svg>`
   const resolution = () => field('Document resolution')
   const use = () => button('Use this size')
-  const fresh = async (size) => {
+  const fresh = async (size: string) => {
     await open('page.svg', page25(size))
     assert.equal(await resolution().inputValue(), '0')
     assert(await use().isDisabled())
@@ -602,7 +635,7 @@ try {
   assert(await button('Undo').isDisabled())
   await resolution().selectOption('96')
   await use().click()
-  const settled = async (yes) => {
+  const settled = async (yes: boolean) => {
     assert.equal(await value('Width'), '25.4')
     assert.equal(await resolution().count(), yes ? 0 : 1)
     assert.equal((await warnings()).includes(inferred), !yes)
