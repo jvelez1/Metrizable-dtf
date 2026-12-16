@@ -1,8 +1,8 @@
 # Artwork, garment and production specification
 
-[Plan](../../PLAN.md) · [Architecture](architecture.md) · [Acceptance roadmap](roadmap.md)
+[Plan](README.md) · [Architecture](architecture.md) · [Acceptance roadmap](roadmap.md)
 
-The [current limits](../../README.md#scope-and-limits) govern e982020. The extensions below describe intended behavior for later approval. Measurement, printability and physical validation are separate questions.
+See the [user guide](../guide.md#artwork-limits) for current limits. The extensions below describe intended behavior for later approval. Measurement, printability and physical validation are separate questions.
 
 ## Import and spatial model
 
@@ -103,7 +103,7 @@ Current checks cover import restrictions, size and sample limits, inferred scale
 
 Use [PNG density and color metadata](https://www.w3.org/TR/png-3/). Future SVG export preserves supported vectors, outlines or embeds licensed text appropriately and identifies raster effects. TIFF needs explicit bit depth, alpha and profile handling. PDF needs page boxes, transparency, spot and separation checks. DXF needs units, layers and closure checks. Generate collision-safe filenames containing design, variant, size, revision and profile when appropriate. Keep marks outside the art unless explicitly requested.
 
-[DTI por Metros' transfer listing](https://dtipormetros.com/products/dtf-por-metros-impresiones-de-alta-calidad) describes 56 × 100 cm, 300 ppi and transparent PNG or PDF alongside a CMYK request. Confirm how the [separate builder](https://dtipormetros.com/products/gang-sheet-builder-dtf) handles individual sRGB artwork, size, white ink and mirroring. No upload or physical result is recorded.
+The editor uses 560 × 1,000 mm as an example sheet and 300 ppi as a resolution reference. Neither value certifies compatibility with a printer. Verify color conversion, transparency, underbase, scale and mirroring for each workflow before production.
 
 ## Batch, film and cost
 

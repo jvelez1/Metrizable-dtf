@@ -4,6 +4,8 @@ version = "0.2.0"
 edition = "2021"
 rust-version = "1.88"
 publish = false
+license = "MPL-2.0"
+repository = "https://github.com/jvelez1/romy-dtf"
 
 [dependencies]
 romy-dtf = { path = ".." }

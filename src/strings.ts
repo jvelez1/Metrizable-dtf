@@ -104,7 +104,7 @@ const es: Record<string, string> = {
   Output: 'Salida',
   Transfer: 'Transferencia',
   'Transparent PNG': 'PNG transparente',
-  'DTF for DTI por Metros': 'DTF para DTI por Metros',
+  'Before printing': 'Antes de imprimir',
   'Individual design': 'Diseño individual',
   'Print checks': 'Verificación de impresión',
   'Final dimensions': 'Medidas finales',
@@ -122,23 +122,23 @@ const es: Record<string, string> = {
   Cancel: 'Cancelar',
   'Download PNG': 'Descargar PNG',
   'Processing…': 'Procesando…',
-  'Check the size in the supplier’s builder after upload.':
-    'Comprueba el tamaño en el montador del proveedor tras subir el archivo.',
-  'PNG is RGB. Confirm color conversion and white ink handling with the supplier.':
-    'PNG utiliza RGB. Confirma la conversión de color y la base blanca con el proveedor.',
-  'No supplier sample has been verified.': 'Sin muestra física verificada.',
+  'Check the final size in your print software.':
+    'Comprueba el tamaño final en el programa de impresión.',
+  'This PNG uses sRGB. Check color conversion and white ink settings.':
+    'El PNG usa sRGB. Revisa la conversión de color y los ajustes de tinta blanca.',
+  'Confirm the result with a test print.': 'Confirma el resultado con una prueba de impresión.',
   'This preview is reduced. Fine dots may be hidden.':
     'Vista reducida. Puede que no se vean los puntos finos.',
   'Export resolution is below the 300 ppi reference.':
     'La resolución de exportación es inferior a la referencia de 300 ppp.',
   'Source resolution below 300 ppi. Enlarging cannot recover detail.':
     'Origen inferior a 300 ppp. Ampliar no recupera detalles.',
-  'Larger than a 560 × 1,000 mm sheet in this orientation.':
-    'Supera el pliego de 560 × 1.000 mm en esta orientación.',
+  'Exceeds the example sheet (560 × 1,000 mm). Check your actual sheet size.':
+    'Supera el pliego de ejemplo (560 × 1.000 mm). Comprueba el tamaño real del pliego.',
   'No clear pixels detected. Check the background.':
     'No se detectan píxeles transparentes. Revisa el fondo.',
-  'Check partial opacity and screened gaps with your supplier.':
-    'Consulta la opacidad parcial y los huecos de trama con tu proveedor.',
+  'Check how partial opacity and halftone gaps will print.':
+    'Comprueba cómo se imprimirán la opacidad parcial y los huecos de trama.',
   'This shape shifts tones at 0° and 90° with this frequency. Try 22°.':
     'Con esta frecuencia, la forma altera los tonos a 0° y 90°. Prueba con 22°.',
   'Solid areas show no pattern at 0% coverage reduction.':
@@ -147,8 +147,8 @@ const es: Record<string, string> = {
   'Use 45° for a classic crosshatch': 'Usar 45° para un rayado clásico',
   'Thinnest ink': 'Trazo más fino',
   'Thinnest gap': 'Hueco más fino',
-  'Measured in solid areas without protection or wear. Ask your supplier for their limits.':
-    'Medidas en zonas sólidas sin protección ni desgaste. Consulta los límites de tu proveedor.',
+  'Measured in solid areas without protection or wear. Check the minimum printable dot and gap.':
+    'Medidas en zonas sólidas sin protección ni desgaste. Revisa el punto y el hueco mínimos imprimibles.',
   'Between two tones the size changes gradually and can be smaller near 0%.':
     'Entre dos tonos el tamaño cambia poco a poco y puede ser menor cerca del 0 %.',
   'Unscreened opacity is reduced continuously.':

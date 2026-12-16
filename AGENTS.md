@@ -1,7 +1,7 @@
 # Working on RomyDTF
 
 RomyDTF is a local, offline-first editor that prepares one artwork file at a
-time. Read [the plan](PLAN.md) for scope and [CHECKPOINTS.md](CHECKPOINTS.md)
+time. Read [the plan](docs/planning/README.md) for scope and [acceptance records](docs/acceptance/README.md)
 for what has been accepted so far.
 
 ## Which language owns what

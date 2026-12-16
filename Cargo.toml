@@ -3,6 +3,8 @@ name = "romy-dtf"
 edition = "2021"
 version = "0.1.0"
 publish = false
+license = "MPL-2.0"
+repository = "https://github.com/jvelez1/romy-dtf"
 
 [lib]
 path = "engine/src/lib.rs"

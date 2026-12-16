@@ -5,10 +5,10 @@ export const messages = [
   'Embedded profile detected. Browser conversion to sRGB is unverified.',
   'Export resolution is below the 300 ppi reference.',
   'Source resolution below 300 ppi. Enlarging cannot recover detail.',
-  'Larger than a 560 × 1,000 mm sheet in this orientation.',
+  'Exceeds the example sheet (560 × 1,000 mm). Check your actual sheet size.',
   'No ink left',
   'No clear pixels detected. Check the background.',
-  'Check partial opacity and screened gaps with your supplier.',
+  'Check how partial opacity and halftone gaps will print.',
   'This shape shifts tones at 0° and 90° with this frequency. Try 22°.',
 ]
 // Only the size and the ink counts of a result matter here, so a caller that has
