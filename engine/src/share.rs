@@ -1,4 +1,4 @@
-//! A single short-lived, explicitly paired tab. Never load current.mdtf for a read.
+//! One tab at a time, with manual pairing or an explicitly enabled Live credential. Never load current.mdtf for a read.
 use super::proposal::{patch, screened, Proposal, Settings};
 use super::{error, Reply};
 use std::io::Read;
@@ -140,7 +140,10 @@ fn parse(text: &str) -> Option<Snapshot> {
         || rgb > 0xffffff
         || reduction > 100
         || shape as usize >= SHAPES.len()
-        || later.iter().zip(LATER).any(|(v, (_, min, max, _))| !(min..=max).contains(v))
+        || later
+            .iter()
+            .zip(LATER)
+            .any(|(v, (_, min, max, _))| !(min..=max).contains(v))
     {
         return None;
     }
@@ -252,6 +255,7 @@ impl Snapshot {
 }
 
 struct Link {
+    live: bool,
     owner: String,
     id: String,
     key: String,
@@ -266,6 +270,113 @@ struct Link {
 pub struct Bridge(Option<Link>);
 
 impl Bridge {
+    // A web bearer authorizes the tab. A separate local credential authorizes
+    // the adapter. Neither party learns the other credential.
+    pub fn attach(
+        &mut self,
+        live: &super::live::Live,
+        owner: &str,
+        data: &[u8],
+        revision: u64,
+        now: Instant,
+    ) -> Reply {
+        let Some(s) = std::str::from_utf8(data).ok().and_then(parse) else {
+            return error(422);
+        };
+        if s.revision != revision || s.save == 2 {
+            return invalid("conflict");
+        }
+        if let Some(link) = self
+            .0
+            .as_ref()
+            .filter(|l| now < l.expires && now.duration_since(l.updated) < LEASE)
+        {
+            if link.live && link.owner == owner && link.key == live.key {
+                return self.handle(true, owner, "sync", data, revision, now);
+            }
+            return invalid("in_use");
+        }
+        let Ok(id) = random(16) else {
+            return error(503);
+        };
+        self.0 = Some(Link {
+            live: true,
+            owner: owner.to_owned(),
+            key: live.key.clone(),
+            code: String::new(),
+            id,
+            snapshot: Some(s),
+            updated: now,
+            expires: now + SESSION,
+            preview: None,
+            proposal: None,
+        });
+        ok("active".into())
+    }
+
+    pub fn publish(
+        &mut self,
+        live: &super::live::Live,
+        owner: &str,
+        body: &[u8],
+        revision: u64,
+        now: Instant,
+    ) -> Reply {
+        let Some(link) = self.0.as_mut().filter(|l| {
+            l.live
+                && l.owner == owner
+                && l.key == live.key
+                && now < l.expires
+                && now.duration_since(l.updated) < LEASE
+        }) else {
+            return error(403);
+        };
+        let Some(s) = &link.snapshot else {
+            return invalid("stale");
+        };
+        let Some((id, png)) = body.split_at_checked(32) else {
+            return error(422);
+        };
+        let Some(p) = link.proposal.as_mut().filter(|p| {
+            p.action == "export"
+                && p.id.as_bytes() == id
+                && p.status == "rendering"
+                && p.fresh(now)
+                && p.base == format!("{} {} {}", link.id, s.seq, revision)
+        }) else {
+            return invalid("stale");
+        };
+        if s.revision != revision || !s.exportable() {
+            return invalid("conflict");
+        }
+        let [w, h, ppi, lpi, ..] = s.settings;
+        let Ok(plan) = romy_dtf::plan(w, h, ppi, lpi, screened(&s.settings)) else {
+            return error(422);
+        };
+        // The authenticated editor sends the fixed RGBA8 + sRGB + pHYs layout in src/png.ts.
+        if png.len() < 91
+            || !png.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR")
+            || png[16..20] != plan.width.to_be_bytes()
+            || png[20..24] != plan.height.to_be_bytes()
+            || png[24..26] != [8, 6]
+            || &png[37..41] != b"sRGB"
+            || &png[50..54] != b"pHYs"
+            || png[54..58] != plan.ppm.to_be_bytes()
+            || png[58..62] != plan.ppm.to_be_bytes()
+            || png[62] != 1
+            || &png[71..75] != b"IDAT"
+            || !png.ends_with(b"IEND\xaeB`\x82")
+        {
+            return error(422);
+        }
+        if live.publish(&p.id, png).is_err() {
+            p.status = "failed";
+            return error(500);
+        }
+        p.status = "generated";
+        ok(format!("RomyDTF-{}.png", p.id))
+    }
+
     pub fn handle(
         &mut self,
         editor: bool,
@@ -296,6 +407,7 @@ impl Bridge {
                 return error(503);
             };
             self.0 = Some(Link {
+                live: false,
                 owner: key.into(),
                 id,
                 key: String::new(),
@@ -314,6 +426,12 @@ impl Bridge {
         if editor {
             if key != link.owner {
                 return error(403);
+            }
+            if link.live {
+                link.expires = now + SESSION;
+                if op == "export_generated" {
+                    return error(403);
+                }
             }
             if op == "stop" {
                 self.0 = None;
@@ -457,6 +575,9 @@ impl Bridge {
         let Some(snapshot) = &link.snapshot else {
             return invalid("approval_required");
         };
+        if link.live && op == "connect" {
+            return ok(r#"{"status":"live"}"#.into());
+        }
         if op == "status" {
             let Some(p) = link.proposal.as_mut().filter(|p| p.id == input) else {
                 return invalid("stale");
@@ -487,7 +608,10 @@ impl Bridge {
             }
             return ok(p.receipt());
         }
-        if matches!(op, "propose" | "undo" | "redo" | "export") {
+        if op == "edit" && !link.live {
+            return invalid("live_required");
+        }
+        if matches!(op, "propose" | "edit" | "undo" | "redo" | "export") {
             if op == "export" && !snapshot.exportable() {
                 return invalid("check_export_in_editor");
             }
@@ -515,7 +639,10 @@ impl Bridge {
                     && p.fresh(now)
                     && matches!(p.status, "review" | "requested" | "rendering")
                 {
-                    return if p.fields == extra && p.action == action {
+                    return if p.fields == extra
+                        && p.action == action
+                        && !(op == "edit" && p.status == "review")
+                    {
                         ok(p.receipt())
                     } else {
                         invalid("review_pending")
@@ -533,7 +660,7 @@ impl Bridge {
                 base: current,
                 action: action.into(),
                 fields: extra.into(),
-                status: if action == "edit" {
+                status: if op == "propose" {
                     "review"
                 } else {
                     "requested"
@@ -545,6 +672,14 @@ impl Bridge {
             return reply;
         }
         if op == "preview" {
+            if link.live {
+                return match &link.preview {
+                    Some((time, png)) if now.duration_since(*time) < Duration::from_secs(60) => {
+                        ok(png.clone())
+                    }
+                    _ => invalid("share_preview_in_editor"),
+                };
+            }
             return match link.preview.take() {
                 Some((time, png)) if now.duration_since(time) < Duration::from_secs(60) => ok(png),
                 _ => invalid("share_preview_in_editor"),
@@ -558,7 +693,8 @@ impl Bridge {
         if op == "state" {
             response.pop();
             response.push_str(&format!(
-                r#","canUndo":{},"canRedo":{}}}"#,
+                r#","live":{},"canUndo":{},"canRedo":{}}}"#,
+                link.live,
                 snapshot.cursor > 0,
                 snapshot.cursor + 1 < snapshot.count
             ));
@@ -570,7 +706,8 @@ impl Bridge {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const SNAP: &str = "1 42 1 0 0 1 0 0 1 254000 127000 300 35 22 8 18 123456 35 0 35 35 100 220 0 250 0 3000 1";
+    const SNAP: &str =
+        "1 42 1 0 0 1 0 0 1 254000 127000 300 35 22 8 18 123456 35 0 35 35 100 220 0 250 0 3000 1";
     fn setup() -> (Bridge, Instant, String, String, String) {
         let mut b = Bridge::default();
         let now = Instant::now();
@@ -592,6 +729,84 @@ mod tests {
         let id = b.0.as_ref().unwrap().id.clone();
         (b, now, a, c, format!("{id} 1 42"))
     }
+    #[test]
+    fn live_is_scoped_to_the_credential_tab_and_revision() {
+        let (mut bridge, now, owner, client, base) = setup();
+        let other = "e".repeat(64);
+        let live = super::super::live::Live {
+            key: client.clone(),
+            directory: Default::default(),
+        };
+        let edit = "280000 - - - - - - - - - - - - - - - - - - - - - - - -";
+        assert_eq!(
+            bridge
+                .handle(
+                    false,
+                    &client,
+                    "edit",
+                    format!("{base}\n{edit}").as_bytes(),
+                    42,
+                    now
+                )
+                .2,
+            b"live_required"
+        );
+        assert_eq!(bridge.handle(true, &owner, "stop", b"", 42, now).0, 200);
+        assert_eq!(
+            bridge.attach(&live, &owner, SNAP.as_bytes(), 43, now).0,
+            409
+        );
+        assert_eq!(
+            bridge.attach(&live, &owner, SNAP.as_bytes(), 42, now).0,
+            200
+        );
+        let id = bridge.0.as_ref().unwrap().id.clone();
+        assert_eq!(
+            bridge.attach(&live, &other, SNAP.as_bytes(), 42, now).2,
+            b"in_use"
+        );
+        assert_eq!(bridge.handle(false, &other, "connect", b"", 42, now).0, 403);
+        assert_eq!(bridge.handle(false, &other, "state", b"", 42, now).0, 403);
+        assert_eq!(bridge.handle(true, &other, "stop", b"", 42, now).0, 403);
+        let body = format!("{id} 1 42\n{edit}");
+        let requested = bridge.handle(false, &client, "edit", body.as_bytes(), 42, now);
+        assert_eq!(requested.0, 200);
+        assert_eq!(
+            bridge.handle(false, &client, "edit", body.as_bytes(), 42, now),
+            requested
+        );
+        let msg = bridge.attach(&live, &owner, SNAP.as_bytes(), 42, now);
+        assert!(String::from_utf8(msg.2)
+            .unwrap()
+            .ends_with(&format!(" edit requested {edit}")));
+        let updated = SNAP.replacen("1 42", "2 43", 1);
+        assert_eq!(
+            bridge
+                .handle(true, &owner, "sync", updated.as_bytes(), 43, now)
+                .2,
+            b"active"
+        );
+        assert_eq!(
+            bridge
+                .handle(false, &client, "edit", body.as_bytes(), 43, now)
+                .2,
+            b"stale"
+        );
+        assert_eq!(
+            bridge
+                .handle(false, &client, "state", b"", 43, now + LEASE)
+                .2,
+            b"not_shared"
+        );
+        assert_eq!(
+            bridge
+                .attach(&live, &owner, updated.as_bytes(), 43, now + LEASE)
+                .0,
+            200
+        );
+        assert_ne!(bridge.0.unwrap().id, id);
+    }
+
     #[test]
     fn read_scope_and_expiry() {
         let (mut b, now, a, c, base) = setup();
@@ -772,7 +987,16 @@ mod tests {
         assert!(!size.contains("lpi"));
         // The same sequence cannot change them, and every limit is enforced.
         assert_eq!(call(true, "sync", &next.replace(" 45 ", " 46 ")).0, 409);
-        for (at, bad) in [(14, 256), (18, 9), (19, 101), (22, 49), (24, 2001), (25, 101), (26, 199), (27, 10_000)] {
+        for (at, bad) in [
+            (14, 256),
+            (18, 9),
+            (19, 101),
+            (22, 49),
+            (24, 2001),
+            (25, 101),
+            (26, 199),
+            (27, 10_000),
+        ] {
             let mut words: Vec<String> = next.split(' ').map(Into::into).collect();
             words[0] = "3".into();
             words[at] = bad.to_string();

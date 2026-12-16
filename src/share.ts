@@ -51,10 +51,13 @@ export async function exchange(key: string, op: string, body: BodyInit = '') {
     redirect: 'error',
     cache: 'no-store',
     keepalive: op === 'stop',
-    signal: AbortSignal.timeout(6000),
+    signal: AbortSignal.timeout(op === 'publish' ? 60000 : 6000),
   })
   const text = await res.text()
-  if (!res.ok) throw Error(res.status === 409 ? text : 'unavailable')
+  if (!res.ok) {
+    if (res.status === 409) throw Error(text)
+    throw Error(res.status === 401 || res.status === 403 ? 'denied' : 'unavailable')
+  }
   return text
 }
 

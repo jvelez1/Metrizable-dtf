@@ -13,6 +13,8 @@
 | 7 | Local Podman acceptance | Accepted on the combined evidence below. [Launcher](issue-4.md), [native service and export](issue-5.md), [persistence and recovery](issue-6.md). |
 | 8 | External supplier proof | Optional after review. Confirm the builder's accepted color workflow, inspect uploaded dimensions with explicit consent and assess a small physical print before marking any settings verified. No upload or purchase authorized. |
 
+[R02.5 Live editing](r025-live.md) passed the personal Mac editing and repeat-export workflow. Broader integration checks remain open.
+
 ## Checkpoints 6 and 7 · integration review, 15 December 2026
 
 **Issue #1, automated.** The offline [Chromium test](../../tests/browser.ts) from 013a51e passed in the browser runs recorded for the project and export review below. At 1280 × 800 it checks the local font and worker, keyboard focus, rulers, pan, fit, zoom, split view, EN → ES → EN, translated LPI errors, PNG download and reimport. It fails on HTTP requests or reported page errors.

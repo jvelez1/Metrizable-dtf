@@ -15,5 +15,11 @@ COPY --from=build /build/dependencies.txt /usr/share/doc/romy-dtf-mcp-probe/depe
 COPY --from=build /build/mcp/Cargo.lock /usr/share/doc/romy-dtf-mcp-probe/Cargo.lock
 COPY LICENSE THIRD_PARTY.md /usr/share/doc/romy-dtf-mcp-probe/
 COPY mcp/rmcp-LICENSE.txt /usr/share/doc/romy-dtf-mcp-probe/rmcp-LICENSE.txt
+# Finder launches the build with umask 077. Publish only these packaged
+# reports and notices as readable by the unprivileged runtime user.
+RUN cd /usr/share/doc/romy-dtf-mcp-probe && chmod 0755 . && \
+    chmod 0644 Cargo.lock dependencies.txt LICENSE THIRD_PARTY.md rmcp-LICENSE.txt
 USER 10001:10001
+RUN test -r /usr/share/doc/romy-dtf-mcp-probe/Cargo.lock && \
+    test -r /usr/share/doc/romy-dtf-mcp-probe/dependencies.txt
 ENTRYPOINT ["/usr/local/bin/romy-dtf-mcp-probe"]

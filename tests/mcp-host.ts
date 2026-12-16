@@ -1,18 +1,20 @@
 import { execFileSync, spawn } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, readFileSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { setTimeout as wait } from 'node:timers/promises'
 import type { DOMWindow } from 'jsdom'
+import { PNG } from 'pngjs'
 import type { Settings } from '../src/model'
 
 // The share protocol speaks JSON over the editor's HTTP API. These are the only
 // replies this fixture reads, declared once here instead of at every call site.
 export type ShareState = {
   documentId: string
-  sequence: number
+  sequence: string
+  live: boolean
   revision: string
   settings: Settings
   render?: string
@@ -116,7 +118,7 @@ export async function fixture() {
     stdin.end()
     await done
   }
-  return { request, op, close }
+  return { request, op, close, dir }
 }
 
 export type Harness = {
@@ -168,7 +170,10 @@ export async function exercise({ w, host, button, click, files, until }: Harness
   assert.equal(after.revision, '1001')
   assert.equal(after.settings.width, 25.4)
   const { shape, clean, shadows, highlights, dot, wear, seed } = after.settings
-  assert.deepEqual([shape, clean, shadows, highlights, dot, wear, seed], ['stochastic', true, 60, 5, 0.4, 30, 7])
+  assert.deepEqual(
+    [shape, clean, shadows, highlights, dot, wear, seed],
+    ['stochastic', true, 60, 5, 0.4, 30, 7],
+  )
   assert.equal((await op<ShareMeasurement>('measure', target(after))).widthPx, 300)
   const exp = await op<ShareProposal>('export', target(after))
   await until(() => !!button('MCP · 1'))
@@ -209,5 +214,104 @@ export async function exercise({ w, host, button, click, files, until }: Harness
   await assert.rejects(op('state'), /not_shared/)
   console.log(
     'PASS editor pairing, edit approval, revision, native render, identical manual and requested PNG, undo, redo, revocation',
+  )
+}
+
+// Real inline editor worker, native render, HTTP parser and isolated export folder.
+export async function exerciseLive({ w, host, button, click, files, until }: Harness) {
+  const { op, dir } = host
+  const get = () => op<ShareState>('state')
+  const target = (s: ShareState) => [s.documentId, s.sequence, s.revision].join(' ')
+  async function settled(id: string, version: string) {
+    for (let n = 0; n < 80; n++) {
+      const result = await op<ShareStatus>('status', id)
+      if (result.status === 'applied') {
+        const s = await get().catch(() => undefined)
+        if (s && s.revision === version && s.render !== 'pending' && s.save === 'saved') return s
+      }
+      await wait(100)
+    }
+    throw Error('Live edit did not settle')
+  }
+  await until(() => !!button('MCP · Live'))
+  assert.equal((await op<ShareStatus>('connect')).status, 'live')
+  const first = await get()
+  assert.equal(first.live, true)
+  const base = target(first)
+  const edit = base + '\n25400 - 30 22 25 - - 0 - - - 1 1 - - - - - - - - - 40 - -'
+  const width = w.document.querySelector<HTMLInputElement>('input[aria-label="Width"]')
+  assert(width)
+  width.focus()
+  const { proposalId } = await op<ShareProposal>('edit', edit)
+  await wait(550)
+  assert.equal((await op<ShareStatus>('status', proposalId)).status, 'requested')
+  assert.equal(width.value, '280')
+  width.blur()
+  const next = await settled(proposalId, '1001')
+  assert.deepEqual([next.settings.width, next.settings.wear, next.settings.lpi], [25.4, 40, 30])
+  assert.equal(w.document.querySelector('input[aria-label="Width"]')?.getAttribute('type'), 'text')
+  assert.equal(w.document.querySelector<HTMLInputElement>('input[aria-label="Width"]')?.value, '25.4')
+  assert(!w.document.querySelector('dialog[open]'))
+  await assert.rejects(op('edit', edit), /stale/)
+  await assert.rejects(op('preview', target(next)), /share_preview_in_editor/)
+  const undo = await op<ShareProposal>('undo', target(next))
+  const prior = await settled(undo.proposalId, '1002')
+  assert.equal(prior.settings.width, 280)
+  const redo = await op<ShareProposal>('redo', target(prior))
+  const restored = await settled(redo.proposalId, '1003')
+  assert.equal(restored.settings.width, 25.4)
+  const bytes = readFileSync(join(dir, 'current.mdtf'))
+  const metadata = JSON.parse(bytes.subarray(10, 10 + bytes.readUInt32BE(6)).toString())
+  assert.deepEqual(metadata.aiSteps, [1])
+  const exported = await op<ShareProposal>('export', target(restored))
+  const file = 'RomyDTF-' + exported.proposalId + '.png'
+  await until(() => readdirSync(dir).includes(file))
+  const actual = readFileSync(join(dir, file))
+  const png = PNG.sync.read(actual, { checkCRC: true })
+  assert.deepEqual([png.width, png.height], [300, 343])
+  assert.equal((await op<ShareStatus>('status', exported.proposalId)).status, 'generated')
+  assert.equal((await op<ShareProposal>('export', target(restored))).proposalId, exported.proposalId)
+  assert.equal(files.size, 0)
+  assert(!w.document.querySelector('dialog[open]'))
+  click('Export PNG')
+  await until(() => button('Download PNG')?.disabled === false)
+  click('Download PNG')
+  await until(() => files.size === 1)
+  assert.deepEqual(actual, Buffer.from(await [...files.values()][0].arrayBuffer()))
+  assert.equal(readdirSync(dir).filter((name) => name.endsWith('.png')).length, 1)
+  // Preserve a manual step between two runs of AI edits, even after undo/redo.
+  width.value = '32'
+  width.dispatchEvent(new w.Event('change', { bubbles: true }))
+  async function manualStep() {
+    for (let i = 0; i < 80; i++) {
+      const current = await get().catch(() => undefined)
+      if (current?.revision === '1004' && current.render !== 'pending' && current.save === 'saved') return current
+      await wait(100)
+    }
+    throw Error('Manual width did not settle')
+  }
+  const manual = await manualStep()
+  assert.equal(manual.settings.width, 32)
+  const patch = edit.slice(base.length)
+  const change1 = await op<ShareProposal>('edit', target(manual) + patch)
+  const step = await settled(change1.proposalId, '1005')
+  const change2 = await op<ShareProposal>('edit', target(step) + patch.replace('25400', '50800'))
+  await settled(change2.proposalId, '1006')
+  click('MCP · Live')
+  await until(() => button('Undo AI edits (2)')?.disabled === false)
+  click('Undo AI edits (2)')
+  await until(() => width.value === '32')
+  await until(() => !w.document.querySelector('dialog[open]'))
+  click('MCP · Live')
+  click('Pause Live')
+  await until(() => !!button('MCP'))
+  await assert.rejects(op('state'), /not_shared/)
+  click('MCP')
+  click('Resume Live')
+  await until(() => !!button('MCP · Live'))
+  assert.notEqual((await get()).documentId, first.documentId)
+  await assert.rejects(op('export', target(restored)), /stale/)
+  console.log(
+    'PASS Live auto-connect, instant edit, saved AI history, undo/redo, identical PNG, duplicate suppression, pause, reconnect and stale refusal',
   )
 }

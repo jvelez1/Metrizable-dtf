@@ -65,7 +65,8 @@ export function candidate(doc: DocumentState, proposal: string) {
     const uniform = shadows === next.reduction && highlights === next.reduction
     Object.assign(next, uniform ? { shadows: undefined, highlights: undefined } : { shadows, highlights })
   }
-  return advance(doc, next)
+  const changed = advance(doc, next)
+  return { ...changed, aiSteps: [...(changed.aiSteps ?? []), changed.cursor] }
 }
 
 export function differences(before: Settings, after: Settings) {

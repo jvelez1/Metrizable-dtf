@@ -1,8 +1,8 @@
 # Local MCP tools
 
-Use the Model Context Protocol (MCP) to inspect a design, propose a reversible edit
-or run an approved batch. All three launchers speak stdio. The editor works without
-a client. The launchers leave personal client settings alone.
+Use the Model Context Protocol (MCP) to inspect a design, apply or review edits,
+or run an approved batch. All four launchers speak stdio. The editor works without
+a client. Only the optional Codex setup changes personal client settings.
 
 **Choose a trusted client.** A client may send measurements, settings and any
 approved images to its model provider. Check its privacy settings before sharing.
@@ -18,6 +18,7 @@ launcher as a local stdio command in your client. Start a new client session if 
 | --- | --- | --- |
 | [stdio.sh](stdio.sh) | None | Synthetic sample only. Works with the editor closed. |
 | [editor.sh](editor.sh) | None | One approved tab in the [hosted editor](../README.md#quick-start). Start the editor first. |
+| [live.sh](live.sh) | None | Active Live tab, automatic reversible changes and new PNGs. Requires Live setup below. |
 | [batch.sh](batch.sh) | Manifest SHA-256 | Separate [batch setup](batch/README.md) and image. Only the dedicated input and output folders. |
 
 Keep the web launch key out of client configuration. The editor adapter shares the
@@ -25,7 +26,63 @@ app container's network namespace and contacts the service at `127.0.0.1:8080`.
 It mounts neither the project volume nor the launch key. Sharing a network namespace
 alone does not restrict outbound traffic. File mode cannot share an editor tab.
 
-## Share a design
+## Live editing
+
+**Experimental on Apple Silicon.** Save a portable `.mdtf` copy, close the old
+editor tabs and finish any running jobs before changing modes. The setup rebuilds
+the app and adapter, replaces the editor container and reuses its data volume.
+Keep the checkout in place because the client stores an absolute launcher path.
+
+1. With the Codex CLI installed, open [Enable Live.command](../Enable%20Live.command)
+   in Finder. Read the one-time grant and press Return to accept. This backs up an
+   existing Codex configuration before registering or replacing a plain
+   `romy_dtf` launcher. It requests [per-tool approvals](https://learn.chatgpt.com/docs/extend/mcp)
+   for the twelve current tools. Existing Live settings are preserved. If the
+   previous server has custom permissions, use the manual setup below and keep
+   its permissions when updating the launcher. Managed policies may still prompt.
+2. Wait for **MCP · Live** in the hosted tab. Restart Codex. On later launches
+   use **Start.command** and keep the tab open. If Codex started before the app,
+   reconnect the client after the editor opens.
+3. Try the included sample. Ask Codex to read `document_state`, change the width
+   to 280 mm at 300 ppi with a 35 LPI screen using `commands_edit`, run
+   `preflight_run` and use `export_create` when ready. Watch the controls and
+   canvas update. Look for a new `~/RomyDTF-Exports/RomyDTF-<proposalId>.png`.
+4. Open **MCP · Live** for the edit history, pause, or undo the current run of
+   consecutive AI changes. Group undo stops at the last manual step or session
+   boundary. Individual history steps remain available after reopening a project.
+   Close dialogs and finish typing to let queued changes proceed.
+
+For another local client, use `./Start.command --live` and register the absolute
+path to `mcp/live.sh` yourself. To switch the app back, use `./Start.command --review`.
+Then remove the Live registration with `codex mcp remove romy_dtf` or restore the
+previous server settings from the backup. Register `mcp/editor.sh` for manual
+review. Check for later changes before restoring any configuration backup.
+
+### What the grant covers
+
+- All sessions using the trusted launcher share access to the open Live design,
+  including subsequent designs opened while Live is enabled. The adapter gets
+  its own Podman secret. Anyone with control of this user's Podman environment
+  is trusted. Pause before opening sensitive work. Pause persists in this browser.
+- Measurements, settings and print checks can reach your model provider. A
+  processed thumbnail requires a separate checkbox for the current design.
+  Disable it to stop new requests. Original files stay outside the tool API.
+- One tab owns the connection. The foreground editor polls roughly every 250 ms
+  when idle. Rendering, manual input and browser background throttling can delay
+  updates. A lost heartbeat releases the tab after 15 seconds. A new connection
+  needs fresh identifiers. No editor tab means no Live editing.
+- Read `document_state` first. Use its string `documentId`, `sequence` and
+  `revision` with `commands_edit` and a partial `changes` object. Use
+  `commands_propose` only to stage a change for later `commands_apply`.
+  Live lets the client apply it. Choose Review for mandatory human approval.
+  Poll `request_status` with `proposalId` until `applied` or `generated`.
+  Repeat state inspection after each change and on stale or conflicting requests.
+- Undo and redo use the same history as the editor, including manual steps.
+  PNG export requires passing the editor's blocking checks. The host writes a
+  new file in the dedicated directory. Tools cannot choose a path, overwrite
+  files, delete designs or submit an order. Undo does not remove exported files.
+
+## Share a design in Review mode
 
 1. Open **MCP** in the hosted editor. Ask the client to call `session_pair` within
    two minutes. Compare the codes and select **Share measurements** only if they
