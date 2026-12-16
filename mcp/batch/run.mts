@@ -178,7 +178,7 @@ async function run(input: string, output: string, engine: string, control: strin
       render(engine, head)
       const [w, h] = head.subarray(12, 14)
       if (w === undefined || h === undefined) throw Error('render')
-      if (w * h > 12000000) throw Error('size')
+      if (w * h > 40000000) throw Error('size')
       const pixels = source.type === 'svg' ? svgPixels(inspectSvg(data).normalized, w, h) : rgba(source, w, h)
       if (cancelled()) {
         report.cancelled = true

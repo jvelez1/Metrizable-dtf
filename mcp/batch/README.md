@@ -53,7 +53,8 @@ client open until the run ends.
 - Specify width in mm with up to three decimals. Item settings override individual
   defaults. Remaining values come from the [editor model](../../src/model.ts).
   Custom pattern images and external fonts are unsupported. Each output is
-  limited to 12 million pixels.
+  limited to 40 million pixels, enough for a full 450 x 500 mm heat press at
+  300 ppi in either orientation.
 - SVG passes through the editor's filter. PNG must be non-interlaced RGB or RGBA8
   without scaling, profiles, orientation or custom gamma. The reader accepts only
   IHDR, IDAT, IEND, pHYs, sRGB, tEXt, iTXt and tIME chunks.

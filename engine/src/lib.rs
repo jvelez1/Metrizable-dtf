@@ -1,7 +1,7 @@
 //! The same bounded v2 command is used by the local service and WebAssembly.
 //! The header is 32 little-endian u32s followed by straight sRGB RGBA8.
 pub const HEADER: usize = 128;
-pub const LIMIT: usize = 25_000_000;
+pub const LIMIT: usize = 40_000_000;
 pub const MAX_BYTES: usize = HEADER + PATTERN + LIMIT * 4;
 // A custom pattern is one cell of 64 × 64 grey levels between the header and the pixels.
 const SIDE: usize = 64;
@@ -224,8 +224,16 @@ fn clean_edges(
             }
         }
     }
-    // Every decision reads the original pixels.
-    let mut changes: Vec<(usize, usize, u8)> = vec![];
+    // Every decision reads the original pixels, so writes are deferred to a second pass: a solid
+    // pixel near a removed boundary can itself be a change target, and it must still read as
+    // solid and unmutated for a later pixel's decision, whatever order this loop runs in.
+    //
+    // One entry per changed pixel, read here and not in a later pass, keeps this a single 8-byte
+    // record (u32 index, 3-byte color, u8 alpha) instead of two parallel allocations, so a frame
+    // where most pixels change — alternating opaque and transparent columns under knockout, the
+    // worst case for this function — stays a bounded multiple of the pixel count rather than an
+    // open-ended one.
+    let mut changes: Vec<(u32, [u8; 3], u8)> = vec![];
     for i in 0..w * h {
         let p = &data[4 * i..4 * i + 4];
         if edge[i] > 0 {
@@ -247,20 +255,19 @@ fn clean_edges(
                 }
             }
             if best.1 != i {
-                changes.push((i, best.1, best.2))
+                let color = [data[4 * best.1], data[4 * best.1 + 1], data[4 * best.1 + 2]];
+                changes.push((i as u32, color, best.2))
             }
         } else if removed[i] == 0 && p[3] > 0 && p[3] < 250 {
             if let Some(j) = around(i, near.len()).find(|&j| solid(data, j)) {
-                changes.push((i, j, p[3]))
+                let color = [data[4 * j], data[4 * j + 1], data[4 * j + 2]];
+                changes.push((i as u32, color, p[3]))
             }
         }
     }
-    let colors: Vec<[u8; 3]> = changes
-        .iter()
-        .map(|&(_, j, _)| [data[4 * j], data[4 * j + 1], data[4 * j + 2]])
-        .collect();
-    for (&(i, _, alpha), color) in changes.iter().zip(&colors) {
-        data[4 * i..4 * i + 3].copy_from_slice(color);
+    for (i, color, alpha) in changes {
+        let i = i as usize;
+        data[4 * i..4 * i + 3].copy_from_slice(&color);
         data[4 * i + 3] = alpha;
     }
 }
@@ -598,6 +605,23 @@ mod tests {
         assert_eq!(plan(560000, 1000000, 300, 35, true), Err(3));
         assert_eq!(plan(100000, 100000, 300, 110, true), Err(2));
     }
+    // R02: the full 450 × 500 mm heat press at 300 ppi, and its 90° rotation.
+    #[test]
+    fn full_press_size() {
+        let x = plan(450_000, 500_000, 300, 35, true).unwrap();
+        assert_eq!((x.width, x.height, x.ppm), (5315, 5906, 11811));
+        assert_eq!(x.width as u64 * x.height as u64, 31_390_390);
+        let rotated = plan(500_000, 450_000, 300, 35, true).unwrap();
+        assert_eq!((rotated.width, rotated.height), (5906, 5315));
+    }
+    // The 40 MP ceiling accepts its exact boundary and refuses one pixel past it, same as the
+    // legacy 25 MP cap did, with both sides still well under MAX_SIDE.
+    #[test]
+    fn pixel_ceiling_boundary() {
+        let at = plan(541_867, 529_167, 300, 35, true).unwrap();
+        assert_eq!(at.width as u64 * at.height as u64, LIMIT as u64);
+        assert_eq!(plan(541_951, 529_167, 300, 35, true), Err(3));
+    }
     #[test]
     fn endpoints() {
         let px = [
@@ -741,6 +765,22 @@ mod tests {
         // Without a solid pixel nearby, as in a soft glow, colors stay.
         let glow = [10, 200, 90, 90, 60, 20, 250, 70];
         assert_eq!(extra(0, CLEAN, 0, &glow, 2, &[]), glow);
+    }
+    // R02 follow-up: the same cleanup, without any knockout target, on alternating solid and
+    // partly transparent columns — the pattern that showed clean_edges()'s deferred-write buffer
+    // growing with the pixel count rather than with the number of actual edges.
+    #[test]
+    fn clean_edges_pulls_partial_alpha_color_from_a_solid_neighbor_without_knockout() {
+        let px = [
+            200, 0, 0, 255, 10, 200, 220, 128, 200, 0, 0, 255, 10, 200, 220, 128,
+        ];
+        let out = extra(0, CLEAN, 0, &px, 4, &[]);
+        // Every pixel keeps its own alpha; only the color under translucent ink is redrawn.
+        assert_eq!((out[3], out[7], out[11], out[15]), (255, 128, 255, 128));
+        assert_eq!(out[4..7], [200, 0, 0]);
+        assert_eq!(out[12..15], [200, 0, 0]);
+        assert_eq!(&out[..4], &px[..4]);
+        assert_eq!(&out[8..12], &px[8..12]);
     }
     #[test]
     fn scattered_dots_keep_tone_and_size() {

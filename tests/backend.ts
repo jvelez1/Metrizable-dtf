@@ -145,7 +145,7 @@ try {
     [403, 'OPTIONS', save, { headers: { Origin: 'https://example.org' } }],
     [409, 'POST', '/api/current/' + start.revision, { body: first }],
     [413, 'POST', save, { body: large }],
-    [413, 'POST', '/api/render', { headers: { ...bearer, 'Content-Length': headerBytes + 4096 + 100_000_001 } }],
+    [413, 'POST', '/api/render', { headers: { ...bearer, 'Content-Length': headerBytes + 4096 + 160_000_001 } }],
     [422, 'POST', save, { body: 'not a project, but long enough' }],
     [422, 'POST', save],
     [404, 'DELETE', '/api/current'],
@@ -597,7 +597,72 @@ try {
   assert.equal(Buffer.compare((await current()).body, newest.body), 0)
   pass('invalid artwork, a stale tab and a wrong key leave the saved project unchanged')
 
-  // 7. The key appears nowhere the service or the browser wrote.
+  // 7. R02 follow-up: the full 450 x 500 mm press, with transparency and knockout cleanup at
+  // 35 LPI, saved, reopened, exported, decoded independently, then cancelled and retried.
+  // The semi-transparent rect sits over bare (transparent) viewBox, not over the black fill:
+  // compositing over opaque black would always yield alpha 255, hiding the partial alpha this
+  // test needs through clean_edges()'s non-knockout branch.
+  const pressArt =
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 10">' +
+    '<rect width="9" height="4" fill="#000"/>' +
+    '<rect y="6" width="9" height="4" fill="#000"/>' +
+    '<rect width="1" height="1" fill="#f00"/>' +
+    '<rect x="8" width="1" height="1" fill="#0f0"/>' +
+    '<rect y="9" width="1" height="1" fill="#00f"/>' +
+    '<rect x="3" y="4" width="3" height="2" fill="#f0a" fill-opacity=".5"/>' +
+    '</svg>'
+  const pressSettings = { width: 450, black: true, clean: true, tolerance: 18, screen: true, lpi: 35, reduction: 24 }
+  const press = await project('press.svg', pressArt, pressSettings)
+  await hosted.open('press.svg', press)
+  await hosted.stored()
+  const checkPress = (bytes: Buffer) => {
+    const image = PNG.sync.read(bytes, { checkCRC: true })
+    assert.deepEqual([image.width, image.height], [5315, 5906], 'full press size')
+    const at = bytes.indexOf('pHYs')
+    assert.deepEqual([bytes.readUInt32BE(at + 4), bytes.readUInt32BE(at + 8), bytes[at + 12]], [11811, 11811, 1], 'density')
+    const corner = (x: number, y: number) => {
+      const i = (Math.round(y * (image.height - 1)) * image.width + Math.round(x * (image.width - 1))) * 4
+      return [...image.data.subarray(i, i + 4)]
+    }
+    const corners: [x: number, y: number, color: number[]][] = [[0.02, 0.02, [255, 0, 0, 255]], [0.98, 0.02, [0, 255, 0, 255]], [0.02, 0.98, [0, 0, 255, 255]]] // prettier-ignore
+    for (const [x, y, color] of corners)
+      assert(corner(x, y).every((v, c) => Math.abs(v - color[c]) < 3), `press corner ${x},${y}: ${corner(x, y)}`)
+    assert.equal(corner(0.5, 0.05)[3], 0, 'knocked-out background is transparent')
+    // Halftone screening turns the semi-transparent rect's interior into dots of full and zero
+    // coverage, so partial alpha only survives at a dot's anti-aliased rim: scan the rect's area
+    // for one, rather than sampling a single point that may land inside or outside a dot.
+    let partial = false
+    for (let fx = 0.34; fx <= 0.66 && !partial; fx += 0.01)
+      for (let fy = 0.41; fy <= 0.59 && !partial; fy += 0.01) partial ||= corner(fx, fy)[3] > 0 && corner(fx, fy)[3] < 255
+    assert(partial, 'no partial-alpha pixel found in the transparent rect')
+  }
+  // A full-press export is much slower than the small fixtures above — rasterizing the SVG client
+  // side and moving a 125 MB request/response both scale with the pixel count — so it needs more
+  // room than the default timeout.
+  const pressOutput = async () => {
+    const next = hosted.page.waitForEvent('download', { timeout: 180_000 })
+    await hosted.request()
+    const bytes = readFileSync(await (await next).path())
+    await hosted.page.locator('dialog[open]').waitFor({ state: 'hidden', timeout: 180_000 })
+    return bytes
+  }
+  await hosted.page.reload()
+  await hosted.ready()
+  assert.deepEqual([await hosted.name(), await hosted.value('Width')], ['press.svg', '450'])
+  checkPress(await pressOutput())
+  pass('full 450 x 500 mm press with transparency and 35 LPI cleanup saves, reopens and exports at the exact size and density')
+
+  const pressSent = hosted.page.waitForEvent('request', (r) => r.url().endsWith('/api/render'))
+  await hosted.request()
+  await pressSent
+  await hosted.button('Cancel').click()
+  await hosted.page.locator('dialog[open]').waitFor({ state: 'hidden' })
+  await recovers()
+  await hosted.ready()
+  checkPress(await pressOutput())
+  pass('a cancelled full press export leaves the next, retried export unaffected')
+
+  // 8. The key appears nowhere the service or the browser wrote.
   written.push(newest.project, ...report.map((r) => JSON.stringify(r)))
   assert(!written.some((entry) => Buffer.from(entry).includes(key)))
   assert.equal(problems.length, 0, 'Unexpected browser error or request')
