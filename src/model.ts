@@ -1,3 +1,4 @@
+import { objectIds, studioBytes, studioSettings, type Studio } from './studio'
 export const MAX_INPUT = 32 * 1024 * 1024
 export const base = {
   width: 280,
@@ -44,7 +45,7 @@ export const added = {
 }
 // With separate tones, reduction is the midtones. Both values are present or neither.
 type Tones = { shadows?: number; highlights?: number }
-export type Settings = typeof base & Partial<typeof added> & Tones
+export type Settings = typeof base & Partial<typeof added> & Tones & { studio?: Studio }
 export const full = (s: Settings) => ({
   ...added,
   shadows: s.reduction,
@@ -188,6 +189,8 @@ export function check(s: Settings): Settings {
   if (!s || typeof s !== 'object') throw Error('project')
   const given: Record<string, unknown> = { ...s }
   const valid: Record<string, unknown> = {}
+  if (given.studio !== undefined) valid.studio = studioSettings(given.studio)
+  delete given.studio
   const known = { ...base, ...added, shadows: 0, highlights: 0 }
   for (const [key, normal] of Object.entries(known)) {
     const value = given[key]
@@ -254,6 +257,11 @@ export function header(s: Settings, source: Source, w = 0, h = 0) {
     ],
     19,
   )
+  if (v.studio) {
+    head[0] = 4
+    head[29] = studioBytes(v.studio)?.length ?? 0
+    head[30] = (v.studio.layers?.length ?? 0) + objectIds(v.studio).length * 65536
+  }
   return head
 }
 export interface Outputs {
@@ -270,11 +278,16 @@ export interface Outputs {
   visible: number
   partial: number
   png?: Uint8Array<ArrayBuffer>
+  selected?: number
+  overlay?: Uint8ClampedArray<ArrayBuffer>
 }
 export type Request = {
   id: number
   settings: Settings
   source: Source
+  showMask?: boolean
+  activeLayer?: number
+  objects?: string[]
   mode: 'import' | 'draft' | 'detail' | 'export'
   token: string
   pattern?: string
@@ -283,6 +296,7 @@ export type Engine = {
   memory: WebAssembly.Memory
   reserve: (size: number) => number
   process: () => number
+  object_bit: (bit:number) => number
 }
 
 export function rust(engine: Engine, head: Uint32Array, rgba?: Uint8ClampedArray, pattern?: Uint8Array) {

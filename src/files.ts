@@ -1,3 +1,5 @@
+import { objectIds } from './studio'
+import { objectNames } from './svgObjects'
 import { base, check, importWidth, MAX_INPUT, patternBytes, usedPatterns } from './model'
 import type { Source, DocumentState, Settings } from './model'
 import { flat, inspectAttribute, inspectStylesheet, unsafe } from './css'
@@ -196,6 +198,7 @@ export async function pack(doc: DocumentState) {
       patterns: usedPatterns(doc),
     }),
   )
+  if (metadata.length > 1024 * 1024) throw Error('project')
   const header = new Uint8Array(10)
   header.set(signature)
   new DataView(header.buffer).setUint32(6, metadata.length)
@@ -217,7 +220,7 @@ export async function load(name: string, bytes: Uint8Array<ArrayBuffer>): Promis
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes.slice(0, -32)))
   if (!digest.every((x, i) => bytes[bytes.length - 32 + i] === x)) throw Error('damaged')
   const n = new DataView(bytes.buffer, bytes.byteOffset).getUint32(6)
-  if (n > 128000 || n + 42 >= bytes.length) throw Error('project')
+  if (n > 1024 * 1024 || n + 42 >= bytes.length) throw Error('project')
   let meta: {
     name: string
     snapshots: Settings[]
@@ -259,8 +262,15 @@ export async function load(name: string, bytes: Uint8Array<ArrayBuffer>): Promis
       (!Number.isInteger(confirmed) || confirmed < 0 || confirmed >= snapshots.length))
   )
     throw Error('project')
+  const source=inspect(meta.name, bytes.slice(10+n,-32))
+  const ids=snapshots.flatMap(s=>objectIds(s.studio))
+  if(ids.length){
+    if(source.type!=='svg')throw Error('project')
+    const count=objectNames(inspectSvg(source.bytes).normalized).length
+    if(ids.some(id=>id>=count))throw Error('project')
+  }
   return {
-    source: inspect(meta.name, bytes.slice(10 + n, -32)),
+    source,
     snapshots,
     cursor: meta.cursor,
     ...(meta.aiSteps?.length && { aiSteps: meta.aiSteps }),

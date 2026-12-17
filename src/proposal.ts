@@ -1,4 +1,5 @@
-import { added, advance, full, shapes, type DocumentState, type Settings } from './model'
+import { decodeEffects } from './effectEdit'
+import { added, advance, check, full, shapes, type DocumentState, type Settings } from './model'
 
 const fields = [
   'width',
@@ -38,13 +39,14 @@ export function candidate(doc: DocumentState, proposal: string) {
     !/^[a-f0-9]{32}$/.test(id) ||
     action !== 'edit' ||
     !['review', 'requested'].includes(status) ||
-    values.length !== fields.length
+    values.length < fields.length ||
+    (values.length > fields.length && status !== 'requested')
   )
     throw Error('project')
   const snapshot = doc.snapshots[doc.cursor]
   const current = full(snapshot)
   const next: Settings = { ...snapshot }
-  values.forEach((value, i) => {
+  values.slice(0, fields.length).forEach((value, i) => {
     if (value === '-') return
     const n = Number(value)
     if (!/^\d+$/.test(value) || !Number.isSafeInteger(n)) throw Error('range')
@@ -64,6 +66,10 @@ export function candidate(doc: DocumentState, proposal: string) {
     const { shadows = current.shadows, highlights = current.highlights } = next
     const uniform = shadows === next.reduction && highlights === next.reduction
     Object.assign(next, uniform ? { shadows: undefined, highlights: undefined } : { shadows, highlights })
+  }
+  if (values.length > fields.length) {
+    next.studio = decodeEffects(snapshot.studio, values.slice(fields.length), doc.source)
+    if (JSON.stringify(full(check(snapshot))) === JSON.stringify(full(check(next)))) throw Error('no_change')
   }
   const changed = advance(doc, next)
   return { ...changed, aiSteps: [...(changed.aiSteps ?? []), changed.cursor] }

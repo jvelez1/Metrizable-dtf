@@ -1,7 +1,7 @@
 import { base, check, patternBytes } from './model'
 import type { Settings } from './model'
 
-// A recipe holds every setting except print size and resolution. Applying it copies the values
+// Recipes omit size, resolution and artwork-specific effect layers. Applying it copies the values
 // into the project, so a later change to the recipe never alters existing work.
 export type Recipe = { name: string; settings: Partial<Settings>; pattern?: string }
 
@@ -43,7 +43,8 @@ export const applied = (recipe: Recipe, current: Settings) =>
   check({ ...base, ...recipe.settings, ...size(current) })
 
 export function capture(name: string, current: Settings, patterns: Record<string, string> = {}): Recipe {
-  const { width, ppi, ...settings } = check(current)
+  // A mask contains source-relative sample positions and belongs only to its artwork.
+  const { width, ppi, studio, ...settings } = check(current)
   const pattern = settings.pattern && patterns[settings.pattern]
   return { name, settings, ...(pattern && { pattern }) }
 }
@@ -58,6 +59,7 @@ export function parse(text: string): Recipe[] {
       if (typeof name !== 'string' || !name.trim() || name.length > 40) throw Error()
       const { width, ppi, ...needed } = base
       // Missing settings would become defaults, and could replace a good recipe of the same name.
+      if (Object.hasOwn(settings, 'studio')) throw Error('recipes')
       if (!Object.keys(needed).every((k) => Object.hasOwn(settings, k))) throw Error()
       const clean = capture(name, applied({ name, settings }, base))
       if (!clean.settings.pattern) return clean

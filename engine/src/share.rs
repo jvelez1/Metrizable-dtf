@@ -1,5 +1,5 @@
 //! One tab at a time, with manual pairing or an explicitly enabled Live credential. Never load current.mdtf for a read.
-use super::proposal::{patch, screened, Proposal, Settings};
+use super::proposal::{patch, patch_with_studio, screened, Proposal, Settings};
 use super::{error, Reply};
 use std::io::Read;
 use std::time::{Duration, Instant};
@@ -71,6 +71,7 @@ struct Snapshot {
     cursor: u32,
     count: u32,
     settings: Settings,
+    studio: Option<romy_dtf::live_effects::Studio>,
 }
 
 const SHAPES: [&str; 9] = [
@@ -119,7 +120,16 @@ fn parse(text: &str) -> Option<Snapshot> {
     else {
         return None;
     };
-    let settings: Settings = rest.try_into().ok()?;
+    let (print, extension) = rest.split_at_checked(19)?;
+    let settings: Settings = print.try_into().ok()?;
+    let studio = if extension.is_empty() {
+        None
+    } else {
+        Some(romy_dtf::live_effects::Studio::parse(
+            extension,
+            *source != 0,
+        )?)
+    };
     let [w, h, ppi, lpi, angle, flags, tolerance, rgb, reduction, shape, later @ ..] = settings;
     if seq == 0
         || *count > 100
@@ -158,6 +168,7 @@ fn parse(text: &str) -> Option<Snapshot> {
         cursor: *cursor,
         count: *count,
         settings,
+        studio,
     })
 }
 
@@ -530,12 +541,16 @@ impl Bridge {
             let Some(snapshot) = parse(data) else {
                 return error(422);
             };
+            if !link.live && snapshot.studio.is_some() {
+                return error(422);
+            }
             if snapshot.revision != revision {
                 return invalid("conflict");
             }
             if let Some(old) = &link.snapshot {
                 if snapshot.seq < old.seq
-                    || (snapshot.seq == old.seq && snapshot.settings != old.settings)
+                    || (snapshot.seq == old.seq
+                        && (snapshot.settings != old.settings || snapshot.studio != old.studio))
                 {
                     return invalid("stale");
                 }
@@ -649,7 +664,10 @@ impl Bridge {
                     };
                 }
             }
-            if action == "edit" && patch(snapshot.settings, extra).is_none() {
+            if (op == "edit"
+                && patch_with_studio(snapshot.settings, extra, snapshot.studio.as_ref()).is_none())
+                || (op == "propose" && patch(snapshot.settings, extra).is_none())
+            {
                 return invalid("invalid_patch");
             }
             let Ok(id) = random(16) else {
@@ -692,6 +710,12 @@ impl Bridge {
             snapshot.json(&link.id, now.duration_since(link.updated).as_millis(), op);
         if op == "state" {
             response.pop();
+            if link.live {
+                if let Some(studio) = &snapshot.studio {
+                    response.push_str(r#","studio":"#);
+                    response.push_str(&studio.json());
+                }
+            }
             response.push_str(&format!(
                 r#","live":{},"canUndo":{},"canRedo":{}}}"#,
                 link.live,
@@ -1024,7 +1048,7 @@ pub(super) fn artwork(bytes: &[u8]) -> Option<&[u8]> {
         return None;
     }
     let n = u32::from_be_bytes(bytes.get(6..10)?.try_into().ok()?) as usize;
-    if !(2..=128000).contains(&n) || bytes.len() <= 10 + n + 32 {
+    if !(2..=1024 * 1024).contains(&n) || bytes.len() <= 10 + n + 32 {
         return None;
     }
     let json = std::str::from_utf8(&bytes[10..10 + n]).ok()?;

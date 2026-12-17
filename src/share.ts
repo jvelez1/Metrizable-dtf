@@ -1,3 +1,5 @@
+import { objectCount } from './effectEdit'
+import { finishes, isWhole, layersOf, mixWords } from './studio'
 import { header } from './model'
 import type { DocumentState, Outputs } from './model'
 import { token, currentRevision } from './service'
@@ -38,6 +40,39 @@ export function snapshot(
     ...head.slice(1, 10),
     ...head.slice(19, 29), // Shape, and the later settings up to the seed.
   ].join(' ')
+}
+
+// Live only. Never include SVG labels, color samples, strokes or raw mask coordinates.
+export function liveSnapshot(state: Shared, revision: string) {
+  const { doc } = state
+  const layers = layersOf(doc.snapshots[doc.cursor].studio)
+  const extended = layers.some((layer) => layer.mix)
+  const rows = layers.flatMap((layer) => {
+    const { lighting, samples } = layer
+    const objects = samples.flatMap((s) =>
+      !Array.isArray(s) && s.tool === 'object' && !s.subtract ? [s.object + 1] : [],
+    )
+    const color = samples.length === 1 && Array.isArray(samples[0]) && !samples[0][2]
+    const mask = isWhole(layer) ? 0 : color ? 1 : objects.length === samples.length ? 2 : 3
+    const mix = layer.mix?.flatMap(mixWords) ?? []
+    return [
+      finishes.indexOf(layer.finish),
+      layer.strength,
+      Number(!!layer.hidden),
+      Number(layer.invert),
+      layer.scale ?? 100,
+      layer.tint ? parseInt(layer.tint.slice(1), 16) : 0x1000000,
+      Number(!!lighting),
+      lighting?.angle ?? 0,
+      lighting?.depth ?? 0,
+      lighting?.roughness ?? 0,
+      lighting?.alloy ?? 0,
+      mask,
+      ...Array.from({ length: 8 }, (_, i) => (mask === 2 ? (objects[i] ?? 0) : 0)),
+      ...(extended ? Array.from({ length: 12 }, (_, i) => mix[i] ?? 0) : []),
+    ]
+  })
+  return [snapshot(state, revision), objectCount(doc.source), ...rows].join(' ')
 }
 
 export function nonce() {

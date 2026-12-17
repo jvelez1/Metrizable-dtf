@@ -1,8 +1,13 @@
-//! The same bounded v2 command is used by the local service and WebAssembly.
-//! The header is 32 little-endian u32s followed by straight sRGB RGBA8.
+//! The same bounded command is used by the local service and WebAssembly.
+//! The header is 32 little-endian u32s followed by optional pattern and selection data, then straight sRGB RGBA8.
+#[cfg(not(target_arch = "wasm32"))]
+pub mod live_effects;
+mod materials;
+mod studio;
+mod surface;
 pub const HEADER: usize = 128;
 pub const LIMIT: usize = 40_000_000;
-pub const MAX_BYTES: usize = HEADER + PATTERN + LIMIT * 4;
+pub const MAX_BYTES: usize = HEADER + PATTERN + studio::MAX_PROGRAM + LIMIT * 5;
 // A custom pattern is one cell of 64 × 64 grey levels between the header and the pixels.
 const SIDE: usize = 64;
 pub const PATTERN: usize = SIDE * SIDE;
@@ -188,6 +193,7 @@ fn clean_edges(
     reach: isize,
     tolerance: u32,
     targets: &[Option<[u8; 3]>; 3],
+    mask: Option<&studio::Mask>,
 ) {
     let mut near: Vec<(isize, isize)> = (-reach..=reach)
         .flat_map(|y| (-reach..=reach).map(move |x| (x, y)))
@@ -267,6 +273,9 @@ fn clean_edges(
     }
     for (i, color, alpha) in changes {
         let i = i as usize;
+        if mask.is_some_and(|m| m.protects(i)) {
+            continue;
+        }
         data[4 * i..4 * i + 3].copy_from_slice(&color);
         data[4 * i + 3] = alpha;
     }
@@ -278,7 +287,10 @@ fn clean_edges(
 /// 19 screen shape, 0 is the circle. See `rank`. The stochastic screen ignores 4 and 5.
 /// 20..21 reduction % of shadows and highlights. 9 is the midtones. Equal values are uniform.
 /// 22 fine-detail strength %, 23 its stroke width µm. 24 alpha % below which pixels are removed.
-/// 25 stochastic dot µm, 26 wear %, 27 wear patch µm, 28 wear seed. 29..31 are unused.
+/// 25 stochastic dot µm, 26 wear %, 27 wear patch µm, 28 wear seed. 29 program length.
+/// 30 active layer, overlay bit 8, object count in upper half. 31 selected pixels.
+/// V4 carries a layer program after any pattern, then an optional SVG membership
+/// byte per pixel, then straight RGBA. Documents without effects still use v2.
 /// The custom shape needs its pattern before the pixels. A plan-only request has neither.
 /// Smaller previews preserve physical frequency.
 pub fn execute(bytes: &mut [u8]) -> Result<(), u32> {
@@ -289,7 +301,13 @@ pub fn execute(bytes: &mut [u8]) -> Result<(), u32> {
     let percent = |i| field(i) as f32 / 100.;
     let (ppi, lpi, angle, flags, tolerance, color) =
         (field(3), field(4), field(5), field(6), field(7), field(8));
-    if field(0) != 2
+    let program = field(29) as usize;
+    let config = field(30);
+    let objects = config >> 16;
+    if !matches!((field(0), program), (2, 0) | (4, 8..=studio::MAX_PROGRAM))
+        || (program == 0 && config != 0)
+        || objects > 8
+        || config & 0xfefc != 0
         || angle > 180
         || flags > 255
         || color > 0xffffff
@@ -313,7 +331,11 @@ pub fn execute(bytes: &mut [u8]) -> Result<(), u32> {
     )?;
     let (shadows, midtones, highlights) = (field(20) as f32, field(9) as f32, field(21) as f32);
     let (strength, faint, worn) = (percent(22), percent(24), percent(26));
-    let (detail, patch, seed) = (field(23) as f64 / 1000., field(27) as f64 / 1000., field(28));
+    let (detail, patch, seed) = (
+        field(23) as f64 / 1000.,
+        field(27) as f64 / 1000.,
+        field(28),
+    );
     let dot = dot_pixels(field(25), ppi);
     let pattern = if shape == CUSTOM { PATTERN } else { 0 };
     let (w, h) = (field(10), field(11));
@@ -323,16 +345,30 @@ pub fn execute(bytes: &mut [u8]) -> Result<(), u32> {
     if bytes.len() == HEADER && w == 0 && h == 0 {
         return Ok(());
     }
-    if w == 0
-        || h == 0
-        || w > target.width
-        || h > target.height
-        || bytes.len() != HEADER + pattern + 4 * w as usize * h as usize
-    {
+    if w == 0 || h == 0 || w > target.width || h > target.height {
+        return Err(3);
+    }
+    let extra = pattern + program + if objects > 0 { (w * h) as usize } else { 0 };
+    if bytes.len() != HEADER + extra + 4 * w as usize * h as usize {
         return Err(3);
     }
     let (w, h) = (w as usize, h as usize);
-    let (tile, data) = bytes[HEADER..].split_at_mut(pattern);
+    let (head, frame) = bytes.split_at_mut(HEADER);
+    let (prefix, data) = frame.split_at_mut(extra);
+    let (tile, steps) = prefix.split_at(pattern);
+    let selection = if program > 0 {
+        let (ops, object_bits) = steps.split_at(program);
+        let mask = studio::build(ops, config, object_bits, data, w)?;
+        write_word(head, 31, mask.count);
+        if config & 256 != 0 {
+            mask.overlay(data);
+            return Ok(());
+        }
+        Some(mask)
+    } else {
+        None
+    };
+    let mask = selection.as_ref();
     let ranks = if shape == CUSTOM {
         pattern_ranks(tile)
     } else {
@@ -346,12 +382,13 @@ pub fn execute(bytes: &mut [u8]) -> Result<(), u32> {
     let pixels = |mm: f64| (mm * ppi as f64 * scale / 25.4).round().max(1.) as usize;
     let radius = pixels(detail);
     let patches = 25.4 / (ppi as f64 * scale * patch);
+    let mm = (25.4 / (ppi as f64 * scale)) as f32;
     let before: u64 = data.chunks_exact(4).map(|p| p[3] as u64).sum();
     if has(CLEAN) {
         let reach = pixels(0.25).min(4) as isize;
         let targets = [(BLACK, [0; 3]), (WHITE, [255; 3]), (COLOR, channels)]
             .map(|(flag, color)| has(flag).then_some(color));
-        clean_edges(data, w, h, reach, tolerance, &targets);
+        clean_edges(data, w, h, reach, tolerance, &targets, mask);
     }
     // Results replace alpha in place. Neighbors and dot centers still need the original.
     let alpha: Vec<u8> = data.chunks_exact(4).map(|p| p[3]).collect();
@@ -404,8 +441,7 @@ pub fn execute(bytes: &mut [u8]) -> Result<(), u32> {
                 .max(smooth((chroma - 0.4) * 2.) * 0.8);
         }
         // Encoded Rec. 709 luma, close to perceived lightness. 0.5 is the midtone.
-        let tone =
-            (0.2126 * p[0] as f32 + 0.7152 * p[1] as f32 + 0.0722 * p[2] as f32) / 255. * 2.;
+        let tone = (0.2126 * p[0] as f32 + 0.7152 * p[1] as f32 + 0.0722 * p[2] as f32) / 255. * 2.;
         let reduction = if tone < 1. {
             shadows + (midtones - shadows) * tone
         } else {
@@ -426,6 +462,12 @@ pub fn execute(bytes: &mut [u8]) -> Result<(), u32> {
             continue;
         }
         let (x, y) = (i % w, i / w);
+        if mask.is_some_and(|m| m.protects(i)) {
+            after += alpha[i] as u64;
+            visible += 1;
+            partial += u32::from(alpha[i] < 255);
+            continue;
+        }
         let (mut c, protected) = coverage(data, i);
         let own = c;
         let out = if !has(SCREEN) || c <= 0. || c >= 1. {
@@ -483,6 +525,7 @@ pub fn execute(bytes: &mut [u8]) -> Result<(), u32> {
             c
         };
         let out = (out * 255.).round() as u8;
+        let out = mask.map_or(out, |m| m.opacity(i, out, patches, seed, mm));
         data[4 * i + 3] = out;
         after += out as u64;
         if out > 0 {
@@ -491,6 +534,10 @@ pub fn execute(bytes: &mut [u8]) -> Result<(), u32> {
                 partial += 1
             }
         }
+    }
+    drop(alpha);
+    if let Some(m) = mask {
+        m.finish(data, mm)
     }
     let total = 255 * (w * h) as u64;
     write_word(bytes, 15, (before * 1_000_000 / total) as u32);
@@ -512,8 +559,33 @@ mod bridge {
         }
         BUFFER.with(|b| {
             let mut v = b.borrow_mut();
+            // The object mask scratch buffer can be only a few bytes smaller
+            // than the following render request. Avoid doubling its capacity.
+            if v.capacity() < n {
+                let more = n - v.len();
+                v.reserve_exact(more);
+            }
             v.resize(n, 0);
             v.as_mut_ptr()
+        })
+    }
+    // Convert the isolated resvg geometry to a membership bit, keeping
+    // previously rasterized objects in the same one-byte-per-pixel map.
+    #[no_mangle]
+    pub extern "C" fn object_bit(bit: u32) -> u32 {
+        BUFFER.with(|b| {
+            let mut frame = b.borrow_mut();
+            if bit >= 8 || frame.len() % 5 != 0 {
+                return 1;
+            }
+            let n = frame.len() / 5;
+            let (groups, pixels) = frame.split_at_mut(n);
+            for (group, p) in groups.iter_mut().zip(pixels.chunks_exact(4)) {
+                if p[3] > 0 {
+                    *group |= 1 << bit
+                }
+            }
+            0
         })
     }
     #[no_mangle]

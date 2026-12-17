@@ -37,6 +37,9 @@
     Trash2,
   } from '@lucide/svelte'
   import Workspace from './Workspace.svelte'
+  import StudioPanel from './Studio.svelte'
+  import { finishLabels, layersOf, maxPoints, type Studio } from './studio'
+  import { objectNames, objectShapes } from './svgObjects'
   import { miniature, recent, room, samples, thumbnail, type Design } from './workspace'
   import Share from './Share.svelte'
   import { checks, messages } from './share'
@@ -107,6 +110,21 @@
   let patternFile: HTMLInputElement
   let recipeFile: HTMLInputElement
   let stage: HTMLDivElement
+  let studioPanel: StudioPanel
+  let maskCanvas: HTMLCanvasElement | undefined
+  let showMask = false
+  let sampling = false
+  let chosenLayer = 0
+  let selectionTool = 'Wand'
+  let brushSize = 25
+  let trace: number[] = []
+  let drawing: number | undefined
+  $: effectLayers = layersOf(settings.studio)
+  $: activeLayer = Math.max(0, Math.min(chosenLayer, effectLayers.length - 1))
+  $: objects = tab === 'Effects' ? objectNames(normalized) : []
+  $: freehand = selectionTool === 'Brush' || selectionTool === 'Lasso'
+  $: if ((!sampling || !freehand) && trace.length) cancelDrawing()
+  $: line = trace.flatMap((v,i) => i % 2 ? [] : [(v / 65535) * width + ',' + (trace[i+1] / 65535) * height]).join(' ')
   let after: HTMLCanvasElement
   let before: HTMLCanvasElement
   let modal: HTMLDialogElement
@@ -301,6 +319,8 @@
   }
   function openDocument(d: DocumentState, svg: string | undefined, isSample = false) {
     normalized = svg
+    chosenLayer = d.snapshots[d.cursor].studio?.layers?.length ?? 0
+    selectionTool = svg ? 'SVG object' : 'Wand'
     documentEpoch++
     doc = d
     settings = d.snapshots[d.cursor]
@@ -310,6 +330,7 @@
     view = 'Processed'
     tab = 'Prepare'
     picking = false
+    sampling = showMask = false
     density = 0
   }
 
@@ -624,6 +645,7 @@
         settings: d.snapshots[d.cursor],
         pattern: patternOf(d, d.snapshots[d.cursor]),
         normalized: svg,
+        objects: objectShapes(svg, d.snapshots[d.cursor].studio),
         mode: 'import',
       })
     } catch (e) {
@@ -663,9 +685,31 @@
       e.clientY - box.top,
     )
   }
+  function cancelDrawing() {
+    drawing = undefined
+    trace = []
+  }
+  function recordPoint(e: PointerEvent) {
+    const rect = before.getBoundingClientRect()
+    const axis = (v:number) => Math.round(Math.max(0, Math.min(1, v)) * 65535)
+    const x = axis((e.clientX-rect.left)/rect.width)
+    const y = axis((e.clientY-rect.top)/rect.height)
+    if (trace.at(-2) === x && trace.at(-1) === y) return
+    // Keep both ends even during a long drag.
+    if (trace.length >= maxPoints*2) trace = trace.filter((_,i) => i % 4 < 2)
+    trace = [...trace, x, y]
+  }
+  function end(e: PointerEvent) {
+    panning = false
+    if (!trace.length || drawing !== e.pointerId || !sampling || !freehand) return
+    recordPoint(e)
+    studioPanel.stroke(trace)
+    cancelDrawing()
+  }
   function start(e: PointerEvent) {
     if (!result || e.button !== 0) return
-    if (picking) {
+    if (picking || sampling) {
+      if (busy || loading || exporting) return
       const rect = before.getBoundingClientRect()
       const x = Math.floor(((e.clientX - rect.left) * before.width) / rect.width),
         y = Math.floor(((e.clientY - rect.top) * before.height) / rect.height)
@@ -673,9 +717,25 @@
         toast(message('sample'))
         return
       }
+      if (sampling && freehand) {
+        if (drawing !== undefined) return
+        drawing = e.pointerId
+        stage.setPointerCapture?.(e.pointerId)
+        recordPoint(e)
+        return
+      }
       const pixel = before.getContext('2d')!.getImageData(x, y, 1, 1).data
       if (!pixel[3]) {
         toast(message('sample'))
+        return
+      }
+      if (sampling) {
+        const coordinate = (n: number, side: number) => 1 + Math.floor(((n + 0.5) * 65535) / side)
+        studioPanel.pick(
+          pixel[0] * 65536 + pixel[1] * 256 + pixel[2],
+          coordinate(x, before.width),
+          coordinate(y, before.height),
+        )
         return
       }
       const hex = '#' + [...pixel.slice(0, 3)].map((n) => n.toString(16).padStart(2, '0')).join('')
@@ -690,6 +750,7 @@
     startY = e.clientY - panY
   }
   function move(e: PointerEvent) {
+    if (trace.length && sampling && freehand && drawing === e.pointerId) recordPoint(e)
     if (panning) {
       panX = e.clientX - startX
       panY = e.clientY - startY
@@ -714,6 +775,16 @@
     try {
       await commitReviewed(candidate, key, id, version)
       channel?.postMessage(currentRevision())
+      const before = layersOf(settings.studio)
+      const after = layersOf(candidate.snapshots[candidate.cursor].studio)
+      if (JSON.stringify(before) !== JSON.stringify(after)) {
+        cancelDrawing()
+        picking = sampling = showMask = false
+        chosenLayer = Math.max(0, after.length - 1)
+        after.forEach((layer, i) => {
+          if (JSON.stringify(layer) !== JSON.stringify(before[i])) chosenLayer = i
+        })
+      }
       doc = candidate
       view = 'Processed'
       toast(lang === 'es' ? 'Cambio de IA guardado · ⌘Z para deshacer' : 'AI edit saved · ⌘Z to undo')
@@ -804,6 +875,24 @@
     modal.close()
     saveLater()
   }
+  function switchTab(next: string) {
+    if (next !== 'Effects') sampling = showMask = false
+    picking = false
+    tab = next
+    const panel = document.querySelector('aside .scroll')
+    if (panel) panel.scrollTop = 0
+  }
+  function updateStudio(studio: Studio | undefined, overlay: boolean, replace = false, at = activeLayer) {
+    if (exporting || loading || initial) return
+    picking = sampling = false
+    view = 'Processed'
+    showMask = overlay && !!studio
+    const prior = ticket
+    const switched = activeLayer !== at
+    chosenLayer = at
+    change({ studio }, replace)
+    if (prior === ticket && (showMask || switched)) render(0)
+  }
   function change(delta: Partial<Settings>, replace = false) {
     if (!doc || exporting || initial) return
     const s = check({ ...settings, ...delta })
@@ -817,13 +906,14 @@
     if (!doc || exporting || !doc.snapshots[doc.cursor + n]) return
     doc = { ...doc, cursor: doc.cursor + n }
     settings = doc.snapshots[doc.cursor]
+    sampling = showMask = false
     saveLater()
     render(0)
   }
   // Every setting that a reset or a recipe has to replace.
   const initialSettings = { ...added, shadows: undefined, highlights: undefined, ...base }
   function reset() {
-    if (doc) change({ ...initialSettings, width: importWidth(doc.source) })
+    if (doc) change({ ...initialSettings, studio: undefined, width: importWidth(doc.source) })
   }
   async function loadPattern(f?: File) {
     if (!f || !doc || exporting || initial) return
@@ -900,6 +990,12 @@
       c.height = r.h
       c.getContext('2d')!.putImageData(new ImageData(bytes, r.w, r.h), 0, 0)
     }
+    if (maskCanvas && r.overlay && showMask) {
+      maskCanvas.width = r.w
+      maskCanvas.height = r.h
+      maskCanvas.getContext('2d')!.putImageData(new ImageData(r.overlay, r.w, r.h), 0, 0)
+    }
+    delete r.overlay
     delete r.before
     delete r.rendered
     result = r
@@ -947,6 +1043,9 @@
         settings,
         pattern: patternOf(doc, settings),
         normalized,
+        objects: objectShapes(normalized, settings.studio),
+        showMask,
+        activeLayer,
         mode: detail || zoomed ? 'detail' : 'draft',
       })
     }, wait)
@@ -978,6 +1077,7 @@
           settings,
           pattern: patternOf(doc!, settings),
           normalized,
+          objects: objectShapes(normalized, settings.studio),
           mode: 'export',
           token,
           endpoint,
@@ -1062,8 +1162,11 @@
     } else if (!mod && !e.altKey) {
       if (k === 'f') fit()
       if (k === '1') actual()
-      if (k === 'c') view = view === 'Split' ? 'Processed' : 'Split'
-      if (k === 'escape') picking = false
+      if (k === 'c') {
+        sampling = showMask = false
+        view = view === 'Split' ? 'Processed' : 'Split'
+      }
+      if (k === 'escape') { cancelDrawing(); picking = sampling = showMask = false }
       if (k === '+' || k === '=') scale(zoom * 1.25)
       if (k === '-') scale(zoom / 1.25)
     }
@@ -1194,7 +1297,7 @@
             doc,
             sample: sampleActive,
             result,
-            busy: busy || loading || exporting || !!pending,
+            busy: busy || loading || exporting || !!pending || drawing !== undefined,
             error,
             pending: status === 'Saving…' || status === 'Unsaved changes',
             seq: saveSeq + 1,
@@ -1223,7 +1326,7 @@
             class:chosen={view === mode}
             aria-pressed={view === mode}
             on:click={() => {
-              picking = false
+              picking = sampling = showMask = false
               view = mode
             }}
           >
@@ -1254,13 +1357,13 @@
       bind:this={stage}
       bind:clientWidth={sw}
       bind:clientHeight={sh}
-      class:picking
+      class:picking={picking || sampling}
       class:panning
       on:pointerdown={start}
       on:pointermove={move}
-      on:pointerup={() => (panning = false)}
-      on:pointercancel={() => (panning = false)}
-      on:lostpointercapture={() => (panning = false)}
+      on:pointerup={end}
+      on:pointercancel={() => {panning = false; cancelDrawing()}}
+      on:lostpointercapture={() => {panning = false; cancelDrawing()}}
       on:wheel|nonpassive={handleWheel}
     >
       {#if doc && sw && sh}
@@ -1304,12 +1407,22 @@
           class:paper={bg === 'Paper'}
           style:background-color={bg === 'Custom' ? custom : null}
           style:clip-path={'inset(0 0 0 ' +
-            (picking || view === 'Original' ? 100 : view === 'Split' ? split : 0) +
+            (picking || sampling || view === 'Original' ? 100 : view === 'Split' ? split : 0) +
             '%)'}
         >
           <canvas bind:this={after} aria-label={t('Processed')}></canvas>
         </div>
-        {#if view === 'Split' && !picking}
+        {#if showMask && settings.studio}
+          <canvas bind:this={maskCanvas} class="maskOverlay" hidden={sampling || picking || busy || !!error} aria-label={t('Selection mask')}></canvas>
+        {/if}
+        {#if sampling && trace.length}
+          <svg class="strokePreview" aria-hidden="true" width={width} height={height}>
+            <polyline points={line} fill={selectionTool === 'Brush' ? 'none' : '#2affd038'} stroke="#2affd0a8"
+              stroke-width={selectionTool === 'Brush' ? Math.min(width,height)*brushSize/500 : 2}
+              stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        {/if}
+        {#if view === 'Split' && !picking && !sampling}
           <div class="divider" style:left={split + '%'}><div><ChevronsLeftRight /></div></div>
           <input
             class="wipe"
@@ -1325,14 +1438,15 @@
         <div class="corners"><b></b><b></b><b></b><b></b></div>
       </div>
       {#if error}<div class="canvasError" role="alert"><CircleAlert />{message(error)}</div>{/if}
-      {#if picking}<div class="prompt">{t('Pick a color on the artwork')}</div>{/if}
+      {#if picking || sampling}<div class="prompt">{t(sampling && freehand ? 'Drag to select · Esc to cancel' : 'Pick a color on the artwork')}</div>
+      {:else if showMask && settings.studio}<div class="prompt">{t('Selection mask · preview only')}</div>{/if}
       <div class="floating" on:pointerdown|stopPropagation>
         <button
           class="icon"
-          class:enabled={!picking}
+          class:enabled={!picking && !sampling}
           title={t('Pan')}
           aria-label={t('Pan')}
-          on:click={() => (picking = false)}
+          on:click={() => (picking = sampling = false)}
         >
           <Hand />
         </button>
@@ -1341,7 +1455,7 @@
           class:enabled={picking}
           title={t('Pick from artwork')}
           aria-label={t('Pick from artwork')}
-          on:click={() => (picking = !picking)}
+          on:click={() => { sampling = showMask = false; picking = !picking }}
         >
           <Pipette />
         </button>
@@ -1418,13 +1532,16 @@
   </article>
   <aside>
     <nav>
-      <button class:current={tab === 'Prepare'} on:click={() => (tab = 'Prepare')}>
+      <button class:current={tab === 'Prepare'} on:click={() => switchTab('Prepare')}>
         <SlidersHorizontal />{t('Prepare')}
+      </button>
+      <button class:current={tab === 'Effects'} on:click={() => switchTab('Effects')}>
+        <Layers />{t('Effects')}
       </button>
       <button
         aria-label={t('Preflight')}
         class:current={tab === 'Preflight'}
-        on:click={() => (tab = 'Preflight')}
+        on:click={() => switchTab('Preflight')}
       >
         <ClipboardCheck />{t('Preflight')}<span class="count">{warnings.length + (error ? 1 : 0)}</span>
       </button>
@@ -1509,7 +1626,7 @@
         <section>
           <details class="recipes">
             <summary><h2><BookMarked />{t('Recipes')}</h2></summary>
-            <p>{t('A recipe replaces every setting except print size and resolution. Undo brings them back.')}</p>
+            <p>{t('Recipes keep the size, resolution and selection effects.')}</p>
             <div class="list">
               {#each builtin as recipe}<button
                   class="outline"
@@ -1589,7 +1706,7 @@
               <button
                 class="icon"
                 aria-label={t('Pick from artwork')}
-                on:click={() => (picking = !picking)}
+                on:click={() => { sampling = showMask = false; picking = !picking }}
               >
                 <Pipette />
               </button>
@@ -1819,9 +1936,29 @@
               </div>{/if}
           {/each}
         </section>
+      {:else if tab === 'Effects'}
+        <StudioPanel bind:this={studioPanel} {lang} {result} {busy}
+          {activeLayer} {objects} {normalized} bind:tool={selectionTool} bind:size={brushSize}
+          studio={settings.studio} disabled={loading || exporting || initial}
+          bind:picking={sampling} mask={showMask} update={updateStudio}
+          toggleMask={() => {
+            sampling = picking = false
+            view = 'Processed'
+            showMask = !showMask
+            if (showMask) render(0)
+          }} />
       {:else}
         <section>
           <h2><ClipboardCheck />{t('Print checks')}</h2>
+          {#each effectLayers as layer, i}
+            {#if !layer.hidden && layer.finish !== 'none'}
+              <div class="row protect">{t('Layer')} {i+1}<b>{finishLabels(layer).map(t).join(' + ')}</b></div>
+            {/if}
+          {/each}
+          {#if settings.studio}
+            {#if result && !result.selected}<p role="alert">{t('Nothing selected. Check the sample or tolerance.')}</p>{/if}
+            {#if !exact}<p>{t('Check the mask at full resolution before printing.')}</p>{/if}
+          {/if}
           <div class="row protect">
             {t('Source')}<b>{doc?.source.type === 'svg' ? 'SVG' : Math.round(ppi) + ' ppi'}</b>
           </div>

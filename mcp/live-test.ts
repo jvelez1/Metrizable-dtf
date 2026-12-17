@@ -103,7 +103,7 @@ await run('editor', [], async (call) => {
   )
   const snap =
     '1 ' + revision + ' 1 0 0 1 0 0 1 254000 127000 300 35 22 136 18 123456 35 7 60 5 80 330 12 300 45 3500 9'
-  liveSnapshot = snap
+  liveSnapshot = snap + ' 4'
   liveRevision = revision
   editor('grant', compare + ' ' + snap)
   const { documentId, sequence, settings } = await call<DocumentState>('document_state')
@@ -136,13 +136,44 @@ await run('live', [], async (call) => {
   })
   assert(editor('sync', liveSnapshot).startsWith(proposalId + ' edit requested 350000 '))
   editor('decline', proposalId)
+  const { studio } = await call<{ studio: unknown }>('document_state')
+  assert.deepEqual(studio, { svgObjectCount: 4, layers: [] })
+  const { proposalId: group } = await call<Proposal>('commands_edit', {
+    ...target,
+    changes: {
+      effects: [
+        { effectLayer: 1, selectionObjects: [2], finish: 'gold', goldStyle: 'Rose gold' },
+        { effectLayer: 2, selectionObjects: [3], finish: 'liquid' },
+        { effectLayer: 3, selectionObjects: [1, 4], finish: 'embroidery' },
+      ],
+    },
+  })
+  const rows = editor('sync', liveSnapshot).split(' ')
+  assert.deepEqual(rows.slice(0, 3), [group, 'edit', 'requested'])
+  assert.deepEqual(rows.slice(3, 28), Array(25).fill('-'))
+  assert.equal(rows.length, 28 + 22 * 3)
+  assert.equal(rows.slice(28, 50).join(' '), '1 - - - 1 - - - - 2 - - - - 2 - - - - - - -')
+  assert.equal(rows[54], '7')
+  assert.equal(rows[76], '13')
+  assert.deepEqual(rows.slice(86, 88), ['1', '4'])
+  editor('decline', group)
+  const { proposalId: mix } = await call<Proposal>('commands_edit', {
+    ...target,
+    changes: { finish: 'embroidery', effectMix: [{ finish: 'gold', strength: 70, goldStyle: 'Rose gold' }] },
+  })
+  const combined = editor('sync', liveSnapshot).split(' ')
+  assert.equal(combined[0], mix)
+  assert.deepEqual(combined.slice(50, 55), ['1', '1', '70', '100', '2'])
+  editor('decline', mix)
+  const bad = { ...target, changes: { finish: 'chrome', selectionObjects: [5] } }
+  assert.equal(await call<string>('commands_edit', bad, true), 'invalid_patch')
 })
 await run('live', [], async (call) => {
   assert.equal((await call<Status>('session_pair')).status, 'live')
   await call('document_state')
   editor('stop')
   assert.equal(await call<string>('document_state', {}, true), 'not_shared')
-  console.log('PASS trusted Live stdio, immediate edit request, reconnect and revocation')
+  console.log('PASS trusted Live stdio, immediate edits, grouped Studio effects, object bounds, reconnect and revocation')
 })
 const sha = (x: string) => createHash('sha256').update(x).digest('hex')
 const svg =

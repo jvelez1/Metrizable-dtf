@@ -160,3 +160,52 @@ test('AI markers survive reopen and follow history trimming, replacement and bra
     await assert.rejects(load('test.mdtf', new Uint8Array(await blob.arrayBuffer())), /project/)
   }
 })
+
+test('Live applies every finish to a whole PNG and preserves a mask across edits without sharing samples', async () => {
+  const { candidate } = await import('../src/proposal')
+  const { liveSnapshot, snapshot } = await import('../src/share')
+  const { finishes, goldStyles, isWhole } = await import('../src/studio')
+  function edit(source: DocumentState, row: Record<number, number>, status = 'requested') {
+    const values = Array<string>(47).fill('-')
+    for (const [pos, value] of Object.entries(row)) values[25 + Number(pos)] = String(value)
+    return candidate(source, 'a'.repeat(32) + ' edit ' + status + ' ' + values.join(' '))
+  }
+  for (const [index, finish] of finishes.entries()) {
+    const next = edit(doc, { 1: 1, 4: index })
+    const layer = next.snapshots[1].studio
+    assert(layer && isWhole(layer))
+    assert.equal(layer.finish, finish)
+    assert.deepEqual(next.aiSteps, [1])
+  }
+  for (const alloy of goldStyles.keys()) {
+    const next = edit(doc, { 4: 1, 9: alloy })
+    assert.equal(next.snapshots[1].studio?.lighting?.alloy, alloy)
+  }
+  const picked = edit(doc, { 2: 0xabcd12, 3: 7, 4: 11, 12: 0x0102bc, 13: 1 })
+  const next = edit(picked, { 6: 359, 7: 67, 8: 28, 10: 84, 11: 156 })
+  const current = next.snapshots[2].studio
+  assert.deepEqual(current?.lighting, { angle: 359, depth: 67, roughness: 28, alloy: 0 })
+  assert.equal(current?.tint, '#0102bc')
+  assert.equal(current?.invert, true)
+  assert.equal(current?.strength, 84)
+  assert.equal(current?.scale, 156)
+  assert.deepEqual(current?.samples, [[0xabcd12, 7, 0, 0, 0]])
+  const state = { doc: next, sample: false, busy: false, pending: false, error: '', seq: 1 }
+  const shared = liveSnapshot(state, '42')
+  assert.match(shared, /^[0-9 ]+$/)
+  assert(!shared.includes(String(0xabcd12)))
+  assert.equal(shared.split(' ').length, 49)
+  assert.equal(snapshot(state, '42').split(' ').length, 28)
+  const reset = edit(next, { 1: 1, 5: 0, 12: 0x1000000 }).snapshots[3].studio
+  assert(reset && isWhole(reset))
+  assert.equal(reset.lighting, undefined)
+  assert.equal(reset.tint, undefined)
+  assert.throws(() => edit(next, { 10: 84 }), /no_change/)
+  assert.throws(() => edit(doc, { 4: 1 }, 'review'))
+  const invalid: Record<number, number>[] = [
+    { 4: 1, 14: 1 }, { 4: 14 }, { 4: 2, 9: 1 }, { 5: 2 }, { 4: 7, 6: 360 },
+  ]
+  for (const bad of invalid) {
+    assert.throws(() => edit(doc, bad))
+  }
+})

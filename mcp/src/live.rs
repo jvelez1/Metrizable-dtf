@@ -9,6 +9,7 @@ use rmcp::{
     ErrorData, RoleServer, ServerHandler,
 };
 use serde_json::{json, Map, Value};
+use romy_dtf::live_effects as fx;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::time::Duration;
@@ -54,7 +55,7 @@ const TOOLS: Catalog = &[
 // Keep proposals explicit. Only the trusted connector exposes automatic editing.
 const LIVE: Catalog = &[
     ("session_pair", "connect", "Check automatic connection. No code in Live mode. Start with document_state."),
-    ("document_state", "state", "Read the current Live tab. Refresh identifiers after edits. Wait for save and render to settle."),
+    ("document_state", "state", "Read the Live tab and studio layers. SVG objects use one-based editor indices. No object names or source pixels. Refresh after edits and wait for save and render to settle."),
     ("geometry_measure", "measure", "Measure the current document including transparent margins."),
     ("preview_render", "preview", "Read a processed thumbnail when enabled for this design. Source files stay local."),
     ("commands_apply", "apply", "Request a pending proposal in Live mode. Poll request_status until applied."),
@@ -64,7 +65,7 @@ const LIVE: Catalog = &[
     ("commands_propose", "propose", "For explicit review only. Use commands_edit for immediate changes."),
     ("export_create", "export", "Write a new transparent PNG in the approved local folder. Poll request_status until generated. No path arguments or overwrite."),
     ("preflight_run", "preflight", "Check reference warnings and pending pixel checks for the current design."),
-    ("commands_edit", "edit", "Apply one reversible set of changes to the current Live document without another click. Poll request_status until applied. Refresh document_state before the next operation."),
+    ("commands_edit", "edit", "One automatic undo step. Specify print settings and/or one finish, or effects for multiple layers. New finishes cover all artwork by default. Existing layers retain their mask. Use effectMix for multiple finishes on the same selection. Use selectionObjects only with known SVG indices, never guess. Poll request_status until applied and refresh document_state."),
 ];
 const FIELDS: [&str; 25] = [
     "width",
@@ -138,6 +139,13 @@ fn changes_schema() -> Value {
     }
     json!({"type":"object","properties":fields,"additionalProperties":false,"minProperties":1})
 }
+fn rgb(value: &Value) -> Option<u64> {
+    let s = value.as_str()?.strip_prefix('#')?;
+    if s.len() != 6 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    u64::from_str_radix(s, 16).ok()
+}
 fn changes(v: &Value) -> Option<String> {
     let obj = v.as_object()?;
     if obj.is_empty() || obj.keys().any(|k| !FIELDS.contains(&k.as_str())) {
@@ -155,13 +163,7 @@ fn changes(v: &Value) -> Option<String> {
             continue;
         }
         let num = match field {
-            "color" => {
-                let s = value.as_str()?.strip_prefix('#')?;
-                if s.len() != 6 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
-                    return None;
-                }
-                u64::from_str_radix(s, 16).ok()?
-            }
+            "color" => rgb(value)?,
             "shape" => {
                 let s = value.as_str()?;
                 SHAPES.iter().position(|k| *k == s)? as u64
@@ -176,6 +178,169 @@ fn changes(v: &Value) -> Option<String> {
     Some(out.join(" "))
 }
 
+pub(crate) fn add_effects(schema: &mut Value, grouped: bool) {
+    let mut props = json!({});
+    props["selectAll"] = json!({"type":"boolean","enum":[true],"description":"Replace the target layer mask with all visible pixels."});
+    props["effectLayer"] = json!({"type":"integer","minimum":1,"maximum":4,"description":"Layer number, bottom first. Defaults to the top. Use count + 1 to add a layer."});
+    props["selectionColor"] = json!({"type":"string","pattern":"^#[0-9a-fA-F]{6}$","description":"Replace the mask with all matches of this RGB color. Clears inversion unless explicitly set."});
+    props["selectionTolerance"] = json!({"type":"integer","minimum":0,"maximum":100,"description":"Only with selectionColor. Defaults to 10 percent."});
+    props["finish"] = json!({"type":"string","enum":fx::FINISHES,"description":"Simulated color finish, opacity removal or protection. None keeps the mask."});
+    props["effectMode"] = json!({"type":"string","enum":["classic","studio"],"description":"New finishes default to studio. Same finish preserves its mode. Studio exposes light and texture controls."});
+    props["lightAngle"] = json!({"type":"integer","minimum":0,"maximum":359,"description":"Studio light direction clockwise from right, except vintage, wear and cracked."});
+    props["effectDepth"] = json!({"type":"integer","minimum":0,"maximum":100,"description":"Studio relief percent, except vintage, wear and cracked."});
+    props["effectRoughness"] = json!({"type":"integer","minimum":0,"maximum":100,"description":"Studio surface roughness percent."});
+    props["goldStyle"] =
+        json!({"type":"string","enum":fx::GOLD_STYLES,"description":"Studio gold only."});
+    props["effectScale"] = json!({"type":"integer","minimum":25,"maximum":200,"description":"Scale percent for all studio finishes. Also available in classic for liquid, holographic, glitter, puff, neon, cracked and embroidery. Default 100."});
+    props["effectTint"] = json!({"type":"string","pattern":"^(default|#[0-9a-fA-F]{6})$","description":"Optional RGB tint for glitter, puff, neon or embroidery. Use default to reset."});
+    props["effectStrength"] = json!({"type":"integer","minimum":0,"maximum":100});
+    props["invertSelection"] = json!({"type":"boolean"});
+    props["effectMix"] = json!({"type":"array","maxItems":fx::MIX_SLOTS,
+        "description":"Replace the ordered extra finishes on this same Studio layer. Distinct from the base and each other. Omit to keep, [] to clear. Strength and scale in percent. Gold style only for gold.",
+        "items":{"type":"object","required":["finish","strength"],"additionalProperties":false,
+          "properties":{"finish":{"type":"string","enum":fx::MATERIALS},"strength":{"type":"integer","minimum":0,"maximum":100},
+          "scale":{"type":"integer","minimum":25,"maximum":200,"default":100},"goldStyle":{"type":"string","enum":fx::GOLD_STYLES}}}});
+    props["selectionObjects"] = json!({"type":"array","minItems":1,"maxItems":8,"uniqueItems":true,
+        "items":{"type":"integer","minimum":1,"maximum":12000},
+        "description":"SVG only. One-based indices from the editor, up to svgObjectCount. Replaces the mask. Choose just one of selectionObjects, selectAll and selectionColor."});
+    if grouped {
+        schema["properties"]["effects"] = json!({"type":"array","minItems":1,"maxItems":4,
+            "description":"One transaction. Use distinct layer numbers, appending in order. Do not mix with single-layer fields.",
+            "items":{"type":"object","properties":props,"required":["effectLayer"],"minProperties":2,"additionalProperties":false}});
+    }
+    schema["properties"]
+        .as_object_mut()
+        .unwrap()
+        .extend(props.as_object().unwrap().clone());
+}
+
+fn effect_row(layer: &Args, grouped: bool, mixed: bool) -> Option<String> {
+    if layer
+        .keys()
+        .any(|k| k != "selectionObjects" && k != "effectMix" && !fx::FIELDS.contains(&k.as_str()))
+        || !layer.keys().any(|k| k != "effectLayer")
+        || (grouped && !layer.contains_key("effectLayer"))
+    {
+        return None;
+    }
+    let mut row = vec!["-".to_owned(); fx::ROW];
+    for (i, field) in fx::FIELDS.iter().enumerate() {
+        let Some(value) = layer.get(*field) else {
+            continue;
+        };
+        let n = match *field {
+            "finish" => fx::FINISHES
+                .iter()
+                .position(|&id| Some(id) == value.as_str())? as u64,
+            "goldStyle" => fx::GOLD_STYLES
+                .iter()
+                .position(|&id| Some(id) == value.as_str())? as u64,
+            "effectMode" => match value.as_str()? {
+                "studio" => 1,
+                "classic" => 0,
+                _ => return None,
+            },
+            "effectTint" if value.as_str() == Some("default") => 0x1000000,
+            "effectTint" | "selectionColor" => rgb(value)?,
+            "selectAll" | "invertSelection" => value.as_bool()? as u64,
+            _ => value.as_u64()?,
+        };
+        row[i] = n.to_string();
+    }
+    if let Some(value) = layer.get("selectionObjects") {
+        let ids = value.as_array()?;
+        if !(1..=8).contains(&ids.len()) {
+            return None;
+        }
+        for (i, id) in ids.iter().enumerate() {
+            row[fx::FIELDS.len() + i] = id.as_u64()?.to_string();
+        }
+    }
+    if mixed {
+        row.resize(fx::MIX_ROW, "-".to_owned());
+        if let Some(value) = layer.get("effectMix") {
+            let parts = value.as_array()?;
+            if parts.len() > fx::MIX_SLOTS {
+                return None;
+            }
+            row[fx::ROW] = parts.len().to_string();
+            for (i, part) in parts.iter().enumerate() {
+                let obj = part.as_object()?;
+                if obj
+                    .keys()
+                    .any(|k| !matches!(k.as_str(), "finish" | "strength" | "scale" | "goldStyle"))
+                {
+                    return None;
+                }
+                let finish = obj.get("finish")?.as_str()?;
+                if !fx::MATERIALS.contains(&finish) {
+                    return None;
+                }
+                let id = fx::FINISHES.iter().position(|&s| s == finish)?;
+                let strength = obj.get("strength")?.as_u64()?;
+                let scale = match obj.get("scale") {
+                    None => 100,
+                    Some(v) => v.as_u64()?,
+                };
+                let alloy = match obj.get("goldStyle") {
+                    None => 0,
+                    Some(v) if id == 1 => fx::GOLD_STYLES
+                        .iter()
+                        .position(|&s| Some(s) == v.as_str())?,
+                    _ => return None,
+                };
+                let k = fx::ROW + 1 + i * 4;
+                row[k..k + 4].clone_from_slice(&[
+                    id.to_string(),
+                    strength.to_string(),
+                    scale.to_string(),
+                    alloy.to_string(),
+                ]);
+            }
+        }
+    }
+    Some(row.join(" "))
+}
+
+fn live_changes(v: &Value) -> Option<String> {
+    let mut print = v.as_object()?.clone();
+    let mut single = Args::new();
+    for field in fx::FIELDS
+        .into_iter()
+        .chain(["selectionObjects", "effectMix"])
+    {
+        if let Some(value) = print.remove(field) {
+            single.insert(field.into(), value);
+        }
+    }
+    let mut rows = Vec::new();
+    if let Some(effects) = print.remove("effects") {
+        let layers = effects.as_array()?;
+        if !single.is_empty() || !(1..=4).contains(&layers.len()) {
+            return None;
+        }
+        let mixed = layers.iter().any(|layer| layer.get("effectMix").is_some());
+        for layer in layers {
+            rows.push(effect_row(layer.as_object()?, true, mixed)?);
+        }
+    } else if !single.is_empty() {
+        rows.push(effect_row(
+            &single,
+            false,
+            single.contains_key("effectMix"),
+        )?);
+    } else {
+        return changes(v);
+    }
+    // The host checks ranges, object indices and layer order against the current snapshot.
+    let prefix = if print.is_empty() {
+        ["-"; FIELDS.len()].join(" ")
+    } else {
+        changes(&Value::Object(print))?
+    };
+    Some(format!("{prefix} {}", rows.join(" ")))
+}
+
 fn schema(op: &str) -> Value {
     if let Some(action) = op.strip_prefix("project_") {
         return crate::project::schema(action, changes_schema());
@@ -188,7 +353,10 @@ fn schema(op: &str) -> Value {
         fields = json!({"documentId":{"type":"string","pattern":"^[a-f0-9]{32}$"},"sequence":{"type":"string","pattern":"^[0-9]{1,20}$"},"revision":{"type":"string","pattern":"^[0-9]{1,20}$"}});
     }
     if matches!(op, "propose" | "edit") {
-        fields["changes"] = changes_schema()
+        fields["changes"] = changes_schema();
+        if op == "edit" {
+            add_effects(&mut fields["changes"], true);
+        }
     }
     if matches!(op, "apply" | "status") {
         fields["proposalId"] = json!({"type":"string","pattern":"^[a-f0-9]{32}$"})
@@ -237,7 +405,9 @@ fn payload(op: &str, args: &Args) -> Option<String> {
     };
     let base = format!("{id} {} {}", number("sequence")?, number("revision")?);
     if matches!(op, "propose" | "edit") {
-        return Some(format!("{base}\n{}", changes(args.get("changes")?)?));
+        let edits = args.get("changes")?;
+        let encoded = if op == "edit" { live_changes(edits)? } else { changes(edits)? };
+        return Some(format!("{base}\n{encoded}"));
     }
     if op == "apply" {
         return Some(format!("{base}\n{}", proposal()?));
@@ -395,6 +565,61 @@ impl ServerHandler for Live {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn studio_edits_are_numeric_and_live_only() {
+        let changes = json!({"width":25.4, "effects":[
+            {"effectLayer":1,"selectionObjects":[2],"finish":"gold","goldStyle":"Rose gold"},
+            {"effectLayer":2,"selectionObjects":[3],"finish":"liquid"},
+            {"effectLayer":3,"selectionObjects":[1,4],"finish":"embroidery"}
+        ]});
+        let args =
+            json!({"documentId":"a".repeat(32),"sequence":"1","revision":"2","changes":changes});
+        assert!(payload("propose", args.as_object().unwrap()).is_none());
+        assert!(schema("propose")["properties"]["changes"]["properties"]
+            .get("finish")
+            .is_none());
+        assert!(schema("edit")["properties"]["changes"]["properties"]["effects"].is_object());
+        let body = payload("edit", args.as_object().unwrap()).unwrap();
+        let words: Vec<_> = body.split_once('\n').unwrap().1.split(' ').collect();
+        assert_eq!(words[0], "25400");
+        assert_eq!(words.len(), 25 + fx::ROW * 3);
+        assert!(fx::Studio::parse(&[4], false)
+            .unwrap()
+            .validate(&words[25..])
+            .is_some());
+        assert_eq!(
+            words[25..47].join(" "),
+            "1 - - - 1 - - - - 2 - - - - 2 - - - - - - -"
+        );
+        let combined = live_changes(&json!({"effects":[
+            {"effectLayer":1,"finish":"gold","effectMix":[{"finish":"glitter","strength":75}]},
+            {"effectLayer":2,"finish":"chrome"}]}))
+        .unwrap();
+        let words: Vec<_> = combined.split(' ').collect();
+        assert_eq!(words.len(), 25 + fx::MIX_ROW * 2);
+        assert_eq!(&words[47..52], &["1", "9", "75", "100", "0"]);
+        assert!(fx::Studio::parse(&[4], false)
+            .unwrap()
+            .validate(&words[25..])
+            .is_some());
+        let patch = live_changes(&json!({"finish":"neon","selectionColor":"#ff0022","selectionTolerance":5,
+            "effectMode":"studio","effectScale":150,"effectTint":"default","invertSelection":false})).unwrap();
+        assert!(patch.ends_with(" - - 16711714 5 11 1 - - - - - 150 16777216 0 - - - - - - - -"));
+        for bad in [
+            json!({"finish":"invalid"}),
+            json!({"finish":"gold","effects":[]}),
+            json!({"effects":[{"finish":"chrome"}]}),
+            json!({"effects":[{"effectLayer":1,"width":50}]}),
+            json!({"effectTint":"bad"}),
+            json!({"selectionObjects":[]}),
+            json!({"selectionObjects":[-1]}),
+            json!({"finish":"neon","path":"x"}),
+            json!({"selectionObjects":[1,2,3,4,5,6,7,8,9]}),
+        ] {
+            assert!(live_changes(&bad).is_none());
+        }
+    }
+
     #[test]
     fn separate_catalogs_and_closed_schemas() {
         let editor = Live::Editor("a".repeat(64));

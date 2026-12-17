@@ -6,6 +6,7 @@ if [ "$#" -ne 0 ]; then
   exit 2
 fi
 exec podman --connection podman-machine-default run --rm --interactive \
+  --label "io.romy-dtf.probe=${ROMY_DTF_PROBE_RUN:-manual}" \
   --pull=never --network=none --read-only --read-only-tmpfs=false \
   --cap-drop=ALL --security-opt=no-new-privileges \
   --pids-limit=16 --memory=64m --cpus=1 \

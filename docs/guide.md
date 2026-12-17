@@ -9,9 +9,84 @@
 3. Choose black, white or a custom color for knockout. The eyedropper samples the original preview. Tolerance progressively reduces opacity near the selected RGB values. A tolerance of zero removes only exact matches, including their anti-aliased edges against transparency. Under **Edges**, clean the color that a removed background leaves on the outline, or remove faint pixels.
 4. Enable halftoning. Start with 35 LPI to explore the effect. Choose circles, squares, diamonds, long diamonds, ellipses, lines, crosshatch or stochastic dots of one size, or use a PNG, JPEG or WebP image as the pattern. Compare the result with your original. Solid areas stay solid at zero reduction. Reduce coverage to screen them, with separate values for shadows, midtones and highlights if needed. Wear removes pixels in repeatable patches. Fine detail and glow protection are heuristics. Neither restores intentionally removed colors.
 5. Check **Split**, then **Preflight** and the full-resolution view. Background swatches are preview-only. Review the export, download a PNG and verify the physical dimensions in the software that will receive the file.
-6. Save a portable `.mdtf` file to retain the original bytes, settings and up to 100 history states. Use **Open project** to resume. **Recipes** apply or save every setting except print size and resolution. They stay in the browser, not in the project, so export them to keep a copy or move them between file mode and the container. The checksum detects accidental damage.
+6. Save a portable `.mdtf` file to retain the original bytes, settings and up to 100 history states. Use **Open project** to resume. **Recipes** save print settings. Applying one keeps the current size, resolution, selection and effect. They stay in the browser, not in the project, so export them to keep a copy or move them between file mode and the container. The checksum detects accidental damage.
 
 Shortcuts include ⌘O, ⌘S, ⌘Z, ⇧⌘Z and ⌘E. Use F to fit, 1 for actual pixels and C to toggle split view. Drag to pan and scroll to zoom.
+
+## Select a region and try an effect
+
+Open **Effects**. At the top, choose a part in **Selection** or leave **Select all** active for the whole artwork. Check the target beside **Effects Studio**, then click a finish. Each card shows the same letter rendered by the Rust engine. Transparent pixels stay clear.
+
+| Tool | How to select |
+| --- | --- |
+| Wand | Click **Pick on artwork** and click inside a connected color region. Transparent gaps stop the wand. |
+| Color | Pick a color on the canvas or use the color input to find all matches. Click a sample to edit its tolerance. |
+| Brush | Set the diameter as a percentage of the shorter side. Click **Paint on artwork**, then drag. |
+| Lasso | Click **Draw on artwork**, drag around the region and release to close. |
+| Object | Click a shape thumbnail. Use the arrows or **Select object** list for longer sets. Large SVGs use the list alone. Check the overlay. This uses the object's projected footprint, including any artwork overlapping it. |
+
+**New selection** replaces the mask. **Add** and **Subtract** modify it. **Invert** flips it within visible artwork. Each layer accepts up to eight operations. Escape cancels a stroke. **Remove** reduces opacity. **Protect** preserves original pixels through knockout, edge cleanup and screening.
+
+### Choose a finish
+
+New finishes start in **Studio**. Existing layers open in their saved style. Choose **Classic** for the earlier look. **Undo** restores the exact settings after changing styles. Switching back to Studio starts with default lighting.
+
+- **Effect strength** mixes color or controls the ink lost to cracks and wear. **Effect scale** changes the size of the pattern or bevel from 25% to 200%.
+- **Light angle** moves the simulated light clockwise from the right. Try 235° for light from above and left. **Relief** controls apparent depth. **Roughness** changes the spread of highlights or the variation in the texture. Vintage, Cracked Ink and Wear only use scale and roughness alongside strength.
+- **Gold** has seven samples. Select a sample for Yellow gold, Champagne, Rose gold, Brushed gold, Molten gold, Antique gold or Gold leaf. Try a low relief on small letters. To compare different finishes, keep the same selection and use Undo after each change.
+- Changing finishes resets lighting, scale and tint. Save a portable copy before opening a Studio project on another computer. It needs a compatible editor.
+
+| Finish | Try it on | What to check |
+| --- | --- | --- |
+| Gold | Bright lettering | Try Rose gold or Champagne, then shift the light to see the lettering stand out. |
+| Chrome | Logos | Look for a distinct highlight on both the outline and internal cutouts. |
+| Vintage | Flat illustrations | Increase roughness for more visible fibers and faded pigment. |
+| Wear | Broad fills | Start at 45% strength. Examine transparent areas against your garment color. |
+| Liquid Chrome | Large numbers and bold lettering | Curved reflections follow the silhouette and internal holes. Compare with the flatter **Chrome** bands. |
+| Holographic | A lightning bolt or geometric badge | Scale adjusts the width of the color bands. The spectrum stays fixed when viewed from different angles. |
+| Glitter | Short text or stars | Choose a color. Increase scale for larger flakes. Zoom in to inspect the small highlights. |
+| Puff 3D | Rounded logos | Keep the original colors or pick a tint. Adjust the rim width to avoid filling a narrow stroke. |
+| Neon Glow | Signs and outlines | Pick a tube color. The glow stays inside the silhouette to keep the surrounding film clear. |
+| Cracked Ink | Wide solid areas | Strength opens transparent cracks. Scale changes their spacing. Try a dark and a light background. |
+| Embroidery | Letter patches | Choose thread color or keep the source colors. Increase scale to enlarge the stitches. |
+
+**Reset color** restores the original colors for Puff 3D and Embroidery, warm gold for Glitter and cyan for Neon Glow. Classic **Gold** and **Chrome** use directional bands, **Vintage** adds warm grain and **Wear** makes faded patches.
+
+These are flat RGB and transparency effects. The PNG cannot create metallic foil, raised ink, light emission or real stitches. Inspect fine textures in **Exact preview** at actual pixels. Drafts can lose detail. Check a supplier sample before relying on fine gaps or highlights.
+
+### Combine finishes on the same selection
+
+1. Open **Circuit 08** and choose **Effects**. Select the lightning bolt (object 2) or keep **Select all** to treat the whole design.
+2. Choose **Gold** as the base and **Rose gold** as the sample. On an older Classic layer, select **Studio** first.
+3. Choose **Combine effects**. Add **Puff 3D** at 65% strength, then **Glitter** at 53% strength and 135% scale. The reflection wraps around the raised edges and the glitter picks up the color underneath.
+4. Use the arrows to reorder the additions. The base stays first. Try reducing one strength to zero to compare. Lighting is shared across the selection. Check **Exact preview** at print size, especially when using Wear or Cracked Ink, which can open transparent gaps.
+5. Choose **Clear mix** to keep just the base and selection. Use **Undo** to restore the mix. Save the project to keep the controls editable.
+
+A Studio layer supports one base and up to three distinct extra finishes. Use **Base finish** to change the base. Choosing one of the additions as the new base removes that duplicate. Clear the mix before switching to Classic. Use another layer when you want to target another part of the design.
+
+### Try different finishes on Circuit 08
+
+1. Open **Circuit 08** and choose **Effects**. Click the lightning bolt thumbnail (2), then **Gold**.
+2. Choose **Add layer**, click the number 8 thumbnail (3) and apply **Chrome** to the number.
+3. Add a third layer. Choose **Color** and pick the red stripes at 8% tolerance. Apply **Wear** to distress just the red accents.
+4. Click the eye beside any layer to compare. Click the layer name to edit its selection or strength. Up to four layers are available. Where selections overlap, the top visible layer with an active finish takes priority. Only finishes within the same layer mix. Protect always preserves selected pixels when it wins.
+5. Check **Split** and **Exact preview**, especially thin strokes and gaps. The percentage counts selected pixels across the entire canvas at the current resolution. The draft can join or omit small features. The overlay never enters the PNG.
+
+**No effect** retains the mask. The trash icon removes the active layer. Undo restores the previous state. Save a portable project to keep the layers and history. Reopen it with a version that supports these effects. Gold and Chrome simulate reflections with RGB color. Ask your print shop for a physical sample to judge the result.
+
+### Try the same sample with Live
+
+Start with the unedited Circuit 08 sample and an active [Live connection](../mcp/README.md#live-editing).
+Keep the Effects panel visible to watch the layers change. Try this request.
+
+> In one edit, apply rose gold to object 2, liquid chrome to object 3 and
+> embroidery to objects 1 and 4. Keep the print size. Confirm the saved layers.
+
+**Undo** restores the original in one step. On your own SVG, check object
+numbers in **Selection** first. On a PNG, pick a color, draw a mask or use
+the entire artwork. Ask Live to apply a finish to the existing layer by number
+to retain a hand-drawn mask. The client can read layer settings while Live is
+enabled. Sharing processed thumbnails is a separate choice.
 
 ## Read the preflight warnings
 

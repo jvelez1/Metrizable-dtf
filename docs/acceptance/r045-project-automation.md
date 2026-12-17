@@ -46,12 +46,14 @@ is included. Pixel and physical print checks remain separate.
 - `npm run check:native` and `npm run test:batch` passed, including both
   full-press orientations. Shell syntax checks passed for changed launchers.
 
+## Podman follow-up
+
+The operator's [17 December MCP run](r07-r08-studio.md#podman-mcp-verification)
+passed the Project stdio suite with the official rmcp adapter, including
+scoped import, native dimensions, stale revision refusal and revocation.
+
 ## Pending on Mac
 
-- Build the official rmcp adapter and runner and run `./mcp/verify-live.sh`.
-  It now includes a disposable project connection over stdio. The sandbox
-  denied the Podman connection and the local offline Cargo cache lacked
-  serde_json. The worker tests bypass the rmcp process boundary.
 - Run `npm run test:browser` and the [R04 hosted checks](r04-library.md).
   Chromium was denied a Mach bootstrap port before any browser assertion.
 - Exercise a real client with synthetic data. Stage an SVG or PNG, close
