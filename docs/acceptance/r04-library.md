@@ -53,25 +53,16 @@ The browser pauses editor sharing while browsing. File mode remains temporary.
   directory. The simulated service tests reject a switch to an identical copy
   after a stale revision.
 
-## Pending before acceptance on Mac
+## Hosted recovery on Mac
 
-Podman socket access was denied by the sandbox. Chromium stopped before opening
-a page because the macOS Mach port registration was denied. Real browser layout,
-the Linux images, replacement and forced-stop recovery remain unverified on this
-revision. No personal volume, running app or launch key was used.
+Accepted on 17 December 2026 in the [integrated Mac run](r07-r08-studio.md#hosted-integration-on-mac)
+on `ddf25a9` with the updated test harness. Chromium and Podman used temporary
+credentials and separate test volumes. After container replacement the active
+design and a favorite matched the saved bytes. Redo on the favorite left
+the second design unchanged. The old key was refused and the new link worked.
 
-From the checkout on the Mac with the existing rootless Podman machine running,
-Node 22 and Playwright installed, use a disposable image and the isolated tests.
-The hosted suite needs port 8080 free. The local bundle must be built first for
-the file-mode checks.
-
-```sh
-podman --connection podman-machine-default build -t localhost/romy-dtf-r04-test .
-npm run test:browser
-PODMAN_IMAGE=localhost/romy-dtf-r04-test node --import tsx tests/persistence.ts
-```
-
-The persistence suite uses separate test volumes and keys. Its library case
-replaces a container, verifies the active document and a favorite byte-for-byte,
-then exercises redo and checks the other design again. Complete these checks
-before upgrading the installed editor. See the [backup steps](../guide.md#workspace).
+All ten forced stops during large saves kept the previous complete project.
+A portable backup opened in a second installation and in file mode. The
+suite also covered concurrent tabs, a lost save response, recovery from a
+damaged project and a project saved by the first release. See the
+[backup steps](../guide.md#workspace) before upgrading an installation.

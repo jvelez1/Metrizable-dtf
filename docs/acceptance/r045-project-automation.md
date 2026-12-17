@@ -1,7 +1,8 @@
 # R04.5 · Project automation
 
 17 December 2026 · Local branch `codex/r045-project-automation` with the R03 and R04
-changes. Hosted acceptance remains open. Editor SHA-256
+changes. The hosted Codex workflow passed. See the remaining Mac checks below.
+Original editor SHA-256
 `312d275f352c8d2f532ccd360626226fcc8e674b451ac6d3cd47043f024d8937`.
 
 ## Authorization and data flow
@@ -52,11 +53,18 @@ The operator's [17 December MCP run](r07-r08-studio.md#podman-mcp-verification)
 passed the Project stdio suite with the official rmcp adapter, including
 scoped import, native dimensions, stale revision refusal and revocation.
 
+## Hosted Project workflow
+
+In the [17 December Mac run](r07-r08-studio.md#hosted-integration-on-mac),
+the editor staged `Approved.svg` for one empty project. After the tab closed,
+Codex found only the granted collection, imported the staged file and
+applied Chrome at 50.8 mm. Inspection reported 600 × 300 px. Reopening
+kept Circuit 08 active and the imported design showed the new width.
+Revoking access in Workspace made the next search return `not_authorized`.
+
 ## Pending on Mac
 
-- Run `npm run test:browser` and the [R04 hosted checks](r04-library.md).
-  Chromium was denied a Mach bootstrap port before any browser assertion.
-- Exercise a real client with synthetic data. Stage an SVG or PNG, close
-  the tab, import, edit and reopen. Check revocation from the Mac launcher,
-  verify other projects remain inaccessible and check the narrow layout
-  in both languages. Do not mark the milestone accepted before these checks.
+Before general acceptance, verify revocation with the Finder launcher,
+attempt direct access to a different project through the hosted client
+and inspect the narrow layout in English and Spanish. The integrated run
+used a disposable launch script and an English 1440 × 900 viewport.

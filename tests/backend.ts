@@ -19,8 +19,11 @@ import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import type { OutgoingHttpHeaders, IncomingHttpHeaders } from 'node:http'
 import type { Browser } from 'playwright'
 import { pack } from '../src/files'
-import { defaultLighting, hasFinish, materials, studioBytes } from '../src/studio'
-import { base, header, headerBytes, patternBytes, patternText, rust, shapes } from '../src/model'
+import {
+  defaultLighting, hasFinish, materials, maxLayers, maxMix, maxPoints, maxSamples,
+  mixable, mixPart, studioBytes, type Layer,
+} from '../src/studio'
+import { base, header, headerBytes, patternBytes, patternSide, patternText, rust, shapes } from '../src/model'
 import type { Settings } from '../src/model'
 import { insertChunk } from './png-fixture.mjs'
 import { loadEngine, sourceOf } from './support'
@@ -129,6 +132,19 @@ try {
   const save = '/api/current/' + kept.revision
   const wrong = { Authorization: 'Bearer ' + '0'.repeat(64) }
   const large = Buffer.alloc(36 * 1024 * 1024 + 1)
+  // Match Rust MAX_BYTES. Size a full V4 layer with the actual encoder so
+  // lighting and mix extensions cannot leave the oversized probe in range.
+  const fullLayer: Layer = {
+    finish: 'gold', strength: 100, invert: false, lighting: defaultLighting('gold'),
+    mix: mixable.filter((id) => id !== 'gold').slice(0, maxMix).map(mixPart),
+    samples: Array.from({ length: maxSamples }, () => ({
+      tool: 'brush', size: 1, subtract: 0, points: Array(maxPoints * 2).fill(1),
+    })),
+  }
+  const layerBytes = studioBytes(fullLayer)
+  assert(layerBytes)
+  // RGBA and one shared SVG membership byte per pixel.
+  const maxRenderBytes = headerBytes + patternSide ** 2 + maxLayers * layerBytes.length + 40_000_000 * 5
   const refusals: Refusal[] = [
     [401, 'GET', '/api/current', { headers: {} }],
     [401, 'GET', '/api/current', { headers: wrong }],
@@ -146,7 +162,7 @@ try {
     [403, 'OPTIONS', save, { headers: { Origin: 'https://example.org' } }],
     [409, 'POST', '/api/current/' + start.revision, { body: first }],
     [413, 'POST', save, { body: large }],
-    [413, 'POST', '/api/render', { headers: { ...bearer, 'Content-Length': headerBytes + 4096 + 16_528 + 200_000_001 } }],
+    [413, 'POST', '/api/render', { headers: { ...bearer, 'Content-Length': maxRenderBytes + 1 } }],
     [422, 'POST', save, { body: 'not a project, but long enough' }],
     [422, 'POST', save],
     [404, 'DELETE', '/api/current'],
