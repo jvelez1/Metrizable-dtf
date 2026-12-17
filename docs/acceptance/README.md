@@ -2,6 +2,8 @@
 
 **P0 software complete through checkpoint 7 on Apple Silicon.** This record covers the original MVP and subsequent checks on specific builds. For current instructions, see the [user guide](../guide.md). Physical print quality remains unverified.
 
+[R06 comparison checks](r06-variants.md) track named copies, export and Project MCP permissions.
+
 | Step | Scope | Status and evidence |
 | --- | --- | --- |
 | 1 | Rust engine and physical sizing | Built native and WebAssembly versions. Tests cover dimensions, alpha, dot coverage and invalid settings. |

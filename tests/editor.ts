@@ -23,7 +23,7 @@ if (libraryTest) {
 }
 const automatic = process.argv.includes('--live')
 const live =
-  libraryTest || automatic || process.argv.includes('--share') ? await import('./mcp-host') : null
+  libraryTest || automatic || process.argv.includes('--variants') || process.argv.includes('--share') ? await import('./mcp-host') : null
 const host = await live?.fixture(folder)
 const html = readFileSync('dist/index.html', 'utf8')
 const dom = new JSDOM(html, {
@@ -237,6 +237,15 @@ await until(() => canvases.size === 2)
 assert.equal(document.title, 'RomyDTF')
 assert.equal(text('header .brand').trim(), 'RomyDTF')
 if (!restart && !migration) assert(document.body.textContent?.includes('Summit Trail Club.svg'))
+if (process.argv.includes('--variants') || process.argv.includes('--variants-file')) {
+  try {
+    await (await import('./variants')).exerciseVariants({ w, click, button, files, until, host })
+  } finally {
+    w.close()
+    await host?.close()
+  }
+  process.exit(0)
+}
 if (process.argv.includes('--workspace')) {
   const { exerciseWorkspace } = await import('./workspace')
   await exerciseWorkspace({ w, button, click, files, until })

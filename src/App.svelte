@@ -36,6 +36,7 @@
     BookMarked,
     Trash2,
   } from '@lucide/svelte'
+  import Variants from './Variants.svelte'
   import Workspace from './Workspace.svelte'
   import StudioPanel from './Studio.svelte'
   import { finishLabels, layersOf, maxPoints, type Studio } from './studio'
@@ -232,7 +233,7 @@
         const update = await projectAccess()
         if (stop || access !== seen) return
         access = update
-        await applyProjectUpdates(update, () => !stop && !catalogBusy)
+        await applyProjectUpdates(update, () => !stop && !catalogBusy && !comparing)
       } catch {
         // Access is optional. Ordinary editing and autosave work without the connector.
       } finally {
@@ -248,6 +249,7 @@
         const clean = () =>
           !stop &&
           !initial &&
+          !comparing &&
           prior === doc &&
           seq === saveSeq &&
           !problem &&
@@ -336,6 +338,96 @@
 
   let workspace: Workspace
   let library = false
+  let comparing = false
+  let variantTrigger: HTMLButtonElement
+  let variantBase: Design | undefined
+  let siblings: Design[] = []
+  async function variants() {
+    if (!doc || comparing || library || loading || exporting || problem || document.querySelector('dialog[open]')) return
+    if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur()
+    comparing = catalogBusy = true
+    try {
+      if (hosted) {
+        await flush()
+        if (problem) throw Error('save')
+        showCatalog(await catalog())
+      } else {
+        if (!designs.length) designs = samples(!sampleActive)
+        remember()
+      }
+      const base = designs.find((item) => item.id === activeId)
+      if (!base?.doc) throw Error('catalog')
+      siblings = designs.filter((item) => !item.trash && item.id !== activeId &&
+        (hosted ? base.asset != null && item.asset === base.asset : item.doc?.source.bytes === base.doc?.source.bytes))
+      variantBase = base
+    } catch (e) {
+      closeVariants()
+      toast(message((e as Error).message))
+    } finally {
+      catalogBusy = false
+    }
+  }
+  function closeVariants() {
+    comparing = false
+    variantBase = undefined
+    siblings = []
+    void tick().then(() => variantTrigger.focus())
+  }
+  async function createVariant(label: string): Promise<Design> {
+    const base = variantBase
+    if (!base?.doc) throw Error('catalog')
+    if (!hosted) {
+      if (!room(designs, base.doc)) throw Error('workspaceFull')
+      return { id: nextId++, label, project: base.project, portable: false, sample: false }
+    }
+    // A fresh bundled example has no stored source until its first save.
+    if (!base.stored) {
+      await persist(base.doc, { id: activeId, project: base.project, existing: true })
+      sampleActive = false
+      status = 'Saved locally'
+      base.stored = true
+    }
+    await organize('duplicate', activeId, label)
+    const list = await catalog()
+    const original = list.items.find((row) => row.id === activeId)
+    const copy = list.items.find((row) => row.asset === original?.asset && row.label === label &&
+      !designs.some((d) => d.id === row.id))
+    if (!copy) throw Error('conflict')
+    showCatalog(list)
+    const created = designs.find((d) => d.id === copy.id)
+    if (!created) throw Error('catalog')
+    return created
+  }
+  async function chooseVariant(item: Design, selected: DocumentState, frame: Outputs, exportReview: boolean) {
+    const svg = normalize(selected)
+    if (hosted) await catalog()
+    if (item.id !== activeId) {
+      // Check the compared revision before switching. Never overwrite another
+      // tab's newer version or export the previous canvas on a failed switch.
+      if (hosted) await persist(selected, { id: item.id, project: item.project, existing: true })
+      else remember()
+      const next = { ...selected }
+      activeId = item.id
+      activeLabel = item.label ?? ''
+      activeProject = item.project
+      creatingDesign = false
+      portable = item.portable ? next : undefined
+      stopPreview()
+      ++saveSeq
+      openDocument(next, svg)
+      busy = false
+      error = ''
+      paint({ ...frame })
+      status = hosted ? 'Saved locally' : item.portable ? '' : 'Unsaved changes'
+      designs = recent(designs, { ...item, doc: next })
+      remember()
+    }
+    closeVariants()
+    if (exportReview) {
+      await tick()
+      review()
+    }
+  }
   let designs: Design[] = []
   let projectNames = ['Coast Club', 'Race Day']
   let activeLabel = ''
@@ -543,10 +635,10 @@
   function accept(candidate: Candidate) {
     // Commit the name, pixels and editable state together. Retire outstanding edits
     // to the old preview only now, so a failed or cancelled import leaves it intact.
+    activeLabel = candidate.existing?.label ?? ''
     if (hosted) {
       activeId = candidate.existing?.id ?? newId()
       creatingDesign = !candidate.existing
-      activeLabel = candidate.existing?.label ?? ''
       activeProject = candidate.existing?.project ?? (library ? folder : '')
       designs = designs.map((d) => (d.stored ? { ...d, doc: undefined } : d))
     } else if (designs.length) {
@@ -766,6 +858,7 @@
       busy ||
       initial ||
       library ||
+      comparing ||
       status === 'Saving…' ||
       status === 'Unsaved changes'
     )
@@ -1061,7 +1154,7 @@
     if (!doc || exporting || busy || loading || signal.aborted) throw Error('render')
     const worker = (output = new Worker())
     exporting = true
-    const name = stem(doc.source.name) + '_' + settings.width + 'mm_' + settings.ppi + 'ppi.png'
+    const name = stem(activeLabel ? activeLabel + '.png' : doc.source.name) + '_' + settings.width + 'mm_' + settings.ppi + 'ppi.png'
     try {
       const file = await new Promise<Blob>((resolve, reject) => {
         cancelOutput = () => reject(Error('cancelled'))
@@ -1117,7 +1210,7 @@
     if (!doc) return
     try {
       const snapshot = doc
-      download(await pack(snapshot), stem(snapshot.source.name) + '.mdtf')
+      download(await pack(snapshot), stem(activeLabel ? activeLabel + '.mdtf' : snapshot.source.name) + '.mdtf')
       if (snapshot === doc) {
         portable = doc
         if (!hosted) status = 'Project download requested'
@@ -1134,6 +1227,7 @@
       command = mod && ['s', 'o', 'e'].includes(k)
     // Otherwise the browser saves or opens a web page instead of the project.
     if (command) e.preventDefault()
+    if (comparing) return
     if (library) {
       if (catalogBusy || document.querySelectorAll('dialog[open]').length > 1) return
       if (mod && k === 'o' && !loading && !modal.open) file.click()
@@ -1190,7 +1284,7 @@
   }}
   on:drop|preventDefault={(e) => {
     dragFiles = false
-    if(catalogBusy || (library && document.querySelectorAll('dialog[open]').length>1))return
+    if(comparing || catalogBusy || (library && document.querySelectorAll('dialog[open]').length>1))return
     if (library && e.dataTransfer && e.dataTransfer.files.length > 1)
       libraryError = t('Import one file at a time.')
     else if (!modal.open) upload(e.dataTransfer?.files[0])
@@ -1221,7 +1315,7 @@
 />
 <input class="hidden" bind:this={file} type="file" accept=".mdtf,.svg,.png" on:change={receive} />
 
-<header>
+<header inert={comparing}>
   <div class="brand">
     <svg width="28" height="27" viewBox="0 0 32 30" aria-hidden="true">
       <path fill="currentColor" d="M1 26 7 4h6L7 26zm9 0L16 4h6l-6 22zm9 0 6-22h6l-6 22z" />
@@ -1262,6 +1356,10 @@
   >
     <LayoutGrid/><span>{t('Workspace')}</span>
   </button>
+  <button class="workspace-button" bind:this={variantTrigger} aria-haspopup="dialog"
+    aria-label={t('Variants')} title={t('Variants')} disabled={!controls || !!problem || comparing} on:click={variants}>
+    <Columns2/><span>{t('Variants')}</span>
+  </button>
   <div class="bar sep">
     <button
       class="icon"
@@ -1284,7 +1382,7 @@
   </div>
   <div class="grow"></div>
   <div class="bar">
-    {#if hosted && doc && !initial && !library}
+    {#if hosted && doc && !initial && !library && !comparing}
       {#key documentEpoch}
         <Share
           {generate}
@@ -1312,7 +1410,7 @@
   </div>
 </header>
 
-<main>
+<main inert={comparing}>
   <article>
     <div class="tools">
       <div class="filename">
@@ -2030,6 +2128,10 @@
         {t('Recover')}
       </button>{/if}
   </div>{/if}
+{#if variantBase}
+  <Variants {lang} background={bg} {custom} current={variantBase} {siblings}
+    read={readDesign} create={createVariant} choose={chooseVariant} close={closeVariants} />
+{/if}
 {#if designs.length}
   <Workspace bind:access bind:this={workspace} bind:items={designs} bind:project={folder} active={activeId}
     {lang} {language} {hosted} loading={loading||catalogBusy} bind:projects={projectNames} {modify} {requestImage} {refresh} {recipes} status={status || (sampleActive ? 'Sample' : 'Local file')}
@@ -2079,7 +2181,7 @@
     </div>
   {:else}
     <h3>{t('Export review')}</h3>
-    <strong>{doc?.source.name}</strong>
+    <strong>{activeLabel || doc?.source.name}</strong>
     <div class="summary">
       <div class="row">{t('Print size')}<b>{settings.width} × {+mmH.toFixed(3)} mm</b></div>
       <div class="row">{t('Output')}<b>{result?.tw} × {result?.th} px · {settings.ppi} ppi</b></div>

@@ -300,12 +300,13 @@ export async function projectAccess(action: 'status' | 'grant' | 'revoke' = 'sta
   const res = await call('/api/project/' + action, { method: 'POST', body, redirect: 'error' }, [])
   validate(res)
   const [line, project] = (await res.text()).split('\n')
-  const [start, latest, edit, staged, seconds] = line.split(' ')
+  const [start, latest, edit, staged, seconds, variants] = line.split(' ')
   return {
     start: BigInt(start),
     latest: BigInt(latest),
     project,
     edit: edit === 'true',
+    variants: variants === 'true',
     staged: staged === 'true',
     minutes: Math.ceil(Number(seconds) / 60),
   }

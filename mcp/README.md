@@ -40,7 +40,9 @@ your trusted client. Do not copy any key into the client configuration.
    Start with **Share read only for 1 hour**. Everything saved in that project,
    including future additions, is in scope. Trash and unopened samples are excluded.
 2. To authorize edits, revoke read access, reopen the panel and select **Allow
-   automatic edits, undo and redo**. Optionally select one supported SVG or PNG
+   automatic edits, undo and redo**. To let the client make independent copies
+   in this project, also check **Allow creating variants**. Ordinary edit access
+   alone cannot create a variant. Optionally select one supported SVG or PNG
    with a physical size. For an inferred size, import and confirm in the editor.
    A staged file expires with the grant unless consumed first.
 3. Close the tab if desired. Keep the app container running. For example, ask
@@ -63,6 +65,7 @@ active design. Use Review or Live separately for thumbnails and PNG output.
 | `project_search` | Send `query` (empty for recent designs, up to 256 UTF-8 bytes). Literal substring search, ASCII case folding, up to 50 titles. Narrow the query when truncated. Returns `grantId`, string `revision`, permissions and design IDs. |
 | `project_inspect` | Send grant, revision and numeric `designId`. Returns saved settings, history availability, sizing and Rust output plan. Pixel preflight remains pending and the DTF reference is unverified. |
 | `project_import` | Send grant and revision. Consume the approved file once and return the new ID. |
+| `project_variant` | Requires `canCreateVariants` from search. Send `grantId`, string `revision`, source `designId` and a distinct `name` (up to 64 characters). Copies the saved history inside the shared project. Use the returned grant, revision and **new** design ID for subsequent edits. |
 | `project_edit` | Send grant, revision, design ID and a `changes` object using the editor fields. One saved history step. As in the editor, editing after undo replaces redo steps. |
 | `project_undo`, `project_redo` | Send grant, revision and design ID. Move one step in that design’s saved history. |
 

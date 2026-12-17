@@ -11,6 +11,7 @@
   export let busy: boolean
   let dialog: HTMLDialogElement
   let edit = false
+  let variants = false
   let file: File | undefined
   let waiting = false
   let error = ''
@@ -20,6 +21,7 @@
   function open() {
     file = undefined
     edit = false
+    variants = false
     error = ''
     dialog.showModal()
   }
@@ -30,7 +32,7 @@
     try {
       if (revoke) access = await projectAccess('revoke')
       else {
-        const parts: BlobPart[] = [edit ? 'edit\n' : 'read\n', project, '\n']
+        const parts: BlobPart[] = [edit && variants ? 'variants\n' : edit ? 'edit\n' : 'read\n', project, '\n']
         if (edit && file) {
           error = 'Choose a supported PNG or SVG with a print size.'
           if (file.size > MAX_INPUT) throw Error()
@@ -80,6 +82,7 @@
     <strong>{access.project}</strong>
     <p>
       {t(access.edit ? 'Automatic edits' : 'Read only')} · {access.minutes} min
+      {#if access.variants} · {t('Variant creation enabled')}{/if}
       {#if access.staged}
         · {t('One import ready')}{/if}
     </p>
@@ -95,11 +98,14 @@
     </p>
     <p>{t('Includes designs added later. No images, exports or deletion through these tools.')}</p>
     <label>
-      <input type="checkbox" disabled={waiting} bind:checked={edit} on:change={() => (file = undefined)} />{t(
+      <input type="checkbox" disabled={waiting} bind:checked={edit} on:change={() => { file = undefined; variants = false }} />{t(
         'Allow automatic edits, undo and redo',
       )}
     </label>
     {#if edit}
+      <label>
+        <input type="checkbox" disabled={waiting} bind:checked={variants} />{t('Allow creating variants')}
+      </label>
       <label class="file">
         {t('Optional one-time import')}
         <input

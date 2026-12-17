@@ -270,7 +270,8 @@ fn route<'s, T: Read>(
             return error(401);
         }
         let limit = match (owner, action) {
-            (true, "grant") => MAX_PROJECT + 262,
+            (true, "grant") => MAX_PROJECT + 266,
+            (false, path) if path.starts_with("variant/") => 256,
             (false, path) if path.starts_with("save/") => MAX_PROJECT,
             (false, "search") => 256,
             _ => 0,
