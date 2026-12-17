@@ -43,7 +43,7 @@ pub fn hex(s: &str, len: usize) -> bool {
     s.len() == len && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-fn random(bytes: usize) -> Result<String, u16> {
+pub(super) fn random(bytes: usize) -> Result<String, u16> {
     let mut buf = vec![0; bytes];
     std::fs::File::open("/dev/urandom")
         .and_then(|mut f| f.read_exact(&mut buf))

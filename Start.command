@@ -85,7 +85,7 @@ if [ -n "${1:-}" ] && pod container exists "$app"; then
     network=$(pod inspect --type container --format '{{.HostConfig.NetworkMode}}' "$candidate" 2>/dev/null) || continue
     [ "$network" = "container:$old" ] || continue
     case "$(pod inspect --type container --format '{{.ImageName}} {{.Path}} {{range .Args}}{{.}}{{end}}' "$candidate")" in
-      "localhost/romy-dtf-mcp:0.2.0 /usr/local/bin/romy-dtf-mcp-probe editor"|"localhost/romy-dtf-mcp:0.2.0 /usr/local/bin/romy-dtf-mcp-probe live")
+      "localhost/romy-dtf-mcp:0.2.0 /usr/local/bin/romy-dtf-mcp-probe editor"|"localhost/romy-dtf-mcp:0.2.0 /usr/local/bin/romy-dtf-mcp-probe live"|"localhost/romy-dtf-batch:0.2.0 /usr/local/bin/romy-dtf-mcp-probe project")
         pod rm --force --ignore "$candidate" >/dev/null ;;
     esac
   done
@@ -103,6 +103,9 @@ if ! pod container exists "$app"; then
   printf '%s' "$key" > "$keys/launch-key"
   chmod 600 "$keys/launch-key"
   printf '%s' "$key" | pod secret create --replace "$app-key" - >/dev/null
+  project_key=$(openssl rand -hex 32)
+  printf '%s' "$project_key" | pod secret create --replace "$app-project" - >/dev/null
+  unset project_key
   set --
   if [ "$mode" = live ]; then
     live_key=$(openssl rand -hex 32)
@@ -118,6 +121,7 @@ if ! pod container exists "$app"; then
     --health-cmd '["/app/romy-dtf","health"]' --health-interval=30s --health-timeout=5s --health-retries=3 \
     --pull=never --read-only --cap-drop=ALL --security-opt=no-new-privileges \
     --pids-limit=64 --memory=1g --cpus=2 \
+    --label io.romy-dtf.project=v1 --secret "$app-project,target=/run/secrets/romy-project,uid=10001,gid=10001,mode=0400" \
     --secret "$app-key,target=/run/secrets/romy-dtf,uid=10001,gid=10001,mode=0400" \
     --volume "$app-data:/data:U" --publish 127.0.0.1:3847:8080 \
     "$image" 2>&1 >/dev/null) || not_started "$err"

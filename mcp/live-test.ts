@@ -1,5 +1,7 @@
 // Started by verify-live.sh with a disposable editor running in --network=none.
 import assert from 'node:assert/strict'
+import { JSDOM } from 'jsdom'
+import { load, pack } from '../src/files'
 import { spawn, execFileSync } from 'node:child_process'
 import { once } from 'node:events'
 import { createInterface } from 'node:readline'
@@ -64,7 +66,7 @@ async function run(mode: string, args: string[], check: (call: Call) => Promise<
     })
     await send('notifications/initialized', {}, true)
     const { tools } = await send<ToolList>('tools/list')
-    assert.equal(tools.length, mode === 'editor' ? 11 : mode === 'live' ? 12 : 4)
+    assert.equal(tools.length, mode === 'editor' ? 11 : mode === 'live' ? 12 : mode === 'project' ? 6 : 4)
     const call: Call = async <T>(name: string, params: Record<string, unknown> = {}, fail = false) => {
       const r = await send<CallResult>('tools/call', { name, arguments: params })
       const text = r.content[0]?.text ?? ''
@@ -164,4 +166,42 @@ await run('batch', [sha(manifest)], async (call) => {
   const bytes = readFileSync(join(root, 'output', 'sample.png'))
   assert.deepEqual([bytes.readUInt32BE(16), bytes.readUInt32BE(20)], [300, 150])
   console.log('PASS isolated batch stdio, fixed manifest, 300×150 output and repeat request')
+})
+
+// A synthetic owner stages a real checksummed project through the isolated host.
+// Only the disposable project secret is mounted in the MCP client container.
+function owner(action: 'grant' | 'revoke', input: Buffer) {
+  const script =
+    "fetch('http://127.0.0.1:8080/api/project/'+process.argv[1],{method:'POST',headers:{Authorization:'Bearer '+'0'.repeat(64)},body:require('node:fs').readFileSync(0)}).then(r=>{if(!r.ok)process.exit(1)})"
+  execFileSync(
+    'podman',
+    ['--connection', 'podman-machine-default', 'exec', '-i', id, 'node', '-e', script, action],
+    { input, timeout: 8000 },
+  )
+}
+await run('project', [], async (call) => {
+  type Scope = { grantId: string; revision: string }
+  type Target = Scope & { designId: number }
+  const { DOMParser, XMLSerializer } = new JSDOM('').window
+  Object.assign(globalThis, { DOMParser, XMLSerializer })
+  const doc = await load(
+    'test.svg',
+    new TextEncoder().encode(svg.replace('viewBox=', 'width="25.4mm" height="12.7mm" viewBox=')),
+  )
+  owner(
+    'grant',
+    Buffer.concat([Buffer.from('edit\nCoast Club\n'), Buffer.from(await (await pack(doc)).arrayBuffer())]),
+  )
+  const { grantId, revision } = await call<Scope>('project_search', { query: '' })
+  const created = await call<Target>('project_import', { grantId, revision })
+  const edited = await call<Target>('project_edit', { ...created, changes: { width: 25.4, black: true } })
+  assert.equal(await call<string>('project_undo', created, true), 'stale')
+  const target = { grantId, revision: edited.revision, designId: created.designId }
+  assert.deepEqual((await call<{ output: Measurement }>('project_inspect', target)).output, {
+    widthPx: 300,
+    heightPx: 150,
+  })
+  owner('revoke', Buffer.alloc(0))
+  assert.equal(await call<string>('project_search', { query: '' }, true), 'not_authorized')
+  console.log('PASS isolated project stdio, scoped import, native dimensions, conflict and revocation')
 })

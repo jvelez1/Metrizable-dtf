@@ -14,11 +14,12 @@ use std::net::TcpStream;
 use std::time::Duration;
 
 pub enum Live {
+    Project(std::sync::Arc<std::sync::Mutex<()>>),
     Editor(String),
     Trusted(String),
     Batch(std::sync::Mutex<crate::batch::Job>),
 }
-type Catalog = &'static [(&'static str, &'static str, &'static str)];
+pub(crate) type Catalog = &'static [(&'static str, &'static str, &'static str)];
 const BATCH: Catalog = &[
     ("batch_inspect","inspect","Check the isolated batch session. The operator supplies a fixed manifest and files. No editor access."),
     ("batch_run","run","Run the single operator-authorized manifest. Repeating returns the existing status. No paths or settings accepted."),
@@ -28,6 +29,7 @@ const BATCH: Catalog = &[
 impl Live {
     fn catalog(&self) -> Catalog {
         match self {
+            Self::Project(_) => crate::project::TOOLS,
             Self::Editor(_) => TOOLS,
             Self::Trusted(_) => LIVE,
             Self::Batch(_) => BATCH,
@@ -175,6 +177,9 @@ fn changes(v: &Value) -> Option<String> {
 }
 
 fn schema(op: &str) -> Value {
+    if let Some(action) = op.strip_prefix("project_") {
+        return crate::project::schema(action, changes_schema());
+    }
     let mut fields = json!({});
     if !matches!(
         op,
@@ -196,7 +201,7 @@ fn tool((name, op, desc): &(&'static str, &'static str, &'static str)) -> Tool {
         ToolAnnotations::new()
             .read_only(matches!(
                 *op,
-                "state" | "measure" | "preflight" | "status" | "inspect" | "progress"
+                "state" | "measure" | "preflight" | "status" | "inspect" | "progress" | "project_search" | "project_inspect"
             ))
             .destructive(false)
             .open_world(false),
@@ -313,9 +318,24 @@ impl ServerHandler for Live {
             .find(|t| t.0 == request.name.as_ref())
             .ok_or_else(|| ErrorData::invalid_params("Unknown tool", None))?
             .1;
-        let body = payload(op, &request.arguments.unwrap_or_default())
+        let args = request.arguments.unwrap_or_default();
+        if let Self::Project(slot) = self {
+            let slot = slot.clone();
+            let action = op.strip_prefix("project_").unwrap();
+            let result = tokio::task::spawn_blocking(move || {
+                let _guard = slot.try_lock().map_err(|_| "busy")?;
+                crate::project::run(action, Value::Object(args))
+            }).await;
+            return Ok(match result {
+                Ok(Ok(reply)) => success(reply),
+                Ok(Err(code)) => failure(code),
+                Err(_) => failure("unavailable"),
+            });
+        }
+        let body = payload(op, &args)
             .ok_or_else(|| ErrorData::invalid_params("Check arguments and document_state", None))?;
         let key = match self {
+            Self::Project(_) => return Ok(failure("unavailable")),
             Self::Editor(key) | Self::Trusted(key) => key.clone(),
             Self::Batch(job) => {
                 let Ok(mut job) = job.lock() else {

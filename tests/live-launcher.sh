@@ -8,7 +8,7 @@ mkdir -p "$tmp/mcp" "$tmp/bin"
 export HOME="$tmp" PATH="$tmp/bin:$PATH"
 sed '/^export PATH=/d' Start.command > "$tmp/Start.command"
 sed '/^export PATH=/d' mcp/local.sh > "$tmp/mcp/local.sh"
-cp mcp/live.sh "$tmp/mcp/"
+cp mcp/live.sh mcp/project.sh "$tmp/mcp/"
 printf '#!/bin/sh\nexit 0\n' > "$tmp/mcp/build.sh"
 chmod +x "$tmp/mcp/build.sh"
 cat > "$tmp/bin/podman" <<'STUB'
@@ -66,6 +66,10 @@ sh "$tmp/Start.command"
 grep -qx live "$tmp/mode"
 sh "$tmp/mcp/live.sh"
 grep 'network=container:new' "$tmp/calls" | grep -q 'romy-dtf-live,target=/run/secrets/romy-live'
+sh "$tmp/mcp/project.sh"
+grep 'network=container:new' "$tmp/calls" | grep 'romy-dtf-project,target=/run/secrets/romy-project' > "$tmp/project-call"
+if grep -Eq 'romy-dtf-live|romy-dtf-key|--volume|--publish' "$tmp/project-call"; then exit 1; fi
+grep -q 'romy-dtf-batch:0.2.0 project$' "$tmp/project-call"
 sh "$tmp/Start.command" --review
 grep -qx review "$tmp/mode"
 if grep 'run .*--name romy-dtf' "$tmp/calls" | tail -1 | grep -Eq 'romy-dtf-live|:/exports:'; then exit 1; fi

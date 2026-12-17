@@ -14,3 +14,4 @@ node --import tsx tests/editor.ts --share
 node --import tsx tests/editor.ts --live
 node --import tsx tests/library.ts --restart
 sh tests/live-launcher.sh
+node --import tsx tests/automation.ts

@@ -293,3 +293,39 @@ export async function refreshReviewed(expected: string, previous: DocumentState,
   adopt(stored)
   return next
 }
+
+// The owner controls a single, process-local project grant. Never retry grant
+// creation automatically: a lost response must not re-arm a consumed import.
+export async function projectAccess(action: 'status' | 'grant' | 'revoke' = 'status', body?: Blob) {
+  const res = await call('/api/project/' + action, { method: 'POST', body, redirect: 'error' }, [])
+  validate(res)
+  const [line, project] = (await res.text()).split('\n')
+  const [start, latest, edit, staged, seconds] = line.split(' ')
+  return {
+    start: BigInt(start),
+    latest: BigInt(latest),
+    project,
+    edit: edit === 'true',
+    staged: staged === 'true',
+    minutes: Math.ceil(Number(seconds) / 60),
+  }
+}
+export type ProjectAccess = Awaited<ReturnType<typeof projectAccess>>
+
+export async function followProject(access: ProjectAccess, previous: DocumentState, clean: () => boolean) {
+  const prior = revision
+  if (prior === undefined || uncertain || prior < access.start || prior >= access.latest || !clean()) return
+  const list = await index(access.latest)
+  if (list.current !== bound || !clean()) return
+  const stored = await current()
+  if (stored.revision !== access.latest || !clean()) return
+  const next = stored.id === known ? undefined : await load('current.mdtf', new Uint8Array(stored.project))
+  if (next) {
+    const bytes = previous.source.bytes
+    if (next.source.bytes.length !== bytes.length || !bytes.every((b, i) => next.source.bytes[i] === b))
+      return
+  }
+  if (revision !== prior || uncertain || !clean()) return
+  adopt(stored)
+  return { list, next }
+}

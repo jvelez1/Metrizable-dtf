@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import type { Harness } from './mcp-host'
 import { load } from '../src/files'
+import { execute } from '../mcp/project.mjs'
 
 // Each phase creates a new editor and native process. The second runs
 // against a stopped, byte-for-byte backup under a different data root.
@@ -114,6 +115,51 @@ export async function exerciseLibrary({ w, host, click, button, until }: Harness
     await ready()
     assert.equal(width(), '70')
     await change('127')
+    await workspace()
+    await action('Project MCP')
+    await action('Share read only for 1 hour')
+    await action('Project access active')
+    await action('Revoke project access')
+    await action('Project MCP')
+    const edit = d.querySelector<HTMLInputElement>('dialog[open] input[type=checkbox]')
+    assert(edit)
+    edit.click()
+    await until(() => !!d.querySelector('dialog[open] input[accept=".png,.svg"]'))
+    const picker = d.querySelector('dialog[open] input[accept=".png,.svg"]')
+    assert(picker)
+    Object.defineProperty(picker, 'files', {
+      value: [{ size: blob.size, name: 'Approved.svg', arrayBuffer: () => blob.arrayBuffer() }],
+    })
+    picker.dispatchEvent(new w.Event('change', { bubbles: true }))
+    await action('Allow edits for 1 hour')
+    await until(() => !!button('Project access active'))
+    const send = (op: string, body?: Blob | string) =>
+      host.request(
+        '/api/project/' + op,
+        {
+          method: 'POST',
+          headers: { Authorization: 'Project ' + 'c'.repeat(64) },
+          body,
+        },
+        true,
+      )
+    const list = await (await send('search')).json()
+    assert.equal(list.items.length, 1)
+    assert.equal(list.importReady, true)
+    const target = { grantId: list.grantId, revision: list.revision, designId: list.items[0].designId }
+    const invoke = (op: string, args: unknown) => execute(op, args, send, 'target/release/romy-dtf')
+    const edited = await invoke('edit', { ...target, changes: { width: 129 } })
+    await until(() => width() === '129')
+    await action('Back to editor')
+    await invoke('undo', { ...target, revision: edited.revision })
+    await until(() => width() === '127')
+    await workspace()
+    await action('Project access active')
+    await action('Revoke project access')
+    await until(() => !!button('Project MCP'))
+    assert.equal((await send('search')).status, 403)
+    console.log('PASS Workspace grant, automatic project refresh, canvas undo and revocation')
+    await action('Back to editor')
     await change('138')
     click('Undo')
     await until(() => width() === '127')
