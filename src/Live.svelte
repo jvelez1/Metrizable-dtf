@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { currentRevision, reconnectLive } from './service'
+  import { checkGarmentOutput, currentRevision, reconnectLive } from './service'
   import { exchange, nonce, liveSnapshot as snapshot, thumbnail, type Shared } from './share'
+  import { decodeGarment,editGarment,garmentActions } from './garmentCommands'
   import { candidate, differences } from './proposal'
   import type { DocumentState, Settings } from './model'
   import { layersOf, finishName, goldStyles } from './studio'
@@ -13,7 +14,7 @@
   export let blocked: boolean
   export let canvas: HTMLCanvasElement
   export let commit: (doc: DocumentState, key: string, id: string, revision: string) => Promise<void>
-  export let generate: (signal: AbortSignal) => Promise<{ file: Blob; download: () => void }>
+  export let generate: (signal: AbortSignal, area?:number) => Promise<{ file: Blob; download: () => void }>
   export let pause: () => void
   export let revert: (delta: number) => void
 
@@ -28,6 +29,12 @@
   let images = false
   let lastImage = ''
   let imageTime = 0
+  let lastMockup=''
+  let mockupTime=0
+  $: if(!state.mockup && lastMockup && key) {
+    lastMockup=''
+    void exchange(key,'garment_hide').catch(()=>disconnect())
+  }
   let alive = false
   let hidden = false
   let stopped = false
@@ -37,6 +44,7 @@
   const sessionSteps = new WeakSet<DocumentState['snapshots'][number]>()
   function describe(before: Settings, after: Settings, locale: string) {
     const changes = differences(before, after).map(([field,,v]) => field + ' → ' + v)
+    if(JSON.stringify(before.garment)!==JSON.stringify(after.garment))changes.push(translate(locale,'Garment Studio'))
     const previous = layersOf(before.studio)
     layersOf(after.studio).forEach((layer, i) => {
       if (JSON.stringify(previous[i]) === JSON.stringify(layer)) return
@@ -70,6 +78,7 @@
     attached = false
     job?.abort()
     lastImage = ''
+    lastMockup = ''
     pendingReview = ''
     if (previous) void exchange(previous, 'stop').catch(() => {})
   }
@@ -91,12 +100,12 @@
     if (!on) void exchange(key, 'hide').catch(() => disconnect())
   }
   function manualEdit() {
-    return !!document.querySelector('dialog[open], input[type=text]:focus, input[type=range]:active')
+    return !!state.garmentBusy || !!document.querySelector('dialog[open]:not([data-garment]),dialog[data-garment] input:not([type=checkbox]):focus,dialog[data-garment] select:focus,input[type=text]:focus, input[type=range]:active')
   }
   function ready() {
     return !blocked && !state.pending && !state.busy && !manualEdit()
   }
-  async function publish(session: string, id: string, seq: number) {
+  async function publish(session: string, id: string, seq: number,area?:number) {
     const controller = new AbortController()
     job = controller
     let pulse: ReturnType<typeof setInterval> | undefined
@@ -106,7 +115,7 @@
       pulse = setInterval(() => {
         void exchange(session, 'export_tick', id).catch(() => controller.abort())
       }, 4000)
-      const { file } = await generate(controller.signal)
+      const { file } = await generate(controller.signal,area)
       if (controller.signal.aborted || session !== key || state.seq !== seq || blocked) throw Error('stale')
       status = await exchange(session, 'publish', new Blob([id, file]))
     } catch {
@@ -140,26 +149,37 @@
       attached = true
       competingSince = 0
       if (revision !== currentRevision() || seq !== state.seq || !ready()) return
-      const [id, action, phase] = reply.split(' ')
+      const [id, action, phase,...values] = reply.split(' ')
       pendingReview = phase === 'review' ? id : ''
       if (phase === 'requested') {
         running = true
         error = status = ''
-        if (action === 'export') await publish(session, id, seq)
+        if (action === 'export' || action==='garment_export') await publish(session, id, seq,action==='garment_export'?Number(values[0]):undefined)
         else {
           let next: DocumentState
           try {
-            next = candidate(state.doc, reply)
+            if(garmentActions.some(a=>a===action)){
+              next=await editGarment(state.doc,action,decodeGarment(action,values))
+              await checkGarmentOutput(next)
+              if(key!==session || !ready() || seq!==state.seq || revision!==currentRevision())return
+            } else next = candidate(state.doc, reply)
           } catch {
             // Validate the entire stack before saving. An incompatible layer must not pause Live.
             await exchange(session, 'decline', id)
             delay = 0
             return
           }
-          if (action === 'edit') sessionSteps.add(next.snapshots[next.cursor])
+          if (action === 'edit'||action.startsWith('garment_')) sessionSteps.add(next.snapshots[next.cursor])
           await commit(next, session, id, revision)
         }
         delay = 0
+      } else if (state.mockup && (version!==lastMockup || Date.now()-mockupTime>45000)) {
+        const image=state.mockup
+        try {
+          await exchange(session,'garment_image',version+'\n'+thumbnail(image))
+          if(image!==state.mockup || key!==session)await exchange(session,'garment_hide')
+          else {lastMockup=version;mockupTime=Date.now()}
+        }catch{mockupTime=Date.now();lastMockup=version}
       } else if (images && (version !== lastImage || Date.now() - imageTime > 45000) && !state.error && state.result) {
         try {
           await exchange(session, 'image', version + '\n' + thumbnail(canvas))
@@ -180,10 +200,20 @@
         }
       }
       if (reason === 'conflict' && (state.pending || seq !== state.seq || revision !== currentRevision())) return
+      // Project can advance the catalog without changing this design. Give
+      // the normal poll time to load an authorized update before pausing Live.
+      if (reason === 'conflict' && attached) {
+        competingSince ||= Date.now()
+        if (Date.now() - competingSince < 6000) {
+          delay = 500
+          return
+        }
+      }
       if (reason === 'conflict' && !attached && await reconnectLive(revision, () =>
         alive && key === session && seq === state.seq && ready()).catch(() => false)) return
       if (reason === 'not_shared' || reason === 'unavailable' || e instanceof TypeError || (e instanceof Error && e.name === 'TimeoutError')) {
         attached = false
+        lastMockup=''
         lastImage = ''
         delay = 1000
       } else {

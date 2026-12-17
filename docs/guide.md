@@ -88,6 +88,70 @@ the entire artwork. Ask Live to apply a finish to the existing layer by number
 to retain a hand-drawn mask. The client can read layer settings while Live is
 enabled. Sharing processed thumbnails is a separate choice.
 
+## Garment Studio
+
+Open a design and select **Garment** beside **Variants**. Choose a crew-neck
+T-shirt, sweatshirt or pullover hoodie, then select XS, S, M, L, XL or XXL.
+The six size presets per model are examples. Choose a fabric swatch or a custom
+color. The preview uses the processed artwork, including its effects and screen.
+
+| Print area | Reference point |
+| --- | --- |
+| Front | From the lower collar seam to the top of the artwork canvas. Try Summit at 280 mm wide and 80 mm down. |
+| Back | From the back neckline, or from the tip of the folded hood on the hoodie. |
+| Left or right sleeve | From the upper arm guide towards the cuff. Left and right refer to the wearer. Artwork follows the sleeve angle. |
+| Front or back hem | From the bottom of the shirt up to the **bottom** of the artwork canvas. Enter 30 mm to keep the canvas 30 mm above that edge. |
+
+Under **Flat measurements**, enter the actual chest width from armpit to armpit
+and the distance from the active body anchor to the hem. The front and back
+have independent lengths. Sleeve dimensions and seam locations are estimated
+from the template. Check them against the real garment.
+
+- Drag the design or type distances in millimeters. The initial sleeve and hem
+  widths are capped at 65 and 90 mm respectively. Adjust them as needed.
+  **Guides** shows the local axes and print bounds. Use **2×** for detail.
+- Inspect the selected panel, seams and nominal 450 × 500 mm press separately.
+  Warnings include transparent margins. On hoodies also check the pocket and
+  folded hood. A rotation suggestion leaves the artwork upright.
+### Combine designs
+
+1. Start with **Front**. Set the width and drag it towards the chest.
+2. Select **+ Left sleeve**. Under **Design for** choose another Workspace
+   design or use the upload button for a local SVG, PNG or MDTF. Set its
+   width and distance from the shoulder. Repeat for the back or the hem.
+3. A checkmark means the print is included. Select it or click that print
+   on the garment to edit it. **Remove print** removes just that area.
+   The last print stays. Each of the six areas holds one artwork. The front
+   view includes the sleeves. Select a rear area to see the back.
+4. **Download mockup** captures all prints on the visible side without
+   guides. **PNG** in the footer exports only the selected area's artwork
+   at its print width and resolution, without garment pixels or distortion.
+   Review the warnings and repeat for each transfer.
+5. **Apply placement** saves the selected garment and all included areas in
+   one undo step. Cancel discards the dialog changes. Save a portable MDTF
+   for use on another computer.
+
+The **Editor** option follows the open artwork. Applying that area updates
+the editor's print width. Other designs are independent copies of their
+current artwork, effects and screen settings at the time you select them.
+Their other placements and undo history stay in the original. Choosing a
+copy preserves the area width and leaves the main editor's artwork and
+production width unchanged. To refresh a copy, select its Workspace source
+again. Copies live inside the project, including those needed for undo.
+The project limit is 36 MiB with at most 32 distinct copies across history.
+
+**Using MCP.** With Live enabled, ask for a hoodie in XL, your current
+artwork on the back and the same print at 53 mm on the left sleeve.
+Keep the studio open to see the changes. Apply or cancel your manual edits
+first. To add a different saved logo, grant Project edit access to the
+project containing both designs. Each area can be exported separately
+through Live. **Share mockup with AI** is optional and lets your client
+see all saved artwork on the displayed side. Your AI provider may receive
+that image. See [Garment Studio tools](../mcp/README.md#garment-studio).
+
+Keep a backup before sharing a project with an older build that predates
+garment settings.
+
 ## Read the preflight warnings
 
 At 300 pixels per inch (ppi), a width of 254 mm is exactly 3,000 pixels.
@@ -104,7 +168,7 @@ with the printer or print shop. A clean preflight cannot certify a physical tran
 
 - PNG input up to 32 MiB. SVG up to 4 MB, with static shapes, paths, groups, gradients, basic clipping and simple class colors. Colors must be hex, `rgb()`, `hsl()` or standard names. CSS variables, `calc()`, `!important` and wide-gamut colors block import, because the renderer would show a wrong color. Outline text first. External references, embedded images, clones, patterns, filters, masks, scripts and unsupported elements block import. Check artwork against the original.
 - Inkscape 1.4.4 exports open as Inkscape, plain or optimized SVG when they stay within those features. In Affinity 3.3.3, turn on **Export text as curves**. Affinity does not store the print size. After importing, choose the resolution of the original document under **Print size**, check the size in millimetres and select **Use this size**, or enter the width. Current Illustrator exports have not been tested.
-- Maximum 40 million pixels and 16,384 px per side, enough for a full 450 × 500 mm press at 300 ppi (5,315 × 5,906 px, 31,390,390 pixels) in either orientation. The editor prepares individual designs. Full-film layouts, automatic nesting and garment fitting are outside this build.
+- Maximum 40 million pixels and 16,384 px per side, enough for a full 450 × 500 mm press at 300 ppi (5,315 × 5,906 px, 31,390,390 pixels) in either orientation. The editor prepares individual designs. Full-film layouts and automatic nesting are outside this build.
 - Import keeps the physical size stored in the file, up to 2,000 mm wide, even when that size exceeds the output limit at 300 ppi. A 2,000 × 2,000 px PNG tagged 72 ppi opens at about 705 mm, which needs about 8,330 px per side. The editor clears the previous artwork from the canvas, shows the limit and disables export. Enter a smaller print width or lower the resolution to continue. At 300 ppi a square design fits up to about 535 mm. The original file is not changed.
 - The draft uses at most 1,800 px on the long side. Subpixel cells can be represented as continuous opacity. Use full resolution to inspect dots. The engine requires three or more output pixels per cell as a sampling guard. Physical minimum dots and gaps require test prints.
 - Both preview and export use the same Rust processing source. The browser decodes PNG color and resamples artwork. Browser and native results can vary with source profiles, rounding and platform math. The export is unmirrored RGBA8 with sRGB and pixels-per-metre metadata. The coverage estimate describes alpha only.

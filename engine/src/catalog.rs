@@ -2,7 +2,7 @@
 //! stores just its MDTF header, history and checksum alongside a shared asset ID.
 #[path = "automation.rs"]
 pub(crate) mod automation;
-use super::{error, share::artwork, sqlite::Db, Reply, MAX_PROJECT};
+use super::{error, share::{artwork, project_parts}, sqlite::Db, Reply, MAX_PROJECT};
 use std::fs;
 use std::io::{self, Error, ErrorKind};
 use std::path::Path;
@@ -84,12 +84,11 @@ pub fn current(dir: &Path) -> io::Result<Vec<u8>> {
     }
 }
 fn store(db: &Db, body: &[u8], guard: bool) -> io::Result<()> {
-    let source = artwork(body);
-    if guard && source.is_none() {
+    let parts = project_parts(body);
+    if guard && parts.is_none() {
         return Err(invalid());
     }
-    if let Some(source) = source {
-        let split = body.len() - 32;
+    if let Some((header, source, tail)) = parts {
         let old = db.query(
             "SELECT source=? FROM assets JOIN designs ON designs.asset=assets.id
             WHERE designs.id=(SELECT current FROM workspace)",
@@ -104,7 +103,7 @@ fn store(db: &Db, body: &[u8], guard: bool) -> io::Result<()> {
         }
         db.query(
             "UPDATE designs SET header=?,digest=? WHERE id=(SELECT current FROM workspace)",
-            &[&body[..split - source.len()], &body[split..]],
+            &[header, tail],
         )?;
     } else {
         // An old or damaged file must remain downloadable by the recovery UI.
@@ -204,12 +203,11 @@ fn change(db: &Db, op: &str, key: &str, body: &[u8]) -> io::Result<()> {
         };
         let (name, rest) = rest.split_at_checked(*n as usize).ok_or_else(invalid)?;
         let (project, doc) = rest.split_at_checked(*p as usize).ok_or_else(invalid)?;
-        let source = artwork(doc).ok_or_else(invalid)?;
-        let mid = doc.len() - 32;
+        let (header, source, tail) = project_parts(doc).ok_or_else(invalid)?;
         db.query("INSERT INTO assets(source) VALUES(?)", &[source])?;
         db.query("INSERT INTO designs(id,label,project,asset,header,digest,recent)
           SELECT max(0,max(id))+1,CAST(? AS TEXT),nullif(CAST(? AS TEXT),''),last_insert_rowid(),?,?,max(recent)+1 FROM designs",
-          &[text(name)?,project,&doc[..mid-source.len()],&doc[mid..]])?;
+          &[text(name)?,project,header,tail])?;
         return Ok(());
     }
     if op == "project" && key == "0" {
@@ -325,6 +323,25 @@ mod tests {
             &[0; 32],
         ]
         .concat()
+    }
+    #[test]
+    fn garment_attachments_are_design_local_and_keep_the_primary_asset() {
+        let folder = Temp::new("garment");
+        let dir = &folder.0;
+        let original = file(b"logo");
+        write(dir, "new", "9", b"", &original).unwrap();
+        let mut placed = original.clone();
+        let pos = placed.len() - 32;
+        placed[6] |= 128;
+        placed.splice(pos..pos, *b"second print\0\0\0\x04");
+        assert_eq!(artwork(&placed), Some(b"logo".as_slice()));
+        write(dir, "edit", "9", b"", &placed).unwrap();
+        assert_eq!(current(dir).unwrap(), placed);
+        assert_eq!(scalar(&connect(dir).unwrap(), "SELECT count(*) FROM assets", &[]).unwrap(), b"1");
+        placed[pos + 15] = 100;
+        assert!(artwork(&placed).is_none());
+        write(dir, "edit", "9", b"", &original).unwrap();
+        assert_eq!(current(dir).unwrap(), original);
     }
     #[test]
     fn migration_round_trip_and_rollback() {

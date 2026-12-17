@@ -200,12 +200,11 @@ impl Grant {
         let id = match (*op, rest) {
             ("import", []) => {
                 let doc = self.pending.as_deref().ok_or_else(missing)?;
-                let source = artwork(doc).ok_or_else(invalid)?;
-                let mid = doc.len() - 32;
+                let (header, source, tail) = project_parts(doc).ok_or_else(invalid)?;
                 db.query("INSERT INTO assets(source) VALUES(?)", &[source])?;
                 scalar(&db,"INSERT INTO designs(id,project,asset,header,digest,recent)
                     SELECT max(0,max(id))+1,CAST(? AS TEXT),last_insert_rowid(),?,?,max(recent)+1 FROM designs RETURNING id",
-                    &[&self.project,&doc[..mid-source.len()],&doc[mid..]])?
+                    &[&self.project,header,tail])?
             }
             ("read" | "save" | "variant", [key]) => {
                 if *op == "variant" && !self.variants {
@@ -234,13 +233,12 @@ impl Grant {
                     }
                     duplicate(&db, id, label.as_bytes())?
                 } else {
-                    let source = artwork(data).ok_or_else(invalid)?;
-                    let mid = data.len() - 32;
+                    let (header, source, tail) = project_parts(data).ok_or_else(invalid)?;
                     scalar(
                         &db,
                         "UPDATE designs SET header=?,digest=? WHERE id=CAST(? AS INTEGER)
                       AND (SELECT source FROM assets WHERE assets.id=designs.asset)=? RETURNING id",
-                        &[&data[..mid - source.len()], &data[mid..], id, source],
+                        &[header, tail, id, source],
                     )?
                 }
             }

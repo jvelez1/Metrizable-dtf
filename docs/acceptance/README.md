@@ -4,6 +4,8 @@
 
 [R06 comparison checks](r06-variants.md) track named copies, export and Project MCP permissions.
 
+[R09 Garment Studio](r09-garment.md) passed the hosted browser and Codex checks for multi-zone placement and isolated PNG output. Physical measurements remain open.
+
 | Step | Scope | Status and evidence |
 | --- | --- | --- |
 | 1 | Rust engine and physical sizing | Built native and WebAssembly versions. Tests cover dimensions, alpha, dot coverage and invalid settings. |

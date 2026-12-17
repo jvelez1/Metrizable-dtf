@@ -15,6 +15,9 @@
 !engine/src/*.bin
 !src/*.svelte
 !src/*.svg
+!src/crew-*.webp
+!src/sweat-*.webp
+!src/hood-*.webp
 !src/*.ts
 !src/*.css
 !tests/*.mts

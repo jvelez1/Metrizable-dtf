@@ -120,7 +120,7 @@ type WorkerSelf = {
   postMessage: (msg: unknown) => void
   onmessage?: (event: { data: unknown }) => void
 }
-type WorkerTask = { source: { name: string } }
+type WorkerTask = { source?: { name: string } }
 class Worker {
   closed = false
   onmessage: (event: { data: unknown }) => void = () => {}
@@ -168,7 +168,7 @@ class Worker {
   async postMessage(data: WorkerTask) {
     const self = await this.ready
     // Simulate renderer rejection after the editor has successfully inspected a valid SVG.
-    const task = data.source.name === 'render-failure.svg' ? { ...data, normalized: '<svg' } : data
+    const task = data.source?.name === 'render-failure.svg' ? { ...data, normalized: '<svg' } : data
     if (!this.closed) self.onmessage?.({ data: task })
   }
   terminate() {
@@ -237,6 +237,222 @@ await until(() => canvases.size === 2)
 assert.equal(document.title, 'RomyDTF')
 assert.equal(text('header .brand').trim(), 'RomyDTF')
 if (!restart && !migration) assert(document.body.textContent?.includes('Summit Trail Club.svg'))
+if (process.argv.includes('--garment')) {
+  // Native image decoding is covered in Playwright. Feed constant grey fabric
+  // to the real inline worker here to exercise the editor without Chromium.
+  Object.assign(w, { Image: class {
+    naturalWidth = 1254
+    naturalHeight = 1254
+    src = ''
+    async decode() { assert(this.src.startsWith('data:image/webp;base64,')) }
+  } })
+  const getContext = w.HTMLCanvasElement.prototype.getContext
+  Object.assign(w.HTMLCanvasElement.prototype, {
+    getContext(this: HTMLCanvasElement) {
+      if (this.getAttribute('aria-label') !== 'Garment mockup') return Reflect.apply(getContext, this, ['2d'])
+      const fabric = new Uint8ClampedArray(1254 * 1254 * 4).fill(124)
+      for (let i = 3; i < fabric.length; i += 4) fabric[i] = 255
+      return {
+        drawImage() {}, clearRect() {},
+        getImageData: () => ({ data: fabric }),
+        putImageData: (image: Painted) => canvases.set(this, image),
+      }
+    },
+  })
+  const ready = async () => until(() => button('Apply placement')?.disabled === false)
+  const open = async () => {
+    await wait(0)
+    await until(() => button('Garment Studio')?.disabled === false)
+    click('Garment Studio')
+    await ready()
+  }
+  async function print() {
+    files.clear()
+    await until(() => button('Export PNG')?.disabled === false)
+    click('Export PNG')
+    await until(() => button('Download PNG')?.disabled === false)
+    click('Download PNG')
+    await until(() => files.size === 1)
+    const [file] = files.values()
+    return Buffer.from(await file.arrayBuffer())
+  }
+  if (automatic && host && live) {
+    const png = PNG.sync.write(new PNG({width:8,height:8})).toString('base64')
+    w.HTMLCanvasElement.prototype.toDataURL = () => 'data:image/png;base64,' + png
+    try { await live.exerciseGarment({w,host,button,click,files,until},png) }
+    finally { w.close(); await host.close() }
+    process.exit(0)
+  }
+  const original = await print()
+  await open()
+  const main = document.querySelector<HTMLCanvasElement>('canvas[aria-label="Garment mockup"]')
+  assert(main)
+  const dark = canvases.get(main)
+  assert(dark)
+  click('L')
+  click('Burgundy')
+  await until(() => canvases.get(main) !== dark && button('Apply placement')?.disabled === false)
+  assert.notEqual(canvases.get(main)?.data[0], dark.data[0])
+  const shift = field('Horizontal offset')
+  shift.value = '180'
+  shift.dispatchEvent(new w.Event('change', { bubbles: true }))
+  await until(() => text('dialog[open]').includes('Outside front panel'))
+  click('Center artwork')
+  await until(() => text('dialog[open]').includes('Inside front panel'))
+  click('Apply placement')
+  await until(() => !document.querySelector('dialog[open]'))
+  assert.deepEqual(await print(), original)
+  await open()
+  assert.equal(button('L')?.getAttribute('aria-pressed'), 'true')
+  assert.equal(button('Burgundy')?.getAttribute('aria-pressed'), 'true')
+  const area = async (label: string) => {
+    const b = [...document.querySelectorAll<HTMLButtonElement>('dialog[open] .zones button')].find(
+      item => item.textContent?.trim() === label,
+    )
+    assert(b, label)
+    b.click()
+    await until(() => b.getAttribute('aria-pressed') === 'true')
+    await ready()
+  }
+  const model = document.querySelector<HTMLSelectElement>('select[aria-label="Garment type"]')
+  assert(model)
+  for (const id of ['sweat-1', 'hood-1', 'crew-front-1']) {
+    model.value = id
+    model.dispatchEvent(new w.Event('change', { bubbles: true }))
+    await wait(0)
+    await ready()
+    for (const label of ['XS', 'S', 'M', 'L', 'XL', 'XXL']) {
+      click(label)
+      await until(() => button(label)?.getAttribute('aria-pressed') === 'true')
+      await ready()
+    }
+    await area('Back')
+    assert.equal(field('Print width').value, '280')
+    await area('Left sleeve')
+    assert.equal(field('Print width').value, '65')
+    const sleeveWidth = field('Print width')
+    sleeveWidth.value = '53'
+    sleeveWidth.dispatchEvent(new w.Event('change', { bubbles: true }))
+    await area('Right sleeve')
+    assert.equal(field('Print width').value, '65')
+    await area('Back hem')
+    assert.equal(field('Above hem').value, id === 'crew-front-1' ? '35' : '95')
+    await area('Front hem')
+    if (id === 'hood-1') assert(text('dialog[open]').includes('Check the kangaroo pocket.'))
+    await area('Left sleeve')
+    assert.equal(field('Print width').value, '53')
+    await area('Front')
+    assert.equal(field('Print width').value, '280')
+  }
+  const panel = document.querySelector<HTMLCanvasElement>('canvas[aria-label="Garment mockup"]')
+  assert(panel)
+  const combined = canvases.get(panel)
+  assert(combined && text('dialog[open]').includes('6 prints'))
+  await area('Right sleeve')
+  assert.deepEqual(canvases.get(panel)?.data, combined.data)
+  click('Remove print')
+  await until(() => text('dialog[open]').includes('5 prints'))
+  await ready()
+  const removed = canvases.get(panel)
+  assert(removed)
+  let delta = 0
+  for (let i=0; i<combined.data.length; i+=4) {
+    if (combined.data[i] !== removed.data[i]) {
+      delta++
+      assert((i/4)%1254 < 350, 'removing the right sleeve changed a different print')
+    }
+  }
+  assert(delta > 300)
+  await area('Right sleeve')
+  assert.deepEqual(canvases.get(panel)?.data,combined.data)
+  await area('Back')
+  const rear = canvases.get(panel)
+  assert(rear)
+  await area('Back hem')
+  assert.deepEqual(canvases.get(panel)?.data,rear.data)
+  click('Remove print')
+  await until(() => text('dialog[open]').includes('5 prints'))
+  await ready()
+  assert.notDeepEqual(canvases.get(panel)?.data, rear.data)
+  await area('Front')
+  assert.deepEqual(canvases.get(panel)?.data,combined.data)
+  await area('Left sleeve')
+  const pick = document.querySelector<HTMLSelectElement>('#zone-design')
+  assert(pick)
+  const flower = Array.from(pick.options).find(o=>o.textContent?.includes('Dalia'))
+  assert(flower)
+  pick.value=flower.value
+  pick.dispatchEvent(new w.Event('change',{bubbles:true}))
+  await until(()=>text('dialog[open]').includes('independent copy'))
+  await ready()
+  const mixed=canvases.get(panel)
+  assert(mixed)
+  assert.notDeepEqual(mixed.data,combined.data)
+  await area('Front')
+  assert.equal(pick.value,'main')
+  assert.deepEqual(canvases.get(panel)?.data,mixed.data)
+  await area('Left sleeve')
+  assert.match(pick.value,/^[a-f0-9]{64}$/)
+  files.clear()
+  click('Download print PNG')
+  await until(()=>files.size===1)
+  const [filename,file]=[...files][0]
+  assert.equal(filename,'Dalia_left_53mm_300ppi.png')
+  const sleeve=PNG.sync.read(Buffer.from(await file.arrayBuffer()))
+  assert.equal(sleeve.width,626)
+  assert.equal(sleeve.height,728)
+  assert.equal(sleeve.data[3],0)
+  await ready()
+  click('Apply placement')
+  await until(() => !document.querySelector('dialog[open]'))
+  assert.deepEqual(await print(),original)
+  await open()
+  assert(text('dialog[open]').includes('5 prints'))
+  assert.equal(field('Print width').value,'53')
+  if(host) {
+    await until(()=>document.body.textContent?.includes('Saved locally')===true)
+    const saved=await host.request('/api/current',{headers:{Authorization:'Bearer fixture'}})
+    const raw = new Uint8Array(await saved.arrayBuffer()).slice(8)
+    Object.assign(globalThis, {DOMParser:w.DOMParser,XMLSerializer:w.XMLSerializer})
+    const {load}=await import('../src/files')
+    const restored=await load('stored.mdtf',raw)
+    const active=restored.snapshots[restored.cursor].garment
+    assert(active?.artwork?.left)
+    assert.equal(restored.prints?.[active.artwork.left].source.name,'Dalia.svg')
+    assert.equal(active.externalWidth,53)
+    console.log('PASS mixed garment read back from disposable native catalog with original and sleeve artwork')
+  }
+  const reopened = document.querySelector<HTMLCanvasElement>('dialog[open] canvas')
+  assert(reopened)
+  assert.deepEqual(canvases.get(reopened)?.data,mixed.data)
+  await area('Front')
+  assert.equal(field('Print width').value,'280')
+  assert.equal(document.querySelectorAll('dialog[open] .zones button.placed').length, 5)
+  console.log('PASS combined prints, unchanged on selection, isolated removals, reopen and identical PNG')
+  console.log('PASS three garments, six sizes, back, independent sleeves, both hems and hoodie pocket')
+  const size = field('Print width')
+  size.value = '2000'
+  size.dispatchEvent(new w.Event('change', { bubbles: true }))
+  await until(() => !!document.querySelector('dialog[open] [role=alert]'))
+  assert(button('Apply placement')?.disabled)
+  click('Reset placement')
+  await ready()
+  document.querySelector<HTMLButtonElement>('dialog[open] button[aria-label=Close]')?.click()
+  await until(() => !document.querySelector('dialog[open]'))
+  click('Undo')
+  await until(() => button('Redo')?.disabled === false)
+  await open()
+  assert.equal(document.querySelectorAll('dialog[open] .zones button.placed').length, 1)
+  document.querySelector<HTMLButtonElement>('dialog[open] button[aria-label=Close]')?.click()
+  await until(() => !document.querySelector('dialog[open]'))
+  click('Undo')
+  await open()
+  assert.equal(button('M')?.getAttribute('aria-pressed'), 'true')
+  console.log('PASS garment worker, fit warnings, recovery, independent placement, undo and identical production PNG')
+  w.close()
+  await host?.close()
+  process.exit(0)
+}
 if (process.argv.includes('--variants') || process.argv.includes('--variants-file')) {
   try {
     await (await import('./variants')).exerciseVariants({ w, click, button, files, until, host })

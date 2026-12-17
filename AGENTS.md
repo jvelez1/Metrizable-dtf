@@ -63,7 +63,7 @@ Generated JavaScript stays out of the repository. `dist/` and
 | `npm run typecheck:native` | the same two projects on the native Go compiler |
 | `npm run check:native` | `svelte-check --tsgo`, then `typecheck:native` |
 | `npm test` | unit tests and the DOM harness, with no Rust toolchain needed |
-| `npm run test:browser` | the three Playwright acceptance scripts |
+| `npm run test:browser` | Playwright acceptance including Garment Studio |
 | `npm run test:batch` | the headless batch runner |
 | `npm run test:mcp` | the MCP probe image and both clients |
 | `npm run build` | the single-file bundle |

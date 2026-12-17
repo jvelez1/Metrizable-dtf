@@ -1,5 +1,7 @@
 import { load, pack } from './files'
-import type { DocumentState } from './model'
+import { header, type DocumentState } from './model'
+import { areas } from './garment'
+import { areaDocument } from './garmentCommands'
 
 export const hosted = location.protocol !== 'file:'
 export const endpoint = hosted ? location.origin : ''
@@ -139,6 +141,21 @@ async function call(path: string, init?: RequestInit, waits = [300, 1000, 3000])
   await new Promise((done) => setTimeout(done, waits[0]))
   return call(path, init, waits.slice(1))
 }
+// Plan with the native engine before an automatic edit can strand a hidden print.
+// A render header with no pixel payload checks physical size, resolution and screen.
+export async function checkGarmentOutput(doc: DocumentState) {
+  const garment = doc.snapshots[doc.cursor].garment
+  if (!garment) return
+  for (const zone of areas(garment)) {
+    const { source, settings } = areaDocument(doc, zone)
+    const body = header(settings, source.source)
+    const response = await call('/api/render', {
+      method: 'POST', body, redirect: 'error', signal: AbortSignal.timeout(3000),
+    }, [])
+    if (!response.ok || (await response.arrayBuffer()).byteLength !== body.byteLength) throw Error('invalid_patch')
+  }
+}
+
 // Include the entire file. Damage to the artwork can leave the appended checksum intact.
 async function fingerprint(project: ArrayBuffer) {
   return new Uint8Array(await crypto.subtle.digest('SHA-256', project)).join()

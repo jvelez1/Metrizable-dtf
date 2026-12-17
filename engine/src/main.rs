@@ -1,6 +1,7 @@
 //! Small, fixed-route local endpoint. No user-controlled filesystem paths.
 //! The launch secret never travels in a URL query or a log from the application.
 mod catalog;
+mod garment_live;
 mod live;
 mod proposal;
 mod share;
@@ -218,7 +219,7 @@ fn route<'s, T: Read>(
             MAX_BYTES + 1024 * 1024
         } else if !adapter && path == "/api/share/commit" {
             MAX_PROJECT + share::LIMIT
-        } else if !adapter && path == "/api/share/image" {
+        } else if !adapter && matches!(path.as_str(), "/api/share/image" | "/api/share/garment_image") {
             share::PREVIEW + share::LIMIT
         } else {
             share::LIMIT

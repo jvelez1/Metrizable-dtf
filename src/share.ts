@@ -1,3 +1,4 @@
+import { garmentSnapshot } from './garmentCommands'
 import { objectCount } from './effectEdit'
 import { finishes, isWhole, layersOf, mixWords } from './studio'
 import { header } from './model'
@@ -14,6 +15,8 @@ export type Shared = {
   error: string
   pending: boolean
   seq: number
+  garmentBusy?: boolean
+  mockup?: HTMLCanvasElement
 }
 export function snapshot(
   { doc, sample, result, busy, error, pending, seq }: Shared,
@@ -72,7 +75,7 @@ export function liveSnapshot(state: Shared, revision: string) {
       ...(extended ? Array.from({ length: 12 }, (_, i) => mix[i] ?? 0) : []),
     ]
   })
-  return [snapshot(state, revision), objectCount(doc.source), ...rows].join(' ')
+  return [snapshot(state.garmentBusy ? {...state,pending:true} : state, revision), objectCount(doc.source), ...rows].join(' ') + ' | ' + garmentSnapshot(doc)
 }
 
 export function nonce() {

@@ -192,9 +192,9 @@ test('Live applies every finish to a whole PNG and preserves a mask across edits
   assert.deepEqual(current?.samples, [[0xabcd12, 7, 0, 0, 0]])
   const state = { doc: next, sample: false, busy: false, pending: false, error: '', seq: 1 }
   const shared = liveSnapshot(state, '42')
-  assert.match(shared, /^[0-9 ]+$/)
+  assert.match(shared, /^[0-9 ]+ \| -$/)
   assert(!shared.includes(String(0xabcd12)))
-  assert.equal(shared.split(' ').length, 49)
+  assert.equal(shared.split(' | ')[0].split(' ').length, 49)
   assert.equal(snapshot(state, '42').split(' ').length, 28)
   const reset = edit(next, { 1: 1, 5: 0, 12: 0x1000000 }).snapshots[3].studio
   assert(reset && isWhole(reset))
@@ -208,4 +208,27 @@ test('Live applies every finish to a whole PNG and preserves a mask across edits
   for (const bad of invalid) {
     assert.throws(() => edit(doc, bad))
   }
+})
+
+test('garment edits preserve focus, independent widths and artwork boundaries', async () => {
+  const { editGarment, areaDocument, garmentSnapshot } = await import('../src/garmentCommands')
+  const add = 'garment_add_placement'
+  const edit = 'garment_update_placement'
+  const left = await editGarment(doc, add, {zone:'left',width:50})
+  assert.throws(()=>areaDocument(left,'front'))
+  const back = await editGarment(left, add, {zone:'back',width:250})
+  const front = await editGarment(back, add, {zone:'front',width:130})
+  const kept = await editGarment(front,'garment_remove_placement',{zone:'back'})
+  assert.equal(kept.snapshots[kept.cursor].garment?.zone,'front')
+  assert.equal(areaDocument(kept,'left').width,50)
+  assert.equal(kept.snapshots[kept.cursor].width,130)
+  assert.match(garmentSnapshot(kept),/^[0-9 -]+$/)
+  await assert.rejects(editGarment(kept,add,{zone:'left'}))
+  await assert.rejects(editGarment(kept,edit,{zone:'left',fromZone:'back'}))
+  await assert.rejects(editGarment(kept,edit,{zone:'left',sourceDesignId:8}))
+  await assert.rejects(editGarment(kept,edit,{zone:'left',path:'x'}))
+  await assert.rejects(editGarment(kept,edit,{zone:'left',below:951}))
+  await assert.rejects(editGarment(kept,edit,{zone:'front'}),/no_change/)
+  const detached=await editGarment(left,'garment_remove_placement',{zone:'left'})
+  assert.equal(garmentSnapshot(detached),'-')
 })

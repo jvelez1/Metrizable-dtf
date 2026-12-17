@@ -69,6 +69,49 @@ active design. Use Review or Live separately for thumbnails and PNG output.
 | `project_edit` | Send grant, revision, design ID and a `changes` object using the editor fields. One saved history step. As in the editor, editing after undo replaces redo steps. |
 | `project_undo`, `project_redo` | Send grant, revision and design ID. Move one step in that design’s saved history. |
 
+### Garment Studio
+
+Live opens the studio after a saved garment change. It follows the active
+design while the studio stays open. Use the latest `documentId`, `sequence`
+and `revision` from `document_state`. The `garment` field contains the
+model, size, color, flat measurements, focused zone and saved placements.
+A copy is identified by a flag. Source names, paths and artwork IDs stay local.
+Finish manual edits before requesting another change. If the editor reports
+`draft_pending`, apply or cancel the draft and read fresh state.
+
+| Live tool | Input and behavior |
+| --- | --- |
+| `garment_configure` | Send a partial `changes` object with `model` (`crew-front-1`, `sweat-1`, `hood-1`), `size` (XS through XXL), `color` (#RRGGBB), `chest`, `drop` or `backDrop`. The first configuration includes the front. Changing model or size loads illustrative dimensions before applying explicit measurements. |
+| `garment_add_placement` | Supply `changes.zone` and optional `width`, `offset`, `below` and `fromZone`. Defaults to the primary artwork. |
+| `garment_update_placement` | Select or edit one included zone. Omitted values remain unchanged. Set `fromZone` to an included zone to reuse that artwork, or `editor` to restore the primary design. |
+| `garment_remove_placement` | Remove `changes.zone`. Removing the last placement detaches the garment. Undo restores it. No design is deleted. |
+| `garment_preview` | Send only the three revision identifiers. In the studio, first enable **Share mockup with AI**. The client can retrieve the saved visible side, including other prints on that side, up to 1,024 px per side. Sharing ends when unchecked or closed. The separate processed thumbnail setting does not grant this access. |
+| `garment_export` | Specify `changes.zone` to export the transparent print PNG alone to the Live export directory. The tool accepts no filesystem path. |
+
+One artwork per zone. Use `front`, `back`, `left`, `right`, `front-hem` or
+`back-hem`. Left and right refer to the wearer. Measurements use millimeters.
+A positive offset moves right on the displayed image. Below measures down
+from the collar, hood or shoulder, or **up** from a hem. Focusing a primary
+artwork placement also sets the editor print width. Each change is one undo
+step. Poll `request_status` until `applied` or `generated` for exports, then
+refresh the state. Check placement warnings in the editor and verify the
+actual garment before pressing.
+
+For different saved designs, grant **Project** edit access. The four editing
+tools are `project_garment_configure`, `project_garment_add_placement`,
+`project_garment_update_placement` and `project_garment_remove_placement`.
+Use the project's `grantId`, `revision` and destination `designId`. For add
+or update, choose either `changes.sourceDesignId` for an independent copy
+from the same authorized project or `changes.fromZone`. Read the new
+revision after each call. Check `project_inspect` under `settings.garment`.
+Project works with the tab closed. It does not grant image or export access.
+Review and Batch have no garment tools.
+
+For example, ask a client with both grants to configure the current saved
+design as a black XL hoodie, set the front to 260 mm wide, copy the saved
+project logo onto the left sleeve at 53 mm, then export separate front and
+sleeve PNGs through Live after the tab has refreshed.
+
 ### Effect controls for Project and Live
 
 Both `project_edit` and Live `commands_edit` target the top layer by default. Choose a
@@ -151,7 +194,8 @@ Keep the checkout in place because the client stores an absolute launcher path.
    in Finder. Read the one-time grant and press Return to accept. This backs up an
    existing Codex configuration before registering or replacing a plain
    `romy_dtf` launcher. It requests [per-tool approvals](https://learn.chatgpt.com/docs/extend/mcp)
-   for the twelve current tools. Existing Live settings are preserved. If the
+   for the 18 current tools. Existing Live settings are preserved, so an upgraded
+   client may ask about the new tools. If the
    previous server has custom permissions, use the manual setup below and keep
    its permissions when updating the launcher. Managed policies may still prompt.
 2. Wait for **MCP · Live** in the hosted tab. Restart Codex. On later launches
@@ -164,7 +208,7 @@ Keep the checkout in place because the client stores an absolute launcher path.
 4. Open **MCP · Live** for the edit history, pause, or undo the current run of
    consecutive AI changes. Group undo stops at the last manual step or session
    boundary. Individual history steps remain available after reopening a project.
-   Close dialogs and finish typing to let queued changes proceed.
+   Finish typing or close blocking dialogs to resume. Garment Studio can stay open.
 
 For another local client, use `./Start.command --live` and register the absolute
 path to `mcp/live.sh` yourself. To switch the app back, use `./Start.command --review`.

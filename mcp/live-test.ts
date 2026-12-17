@@ -66,7 +66,7 @@ async function run(mode: string, args: string[], check: (call: Call) => Promise<
     })
     await send('notifications/initialized', {}, true)
     const { tools } = await send<ToolList>('tools/list')
-    assert.equal(tools.length, mode === 'editor' ? 11 : mode === 'live' ? 12 : mode === 'project' ? 7 : 4)
+    assert.equal(tools.length, mode === 'editor' ? 11 : mode === 'live' ? 18 : mode === 'project' ? 11 : 4)
     const call: Call = async <T>(name: string, params: Record<string, unknown> = {}, fail = false) => {
       const r = await send<CallResult>('tools/call', { name, arguments: params })
       const text = r.content[0]?.text ?? ''
@@ -103,7 +103,7 @@ await run('editor', [], async (call) => {
   )
   const snap =
     '1 ' + revision + ' 1 0 0 1 0 0 1 254000 127000 300 35 22 136 18 123456 35 7 60 5 80 330 12 300 45 3500 9'
-  liveSnapshot = snap + ' 4'
+  liveSnapshot = snap + ' 4 | -'
   liveRevision = revision
   editor('grant', compare + ' ' + snap)
   const { documentId, sequence, settings } = await call<DocumentState>('document_state')
@@ -130,6 +130,9 @@ assert.equal(editor('live', liveSnapshot), 'active')
 await run('live', [], async (call) => {
   const { documentId, sequence } = await call<DocumentState>('document_state')
   const target = { documentId, sequence, revision: liveRevision }
+  const garment=await call<Proposal>('garment_configure',{...target,changes:{model:'hood-1',size:'XL',color:'#101010'}})
+  assert.equal(editor('sync',liveSnapshot),garment.proposalId+' garment_configure requested 2 4 1052688 - - -')
+  editor('decline',garment.proposalId)
   const { proposalId } = await call<Proposal>('commands_edit', {
     ...target,
     changes: { width: 350, wear: 40 },
@@ -235,6 +238,8 @@ await run('project', [], async (call) => {
   const copy = await call<Target>('project_variant', { ...target, name: 'Silver' })
   assert.notEqual(copy.designId, target.designId)
   assert.deepEqual((await call<{ output: Measurement }>('project_inspect', copy)).output, {widthPx: 300, heightPx: 150})
+  const placement=await call<Target>('project_garment_add_placement',{grantId,revision:copy.revision,designId:target.designId,changes:{zone:'left',width:53,sourceDesignId:copy.designId}})
+  assert.equal((await call<{settings:{garment:{externalWidth:number}}}>('project_inspect',{grantId,designId:target.designId,revision:placement.revision})).settings.garment.externalWidth,53)
   owner('revoke', Buffer.alloc(0))
   assert.equal(await call<string>('project_search', { query: '' }, true), 'not_authorized')
   console.log('PASS isolated project stdio, scoped import, native dimensions, conflict and revocation')

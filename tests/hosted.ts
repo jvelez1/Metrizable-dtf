@@ -137,6 +137,26 @@ try {
       console.log(
         'PASS Codex Live selected an object, mixed finishes, undid and redid, and matched the manual PNG',
       )
+      const garment = page.getByRole('dialog', { name: 'Garment Studio', exact: true })
+      await done(await call<ShareProposal>('garment_configure', {
+        ...target(restored), changes: { model: 'hood-1', size: 'XL', color: '#101010' },
+      }), 'applied')
+      const front = await settled(restored)
+      await garment.getByRole('button', { name: 'Apply placement' }).waitFor()
+      await done(await call<ShareProposal>('garment_add_placement', {
+        ...target(front), changes: { zone: 'left', width: 50.8, fromZone: 'front' },
+      }), 'applied')
+      const sleeve = await settled(front)
+      await garment.getByRole('button', { name: 'Left sleeve', pressed: true }).waitFor()
+      const print = await call<ShareProposal>('garment_export', { ...target(sleeve), changes: { zone: 'left' } })
+      await done(print, 'generated')
+      const manual = page.waitForEvent('download')
+      await button('Download print PNG').click()
+      const image = readFileSync(join(root, 'exports', 'RomyDTF-' + print.proposalId + '.png'))
+      assert(image.equals(readFileSync(await (await manual).path())))
+      assert.equal(PNG.sync.read(image).width, 600)
+      await garment.getByRole('button', { name: 'Close', exact: true }).click()
+      console.log('PASS Codex Live opened the hoodie, added a sleeve and matched the manual zone PNG')
     },
     180000,
   )

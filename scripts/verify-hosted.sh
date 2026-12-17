@@ -97,7 +97,7 @@ start_host
 pod cp "$id:/app/dist/index.html" "$scratch/dist/index.html"
 ROMY_DTF_KEY_FILE="$scratch/$name-web" ROMY_DTF_PORT=8080 suite backend
 remove_host
-for test in browser artwork project; do suite "$test"; done
+for test in browser artwork project garment; do suite "$test"; done
 PODMAN_IMAGE="$tag:app" suite persistence
 
 start_host

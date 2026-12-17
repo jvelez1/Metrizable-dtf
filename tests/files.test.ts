@@ -317,3 +317,82 @@ test('confirming an inferred size is an undo step', async () => {
   assert.deepEqual([long.snapshots.length, long.confirmed], [100, 0])
   assert(!unconfirmed({ ...long, cursor: 0 }))
 })
+
+test('garment placement survives portable history and never enters a print command or recipe', async () => {
+  const { crew } = await import('../src/garment')
+  const original = await load('shirt.svg', source)
+  const first = original.snapshots[0]
+  const garment = { ...crew, offset: -30, below: 100, color: '#ffffff' }
+  const saved = advance(original, { ...first, garment })
+  const bytes = new Uint8Array(await (await pack(saved)).arrayBuffer())
+  const reopened = await load('placed.mdtf', bytes)
+  assert.equal(reopened.cursor, 1)
+  assert.equal(reopened.snapshots[0].garment, undefined)
+  const next = reopened.snapshots[1]
+  assert.deepEqual(next.garment, garment)
+  assert.deepEqual(header(next, reopened.source), header(first, original.source))
+  const recipe = capture('Test', next)
+  assert(!('garment' in recipe.settings))
+  assert.deepEqual(applied(recipe, next).garment, garment)
+  for (const patch of [{ size: '3XL' }, {zone:'waist'}, {model:'other'}, {saved:{back:{width:42}}}, { offset: NaN }, { below: 951 }, { chest: 0 }, { url: 'https://test.invalid' }, {color:'black'}]) {
+    assert.throws(() => check({ ...first, garment: Object.assign({}, garment, patch) }), /project/)
+  }
+})
+
+test('all garment templates preserve named zones and legacy fronts across portable copies', async () => {
+  const { crew, garmentSettings, models, measures, sizes, zones, switchZone, areas, placements } = await import('../src/garment')
+  const { zone, backDrop, ...old } = crew
+  assert.deepEqual(garmentSettings(old), crew)
+  for (const model of models) {
+    for (const size of sizes) {
+      let g = { ...crew, model, size, ...measures(model, size) }
+      let width = 280
+      for (const target of zones.slice(1)) {
+        const next = switchZone(g, width, target, 280)
+        g = garmentSettings(next.garment)
+        width = next.width
+      }
+      const original = await load('shirt.svg', source)
+      const doc = advance(original, { ...base, width, garment: g })
+      const bytes = new Uint8Array(await (await pack(doc)).arrayBuffer())
+      const restored = await load('placed.mdtf', bytes)
+      const active = restored.snapshots[restored.cursor]
+      assert.deepEqual(active.garment, g)
+      assert.equal(active.garment.zone, 'back-hem')
+      assert.deepEqual(areas(active.garment),zones)
+      assert.deepEqual(placements(active.garment,width).map(p=>p.zone),['back','back-hem'])
+      const {included,...single}=active.garment
+      assert.deepEqual(areas(garmentSettings(single)),['back-hem'])
+      for(const invalid of [['back-hem'], ['front','front'],['other'], true, []]) {
+        assert.throws(()=>garmentSettings({...single,included:invalid}),/project/)
+      }
+      assert.throws(()=>garmentSettings({...crew,included:['back']}),/project/)
+      assert.equal(switchZone(active.garment, active.width, 'front', width).width, 280)
+    }
+  }
+})
+
+test('mixed garment keeps one independent checked copy across two areas, history and relocation',async()=>{
+  const {copyPrint}=await import('../src/files')
+  const {crew,assignArt,switchZone}=await import('../src/garment')
+  const d=await load('main.svg',source)
+  const other=await load('sleeve.svg',sample('width="55mm" height="33mm"'))
+  const {key,print}=await copyPrint(advance(other,{...base,garment:crew,screen:true}))
+  assert.equal(print.snapshots.length,1)
+  assert.equal(print.snapshots[0].garment,undefined)
+  const back=assignArt(switchZone(crew,280,'back',280).garment,220,key)
+  const garment=assignArt(switchZone(back,220,'left',280).garment,53,key)
+  const mixed=advance({...d,prints:{[key]:print}},{...base,garment})
+  const bytes=new Uint8Array(await(await pack(mixed)).arrayBuffer())
+  const again=await load('combo.mdtf',bytes)
+  assert.deepEqual(again,mixed)
+  assert.equal(again.prints?.[key].snapshots[0].screen,true)
+  assert.deepEqual(header(again.snapshots[1],again.source),header(base,d.source))
+  const branch=advance({...again,cursor:0},{...base,width:202})
+  assert.equal(branch.prints,undefined)
+  await assert.rejects(pack({...mixed,prints:{}}),/project/)
+  const broken=bytes.slice()
+  broken.fill(255,broken.length-36,broken.length-32)
+  broken.set(new Uint8Array(await crypto.subtle.digest('SHA-256',broken.slice(0,-32))),broken.length-32)
+  await assert.rejects(load('combo.mdtf',broken),/project/)
+})

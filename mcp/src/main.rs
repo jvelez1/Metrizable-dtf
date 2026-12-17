@@ -1,5 +1,6 @@
 //! Synthetic probe, scoped editor or offline batch. Only rmcp handles protocol messages and framing.
 mod batch;
+mod garment;
 mod live;
 mod project;
 use rmcp::{
