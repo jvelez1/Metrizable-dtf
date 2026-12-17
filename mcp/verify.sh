@@ -1,5 +1,5 @@
 #!/bin/sh
-# A separate probe image. No editor launch, updates or persistent client setup.
+# The probe shares an image with Live and Review. Track only this invocation.
 set -eu
 . "$(dirname "$0")/local.sh"
 cd "$(dirname "$0")/.."
@@ -10,6 +10,10 @@ podman --connection podman-machine-default info --format '{{.Host.Security.Rootl
   echo 'A running rootless podman-machine-default connection is required.' >&2
   exit 1
 }
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/romy-lifecycle.XXXXXXXX")
+trap 'rm -rf "$scratch"' EXIT
+export ROMY_DTF_PROBE_RUN="${scratch##*.}"
+
 # Reproduce the Finder launcher's private mask. The image must still let
 # UID 10001 read both reports for the lock and license checks in build.sh.
 (umask 077; ./mcp/build.sh)
@@ -17,9 +21,7 @@ node --import tsx mcp/test.ts
 node --import tsx mcp/clients.ts
 
 # Test the real launcher with only its image tag replaced. Never remove a user's image.
-scratch=$(mktemp -d "${TMPDIR:-/tmp}/romy-lifecycle.XXXXXXXX")
-trap 'rm -rf "$scratch"' EXIT
-missing="localhost/romy-dtf-mcp:missing-${scratch##*.}"
+missing="localhost/romy-dtf-mcp:missing-$ROMY_DTF_PROBE_RUN"
 image_status=0
 podman --connection podman-machine-default image exists "$missing" || image_status=$?
 [ "$image_status" -eq 1 ] || { echo 'Cannot confirm the test tag is absent.' >&2; exit 1; }
@@ -38,13 +40,13 @@ echo 'PASS missing probe image fails with clean stdout'
 attempt=0
 while :; do
   remaining=$(podman --connection podman-machine-default ps --all --quiet \
-    --filter ancestor=localhost/romy-dtf-mcp:0.2.0)
+    --filter "label=io.romy-dtf.probe=$ROMY_DTF_PROBE_RUN")
   [ -n "$remaining" ] || break
   if [ "$attempt" -ge 10 ]; then
-    echo "Probe containers still present: $remaining" >&2
+    echo "Probe containers still present for run $ROMY_DTF_PROBE_RUN: $remaining" >&2
     exit 1
   fi
   attempt=$((attempt + 1))
   sleep 1
 done
-echo 'PASS no probe containers remain'
+echo 'PASS no probe containers remain for this run'

@@ -5,6 +5,7 @@
   import { checks, messages } from './share'
   import { translate, issue } from './strings'
   import { heightMM, patternOf, type DocumentState, type Outputs } from './model'
+  import { objectShapes } from './svgObjects'
   import { inspectSvg } from './files'
   export let doc: DocumentState
   export let proposal: string
@@ -82,13 +83,15 @@
       left.height = Math.max(1, Math.round(original.height * k))
       left.getContext('2d')!.drawImage(original, 0, 0, left.width, left.height)
       const source = doc.source
+      const normalized=source.type==='svg'?inspectSvg(source.bytes).normalized:undefined
       worker.postMessage({
         id: 1,
         source,
         settings: after,
         pattern: patternOf(proposed, after),
         mode: 'draft',
-        normalized: source.type === 'svg' ? inspectSvg(source.bytes).normalized : undefined,
+        normalized,
+        objects:objectShapes(normalized,after.studio),
       })
     } catch {
       fail()
@@ -109,6 +112,9 @@
 </div>
 <div class="summary">
   <strong>{after.width} × {heightMM(after, doc.source)} mm · {after.ppi} ppi</strong>
+  {#if JSON.stringify(before.studio) !== JSON.stringify(after.studio)}
+    <div class="row"><span>{t('Selection mask')} · {t('Effects')}</span><b>{tr('Changed', 'Cambio')}</b></div>
+  {/if}
   {#each diff as [field, from, to]}
     <div class="row"><span>{t(labels[field])}</span><b>{show(from, lang)} → {show(to, lang)}</b></div>
   {/each}

@@ -100,9 +100,11 @@ try {
   // clients use disposable homes. No host paths are mounted into the container.
   if (!process.argv[2]) {
     assert(process.env.HOME, 'the launcher needs the operator HOME to find the Podman machine')
+    // Both clients use isolated environments. Restore the run label only in their probe launcher.
+    const runId = process.env.ROMY_DTF_PROBE_RUN || 'manual'
     await writeFile(
       command,
-      '#!/bin/sh\nexport HOME=' + quote(process.env.HOME) + '\nexec ' + quote(launcher) + '\n',
+      `#!/bin/sh\nexport HOME=${quote(process.env.HOME)} ROMY_DTF_PROBE_RUN=${quote(runId)}\nexec ${quote(launcher)}\n`,
       { mode: 0o700 },
     )
   }

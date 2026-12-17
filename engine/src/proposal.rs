@@ -39,6 +39,14 @@ pub fn screened(s: &Settings) -> bool {
 
 // Order is shared with the adapter schema and the editor. '-' keeps the current value.
 pub fn patch(current: Settings, fields: &str) -> Option<Settings> {
+    patch_with_studio(current, fields, None)
+}
+
+pub fn patch_with_studio(
+    current: Settings,
+    fields: &str,
+    studio: Option<&romy_dtf::live_effects::Studio>,
+) -> Option<Settings> {
     let mut next = current;
     let [width, height, ..] = current;
     let tokens = fields.split(' ').collect::<Vec<_>>();
@@ -52,8 +60,9 @@ pub fn patch(current: Settings, fields: &str) -> Option<Settings> {
         (0, 0xffffff),
         (0, 7), // Not the custom shape, which needs an image.
     ];
-    if tokens.len() != 25 {
-        return None;
+    let (tokens, effects) = tokens.split_at_checked(25)?;
+    if !effects.is_empty() {
+        studio?.validate(effects)?;
     }
     for (i, s) in tokens.iter().enumerate() {
         if *s == "-" {
@@ -80,7 +89,7 @@ pub fn patch(current: Settings, fields: &str) -> Option<Settings> {
             next[5] = (next[5] & !bit) | (n * bit);
         }
     }
-    if next == current {
+    if next == current && effects.is_empty() {
         return None;
     }
     next[1] = ((height as u64 * next[0] as u64 + width as u64 / 2) / width as u64)

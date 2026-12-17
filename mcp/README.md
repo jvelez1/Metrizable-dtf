@@ -66,7 +66,72 @@ active design. Use Review or Live separately for thumbnails and PNG output.
 | `project_edit` | Send grant, revision, design ID and a `changes` object using the editor fields. One saved history step. As in the editor, editing after undo replaces redo steps. |
 | `project_undo`, `project_redo` | Send grant, revision and design ID. Move one step in that design’s saved history. |
 
-Use the returned revision for the next operation. If a call is interrupted or
+### Effect controls for Project and Live
+
+Both `project_edit` and Live `commands_edit` target the top layer by default. Choose a
+one-based `effectLayer` from the bottom or use the next number to create a
+layer, up to four. A new finish from the visual gallery defaults to
+the entire artwork. Set `selectAll` to true to reset an existing mask.
+Choose at most one of `selectAll`, `selectionColor` and `selectionObjects`
+per layer. For SVGs, `selectionObjects` takes one to eight
+distinct object numbers in the same one-based order as the editor. The stack
+may reference at most eight distinct objects. Project inspection reports
+`svgObjectCount`. Live reports it under `studio`. PNGs have zero SVG objects.
+The tool accepts `selectionColor` as `#RRGGBB` to replace
+the mask with all matching pixels. Optional `selectionTolerance` requires a
+color and defaults to 10. Set `finish` to `gold`, `chrome`, `vintage`, `wear`, `liquid`,
+`holographic`, `glitter`, `puff`, `neon`, `cracked`, `embroidery`, `remove`,
+`protect` or `none`. New visual finishes default to `effectMode` of
+`studio`. Edits to the same finish preserve its mode. Explicitly send `studio`
+to upgrade a Classic layer or `classic` to restore the older renderer.
+All Studio finishes support `effectScale` (integer percent, 25–200, default 100)
+and `effectRoughness` (0–100). The seven Classic finishes from `liquid` through
+`embroidery` also support scale. Studio accepts `effectDepth` (0–100) and
+`lightAngle` (0–359 degrees clockwise from the right) when at least one active or configured finish on that layer
+uses relief (any visual finish except `vintage`, `wear` and `cracked`). Studio `gold` accepts `goldStyle` as `Yellow gold`,
+`Champagne`, `Rose gold`, `Brushed gold`, `Molten gold`, `Antique gold` or
+`Gold leaf`. Project inspection returns the zero-based style index in `lighting.alloy`.
+Only `glitter`,
+`puff`, `neon` and `embroidery` accept an `effectTint` RGB string in `#RRGGBB`
+format. Send `default` to clear the tint. A change of finish clears scale
+and tint unless set again in the same patch. Use integer percentages from 0 to 100 for tolerance and
+`effectStrength`. Use a boolean for `invertSelection`. A new color or object selection clears
+inversion by default. Remove and Protect need a mask or explicit selection. Set
+`none` to keep that mask without applying an effect. Use the editor for connected samples, strokes and lassos. Project inspection can expose the saved colors and sample
+coordinates. Check actual pixels in the editor. Review proposals remain limited to print settings.
+
+#### Combine finishes on one selection
+
+Use `changes.effectMix` in Live or Project to replace the ordered list of extra
+finishes on a Studio layer. Live also supports a separate `effectMix` inside
+each entry of `changes.effects` when editing several layers in one step.
+For the bolt in Circuit 08, pass this `changes` object.
+
+```json
+{
+  "effectLayer": 1,
+  "selectionObjects": [2],
+  "finish": "gold",
+  "effectMode": "studio",
+  "goldStyle": "Rose gold",
+  "effectMix": [
+    { "finish": "puff", "strength": 65 },
+    { "finish": "glitter", "strength": 53, "scale": 135 }
+  ]
+}
+```
+
+Each addition needs a visual `finish` and integer `strength` (0–100).
+Optional `scale` is an integer from 25 to 200 and defaults to 100. Only gold
+accepts `goldStyle`. Up to three additions share the base mask and lighting.
+Each finish can appear once, including the base. Wear and Cracked Ink affect
+alpha. Omit `effectMix` to retain the additions or send `[]` to clear them.
+Changing the base removes a duplicate addition. Switching to `none`,
+`remove` or `protect` clears the mix. Clear any mix before selecting Classic.
+Read `document_state.studio.layers` to confirm Live changes. Project inspection
+returns saved layer data under `mix` with numeric gold style indices.
+
+For Project, use the returned revision for the next operation. If a call is interrupted or
 returns `stale`, search and inspect again before deciding whether to retry.
 A manual edit or a change elsewhere in the library can invalidate a revision.
 Clean tabs poll for consecutive project changes. Keep unsaved work as a
@@ -128,6 +193,37 @@ review. Check for later changes before restoring any configuration backup.
   new file in the dedicated directory. Tools cannot choose a path, overwrite
   files, delete designs or submit an order. Undo does not remove exported files.
 
+### Apply several Live effects in one undo step
+
+Read `document_state.studio` first. The summary includes the SVG object count,
+layer numbers, visibility, finish, lighting, tint, strength, selection type and
+simple object selections. It omits sample RGB values, SVG labels and drawn paths.
+Numbers alone cannot identify what an unfamiliar shape depicts. Use the editor
+to confirm its number. Without a selector, the existing layer keeps its mask
+and visibility. A hidden layer remains hidden.
+
+For a single layer, send the [effect controls](#effect-controls-for-project-and-live)
+directly in `changes`. For several layers, send a single `changes.effects` list
+and include `effectLayer` on each entry. Each layer can appear once.
+Append consecutive layers in order. Print settings may accompany the list.
+The following is the `changes` value for the original Circuit 08 sample.
+
+```json
+{
+  "effects": [
+    { "effectLayer": 1, "selectionObjects": [2], "finish": "gold", "goldStyle": "Rose gold" },
+    { "effectLayer": 2, "selectionObjects": [3], "finish": "liquid" },
+    { "effectLayer": 3, "selectionObjects": [1, 4], "finish": "embroidery" }
+  ]
+}
+```
+
+A bad object or layer number fails before delivery. An incompatible combination
+or a no-op can return `declined` after editor validation. Neither saves a partial
+edit. Wait for `applied`, refresh identifiers and use `history_undo` once to undo
+the entire group. If `studio` is absent, update both editor and adapter before
+trying effects. Review and Batch permissions are unchanged.
+
 ## Share a design in Review mode
 
 1. Open **MCP** in the hosted editor. Ask the client to call `session_pair` within
@@ -167,6 +263,8 @@ images under the project tags. Run one verification at a time.
 
 - `./mcp/verify.sh` builds `localhost/romy-dtf-mcp:0.2.0`, checks the locked build,
   protocol, errors, shutdown, restart, missing-image handling and container cleanup.
+  Cleanup waits for containers labeled with the current verification ID. Live,
+  Review, manual probes and other test runs can stay connected.
   `romy_dtf_sample` takes no arguments. The fixed 254 × 127 mm sample at 300 ppi
   must return 3,000 × 1,500 px and identify itself as synthetic.
 - `./mcp/verify-live.sh` includes the checks above, builds the batch image and

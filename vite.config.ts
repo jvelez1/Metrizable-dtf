@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { defineConfig } from 'vite'
 import { svelte } from '@sveltejs/vite-plugin-svelte'
 import { viteSingleFile } from 'vite-plugin-singlefile'
+import { swatches } from './scripts/swatches'
 
 const notices = [
   'LICENSE',
@@ -15,12 +16,13 @@ const notices = [
   .join('\n\n')
   .replaceAll('&', '&amp;')
   .replaceAll('<', '&lt;')
-export default defineConfig({
+export default defineConfig(async () => ({
+  define: { __FINISH_SWATCHES__: JSON.stringify(await swatches()) },
   plugins: [
     svelte(),
     {
       name: 'include-licenses',
-      transformIndexHtml(html) {
+      transformIndexHtml(html: string) {
         return html.replace(
           '</body>',
           '<template id="third-party-notices"><pre>' + notices + '</pre></template></body>',
@@ -31,5 +33,5 @@ export default defineConfig({
   ],
   build: { target: 'es2022', assetsInlineLimit: 16000000 },
   // Classic inline workers can run from a file URL with an opaque origin in Chromium.
-  worker: { format: 'iife' },
-})
+  worker: { format: 'iife' as const },
+}))

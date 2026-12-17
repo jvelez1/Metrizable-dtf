@@ -19,6 +19,7 @@ import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import type { OutgoingHttpHeaders, IncomingHttpHeaders } from 'node:http'
 import type { Browser } from 'playwright'
 import { pack } from '../src/files'
+import { defaultLighting, hasFinish, materials, studioBytes } from '../src/studio'
 import { base, header, headerBytes, patternBytes, patternText, rust, shapes } from '../src/model'
 import type { Settings } from '../src/model'
 import { insertChunk } from './png-fixture.mjs'
@@ -145,7 +146,7 @@ try {
     [403, 'OPTIONS', save, { headers: { Origin: 'https://example.org' } }],
     [409, 'POST', '/api/current/' + start.revision, { body: first }],
     [413, 'POST', save, { body: large }],
-    [413, 'POST', '/api/render', { headers: { ...bearer, 'Content-Length': headerBytes + 4096 + 160_000_001 } }],
+    [413, 'POST', '/api/render', { headers: { ...bearer, 'Content-Length': headerBytes + 4096 + 16_528 + 200_000_001 } }],
     [422, 'POST', save, { body: 'not a project, but long enough' }],
     [422, 'POST', save],
     [404, 'DELETE', '/api/current'],
@@ -245,7 +246,7 @@ try {
   )
   const compare = async (settings: Partial<Settings>) => {
     const custom = settings.shape === 'custom',
-      tile = custom ? patternBytes(pattern) : new Uint8Array(0),
+      tile = studioBytes(settings.studio, custom ? patternBytes(pattern) : undefined) ?? new Uint8Array(0),
       head = header({ ...base, width, ...settings, ...(custom && { pattern: '00000000' }) }, source, w, h),
       reply = await native(head, Buffer.concat([tile, Buffer.from(art)])),
       out = art.slice()
@@ -283,6 +284,28 @@ try {
       for (const more of [tones, wear, { dot: 0.4 }, { edge: 35, clean: true }, { fine: true, detail: 40, detailWidth: 0.6 }, { ...tones, ...wear, clean: true, edge: 5, fine: true, glow: true, black: true }]) // prettier-ignore
         for (const smooth of [true, false])
           await compare({ screen: true, reduction: 24, width: (w * 25.4) / ppi, ppi, shape, smooth, ...more })
+  for (const finish of ['gold', 'chrome', 'vintage', 'remove', 'protect', 'wear', ...materials] as const) {
+    await compare({ studio: { samples: [[0, 0, 1, 1, 0]], invert: false, strength: 83, finish } })
+    if (hasFinish(finish))
+      await compare({
+        studio: {
+          samples: [[0xffffff, 5, 0, 0, 0]],
+          invert: true,
+          strength: 87,
+          finish,
+          lighting: { ...defaultLighting(finish), angle: 302 },
+        },
+        screen: true,
+        shape: 'custom',
+        black: true,
+      })
+    await compare({
+      studio: { samples: [[0xffffff, 5, 0, 0, 0]], invert: true, strength: 100, finish },
+      screen: true,
+      shape: 'custom',
+      black: true,
+    })
+  }
   for (let bits = 0; bits < 128; bits++)
     for (const tolerance of [0, 18]) {
       const [black, white, custom, screen, fine, glow, smooth] = [1, 2, 4, 8, 16, 32, 64].map((b) => !!(bits & b))

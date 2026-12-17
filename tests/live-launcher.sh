@@ -25,6 +25,22 @@ fi
 [ "$1" = --connection ] && [ "$2" = podman-machine-default ]
 shift 2
 echo "$*" >> "$HOME/calls"
+if [ -n "${ROMY_DTF_PROBE_RUN:-}" ]; then
+  case "$*" in
+    info*) echo true ;;
+    'image exists '*) exit 1 ;;
+    run*'--label io.romy-dtf.probe='"$ROMY_DTF_PROBE_RUN "*)
+      case "$*" in
+        *:missing-*) echo "missing image missing-$ROMY_DTF_PROBE_RUN" >&2; exit 125 ;;
+        *) echo "$ROMY_DTF_PROBE_RUN" > "$HOME/probe-id" ;;
+      esac ;;
+    "ps --all --quiet --filter label=io.romy-dtf.probe=$(cat "$HOME/probe-id")")
+      if [ -e "$HOME/leak" ]; then echo leaked-probe; fi ;;
+    ps*) echo active-live-adapter ;;
+    *) exit 2 ;;
+  esac
+  exit 0
+fi
 case "$*" in
   info*) echo true ;;
   'container exists romy-dtf') test -e "$HOME/exists" ;;
@@ -100,3 +116,19 @@ printf '\n' | sh "$tmp/Enable Live.command" > "$tmp/result" 2>&1
 grep -qx 'Live setup completed' "$tmp/.live-setup.log"
 grep -q '^mcp add romy_dtf -- ' "$tmp/codex-calls"
 echo 'PASS simulated setup failure leaves Codex and app alone, redacted stage log, successful retry'
+
+# The same image backs the sample, Live and Review. Exercise both outcomes
+# of verify.sh without starting clients or waiting for the real retry timeout.
+cp mcp/verify.sh mcp/stdio.sh "$tmp/mcp/"
+printf '#!/bin/sh\nexec ./mcp/stdio.sh\n' > "$tmp/bin/node"
+printf '#!/bin/sh\nexit 0\n' > "$tmp/bin/sleep"
+cp "$tmp/bin/sleep" "$tmp/bin/claude"
+chmod +x "$tmp/bin/"*
+sh "$tmp/mcp/verify.sh" > "$tmp/result"
+grep -q '^PASS no probe containers remain' "$tmp/result"
+first=$(cat "$tmp/probe-id")
+touch "$tmp/leak"
+if sh "$tmp/mcp/verify.sh" > "$tmp/result" 2>&1; then exit 1; fi
+test "$first" != "$(cat "$tmp/probe-id")"
+grep -q 'Probe containers still present.*leaked-probe' "$tmp/result"
+echo 'PASS simulated probe cleanup ignores active adapters and detects a leak from its own run'

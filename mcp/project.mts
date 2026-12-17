@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
 import { JSDOM } from 'jsdom'
+import { applyEffect, effectFields, objectCount } from '../src/effectEdit'
 import { load, pack } from '../src/files'
 import { advance, base, check, full, header, heightMM, unconfirmed, type DocumentState } from '../src/model'
 
@@ -15,13 +16,13 @@ function keys(value: unknown, fields: string[]): asserts value is Record<string,
 }
 
 function modify(doc: DocumentState, changes: unknown) {
-  keys(
-    changes,
-    Object.keys(full(base)).filter((k) => k !== 'pattern'),
-  )
+  const printFields = Object.keys(full(base)).filter((k) => k !== 'pattern')
+  keys(changes, [...printFields, ...effectFields])
   if (!Object.keys(changes).length || changes.shape === 'custom') throw Error('invalid_patch')
   const current = doc.snapshots[doc.cursor]
-  const next = { ...current, ...changes }
+  const print = Object.fromEntries(Object.entries(changes).filter(([k]) => printFields.includes(k)))
+  const next = { ...current, ...print }
+  if (effectFields.some((k) => k in changes)) next.studio = applyEffect(current.studio, changes, doc.source)
   if ('shadows' in changes || 'highlights' in changes) {
     next.shadows ??= current.shadows ?? current.reduction
     next.highlights ??= current.highlights ?? current.reduction
@@ -123,6 +124,7 @@ export async function execute(op: string, args: unknown, request: Request, engin
   const settings = doc.snapshots[doc.cursor]
   const report = {
     settings,
+    svgObjectCount: objectCount(doc.source),
     heightMM: heightMM(settings, doc.source),
     ...plan,
     profile: 'DTF reference',

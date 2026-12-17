@@ -1,9 +1,11 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import { currentRevision, reconnectLive } from './service'
-  import { exchange, nonce, snapshot, thumbnail, type Shared } from './share'
+  import { exchange, nonce, liveSnapshot as snapshot, thumbnail, type Shared } from './share'
   import { candidate, differences } from './proposal'
-  import type { DocumentState } from './model'
+  import type { DocumentState, Settings } from './model'
+  import { layersOf, finishName, goldStyles } from './studio'
+  import { translate } from './strings'
   import { PlugZap } from '@lucide/svelte'
 
   export let state: Shared
@@ -33,6 +35,18 @@
   let competingSince = 0
   // Identity, not a cursor offset. The rolling history can evict or branch away from the anchor.
   const sessionSteps = new WeakSet<DocumentState['snapshots'][number]>()
+  function describe(before: Settings, after: Settings, locale: string) {
+    const changes = differences(before, after).map(([field,,v]) => field + ' → ' + v)
+    const previous = layersOf(before.studio)
+    layersOf(after.studio).forEach((layer, i) => {
+      if (JSON.stringify(previous[i]) === JSON.stringify(layer)) return
+      const name = layer.finish === 'gold' && layer.lighting
+        ? goldStyles[layer.lighting.alloy] : finishName[layer.finish]
+      const names = [name, ...(layer.mix ?? []).map(part => finishName[part.finish])]
+      changes.push((locale === 'es' ? 'Capa ' : 'Layer ') + (i + 1) + ' → ' + names.map(n=>translate(locale,n)).join(' + '))
+    })
+    return changes.join(', ')
+  }
   function undoCount(doc: DocumentState) {
     let i = doc.cursor
     while (i > 0 && sessionSteps.has(doc.snapshots[i])) i--
@@ -133,7 +147,15 @@
         error = status = ''
         if (action === 'export') await publish(session, id, seq)
         else {
-          const next = candidate(state.doc, reply)
+          let next: DocumentState
+          try {
+            next = candidate(state.doc, reply)
+          } catch {
+            // Validate the entire stack before saving. An incompatible layer must not pause Live.
+            await exchange(session, 'decline', id)
+            delay = 0
+            return
+          }
           if (action === 'edit') sessionSteps.add(next.snapshots[next.cursor])
           await commit(next, session, id, revision)
         }
@@ -222,7 +244,7 @@
         <li class:muted={i > state.doc.cursor}>
           #{i+1} · {state.doc.snapshots[i].width} mm · {state.doc.snapshots[i].ppi} ppi
           {#if i > 0}
-            <small>{differences(state.doc.snapshots[i-1], state.doc.snapshots[i]).map(([field,,v]) => field + ' → ' + v).join(', ')}</small>
+            <small>{describe(state.doc.snapshots[i-1], state.doc.snapshots[i], lang)}</small>
           {/if}
         </li>
       {/each}

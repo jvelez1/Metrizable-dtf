@@ -1,3 +1,4 @@
+import { objectShapes } from './svgObjects'
 // These are bundled, authored samples. User artwork only uses miniature().
 import wave from './break.svg?raw'
 import flower from './dahlia.svg?raw'
@@ -149,6 +150,7 @@ export function thumbnail(doc: DocumentState, worker: Worker, normalized?: strin
       source: doc.source,
       settings,
       normalized,
+      objects: objectShapes(normalized,settings.studio),
       pattern: patternOf(doc, settings),
       mode: 'import',
     })

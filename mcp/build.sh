@@ -8,7 +8,7 @@ context=$(mktemp -d "${TMPDIR:-/tmp}/romy-probe.XXXXXXXX")
 trap 'rm -rf "$context"' EXIT
 mkdir -p "$context/engine/src" "$context/mcp/src"
 cp LICENSE THIRD_PARTY.md Cargo.toml Cargo.lock "$context/"
-cp engine/src/lib.rs engine/src/bluenoise.bin "$context/engine/src/"
+cp engine/src/lib.rs engine/src/live_effects.rs engine/src/studio.rs engine/src/materials.rs engine/src/surface.rs engine/src/bluenoise.bin "$context/engine/src/"
 cp mcp/Cargo.toml mcp/Cargo.lock mcp/rmcp-LICENSE.txt "$context/mcp/"
 cp mcp/src/main.rs mcp/src/live.rs mcp/src/batch.rs mcp/src/project.rs "$context/mcp/src/"
 cp mcp/Containerfile "$context/"
@@ -17,6 +17,7 @@ podman --connection podman-machine-default build --tag "$image" "$context"
 # Verify the image contains the reviewed lock. Do not mount any host directory.
 read_build_report() {
   podman --connection podman-machine-default run --rm --pull=never --network=none \
+    --label "io.romy-dtf.probe=${ROMY_DTF_PROBE_RUN:-manual}" \
     --read-only --cap-drop=ALL --security-opt=no-new-privileges --entrypoint /bin/cat \
     "$image" "/usr/share/doc/romy-dtf-mcp-probe/$1"
 }

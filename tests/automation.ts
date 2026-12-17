@@ -3,6 +3,7 @@ import { JSDOM } from 'jsdom'
 import { fixture, type Host } from './mcp-host'
 import { execute } from '../mcp/project.mjs'
 import { load, pack } from '../src/files'
+import { defaultLighting, materials } from '../src/studio'
 import type { Settings } from '../src/model'
 
 const { DOMParser, XMLSerializer } = new JSDOM('').window
@@ -39,6 +40,7 @@ type Result = {
   items: { designId: number; label: string }[]
   output: { widthPx: number; heightPx: number }
   settings: Settings
+  svgObjectCount: number
   importReady: boolean
   canRedo: boolean
 }
@@ -82,14 +84,48 @@ try {
   await assert.rejects(run('import', { revision, grantId }), /stale/)
   await assert.rejects(run('import', { revision: imported.revision, grantId }), /not_found/)
   assert.equal((await search()).importReady, false)
-  const changed = await edit(imported, { width: 50.8, screen: true, lpi: 35, black: true, fine: true })
+  for (const patch of [
+    { finish: 'remove' },
+    { selectionObjects: [1,1] },
+    { selectionObjects: [2] },
+    { selectionObjects: [1], selectAll: true },
+    { selectionObjects: [1], selectionColor: '#ffffff' },
+    { finish: 'chrome', effectLayer: 2 },
+    { selectAll: true, selectionColor: '#ff0000' },
+    { selectionTolerance: 4 },
+    { selectionColor: '#f00' },
+    { selectionColor: '#ff0000', finish: 'unknown' },
+    { selectionColor: '#ff0000', effectStrength: 101 },
+    { selectionColor: '#ff0000', invertSelection: null },
+  ])
+    await assert.rejects(edit(imported, patch), /invalid_patch/)
+  const changed = await edit(imported, {
+    width: 50.8,
+    screen: true,
+    lpi: 35,
+    black: true,
+    fine: true,
+    selectionColor: '#ff0000',
+    selectionTolerance: 5,
+    finish: 'gold',
+    effectStrength: 84,
+  })
+  assert.deepEqual(changed.settings.studio, {
+    samples: [[0xff0000, 5, 0, 0, 0]],
+    finish: 'gold',
+    lighting: defaultLighting('gold'),
+    invert: false,
+    strength: 84,
+  })
   assert.deepEqual(changed.output, { widthPx: 600, heightPx: 300 })
   await assert.rejects(edit(imported, { width: 99 }), /stale/)
   const undone = await run('undo', target(changed))
   assert(undone.canRedo)
   assert.equal(undone.settings.width, 25.4)
+  assert.equal(undone.settings.studio, undefined)
   const redone = await run('redo', target(undone))
   assert.equal(redone.settings.width, 50.8)
+  assert.deepEqual(redone.settings.studio, changed.settings.studio)
   const current = await host.request('/api/current', { headers: owner })
   assert.deepEqual((await current.arrayBuffer()).slice(8), await other.arrayBuffer())
   const bytes = await host.request('/api/library/' + redone.revision + '/1', { headers: owner })
@@ -115,6 +151,79 @@ try {
   )
   await assert.rejects(search(), /not_authorized/)
   await grant('edit\nCoast Club\n')
+  const global = await edit(await search(), { effectLayer: 2, finish: 'chrome' })
+  assert.equal(global.settings.studio?.layers?.[0].finish, 'chrome')
+  assert.deepEqual(global.settings.studio?.layers?.[0].samples, [[0, 100, 0, 0, 0]])
+  assert.equal(global.settings.studio?.finish, 'gold')
+  const rebased = await edit(global, { effectLayer: 1, selectAll: true })
+  assert.equal(rebased.settings.studio?.layers?.[0].finish, 'chrome')
+  assert.deepEqual(rebased.settings.studio?.samples, [[0, 100, 0, 0, 0]])
+  let last = rebased
+  for (const finish of materials) {
+    last = await edit(last, { effectLayer: 3, finish, effectScale: 145 })
+    const top = last.settings.studio?.layers?.[1]
+    assert.equal(top?.finish, finish)
+    assert.equal(top.scale, 145)
+    assert.deepEqual(top.samples, [[0, 100, 0, 0, 0]])
+  }
+  last = await edit(last, { effectTint: '#abcDEF' })
+  assert.equal(last.settings.studio?.layers?.[1].tint, '#abcdef')
+  await assert.rejects(edit(last, { effectScale: 201 }))
+  await assert.rejects(edit(last, { finish: 'cracked', effectTint: '#000000' }))
+  last = await edit(last, { finish: 'chrome' })
+  assert.equal(last.settings.studio?.layers?.[1].tint, undefined)
+  assert.equal(last.settings.studio?.layers?.[1].scale, undefined)
+  await assert.rejects(edit(last, { goldStyle: 'Rose gold' }))
+  await assert.rejects(edit(last, { effectDepth: 101 }))
+  await assert.rejects(edit(last, { lightAngle: null }))
+  await assert.rejects(edit(last, { finish: 'wear', lightAngle: 90 }))
+  await assert.rejects(edit(last, { finish: 'gold', goldStyle: 'unknown' }))
+  last = await edit(last, {
+    finish: 'gold',
+    goldStyle: 'Rose gold',
+    lightAngle: 311,
+    effectRoughness: 68,
+    effectDepth: 22,
+    effectScale: 107,
+  })
+  assert.deepEqual(last.settings.studio?.layers?.[1].lighting, {
+    angle: 311,
+    depth: 22,
+    roughness: 68,
+    alloy: 2,
+  })
+  last = await edit(last, { effectMode: 'classic' })
+  assert.equal(last.settings.studio?.layers?.[1].lighting, undefined)
+  assert.equal(last.settings.studio?.layers?.[1].scale, undefined)
+  await assert.rejects(edit(last, { effectRoughness: 41 }))
+  last = await edit(last, { effectStrength: 63 })
+  assert.equal(last.settings.studio?.layers?.[1].lighting, undefined)
+  last = await edit(last, { effectMode: 'studio' })
+  assert.deepEqual(last.settings.studio?.layers?.[1].lighting, defaultLighting('gold'))
+  assert.equal(last.svgObjectCount, 1)
+  last = await edit(last, { selectionObjects: [1] })
+  assert.deepEqual(last.settings.studio?.layers?.[1].samples, [{ tool: 'object', object: 0, subtract: 0 }])
+  last = await edit(last, {
+    effectMix: [
+      { finish: 'glitter', strength: 65 },
+      { finish: 'cracked', strength: 84 },
+    ],
+  })
+  const mixed = last.settings.studio?.layers?.[1].mix
+  assert.deepEqual(mixed, [
+    { finish: 'glitter', strength: 65, scale: 100 },
+    { finish: 'cracked', strength: 84, scale: 100 },
+  ])
+  await assert.rejects(edit(last, { effectMode: 'classic' }), /invalid_patch/)
+  await assert.rejects(edit(last, { effectMix: [{ finish: 'gold', strength: 70 }] }), /invalid_patch/)
+  await assert.rejects(
+    edit(last, { effectMix: [{ finish: 'neon', strength: 70, goldStyle: 'Rose gold' }] }),
+    /invalid_patch/,
+  )
+  last = await edit(last, { effectDepth: 91 })
+  assert.deepEqual(last.settings.studio?.layers?.[1].mix, mixed)
+  last = await edit(last, { effectMix: [] })
+  assert.equal(last.settings.studio?.layers?.[1].mix, undefined)
   const before = await search()
   await host.close()
   host = await fixture(host.dir)

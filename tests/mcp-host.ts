@@ -17,6 +17,16 @@ export type ShareState = {
   live: boolean
   revision: string
   settings: Settings
+  studio?: {
+    svgObjectCount: number
+    layers: {
+      finish: string
+      effectLayer: number
+      goldStyle?: string
+      selectionObjects?: number[]
+      effectMix?: { finish: string; strength: number; scale: number; goldStyle?: string }[]
+    }[]
+  }
   render?: string
   save?: string
 }
@@ -339,6 +349,90 @@ export async function exerciseLive({ w, host, button, click, files, until }: Har
   assert.equal(switched.settings.width, 240)
   assert.notEqual(switched.documentId, previous.documentId)
   await assert.rejects(op('undo', target(previous)), /stale/)
+  click('Workspace')
+  await until(() => !!w.document.querySelector('dialog.desk[open]'))
+  await until(() => button('Open Circuit 08.svg')?.disabled === false)
+  click('Open Circuit 08.svg')
+  await until(
+    () => !!button('MCP · Live') && w.document.querySelector('.local')?.textContent?.trim() === 'Saved locally',
+  )
+  const circuit = await get()
+  assert.deepEqual(circuit.studio, { svgObjectCount: 4, layers: [] })
+  const version = (n: number) => String(BigInt(circuit.revision) + BigInt(n))
+  const print = ['25400', ...Array(24).fill('-')].join(' ')
+  const row = (index: number, finish: number, ids: number[], gold = '-') => {
+    const tokens = Array<string>(22).fill('-')
+    tokens[0] = String(index)
+    tokens[4] = String(finish)
+    tokens[9] = gold
+    ids.forEach((value, i) => {
+      tokens[14 + i] = String(value)
+    })
+    return tokens.join(' ')
+  }
+  const rose = row(1, 1, [2], '2')
+  const compose = (...rows: string[]) => target(circuit) + '\n' + [print, ...rows].join(' ')
+  await assert.rejects(op('edit', compose(rose, row(2, 7, [5]))), /invalid_patch/)
+  await assert.rejects(op('propose', compose(rose)), /invalid_patch/)
+  // Invalid second layer (gold style on chrome) reaches semantic validation in the editor.
+  const refused = await op<ShareProposal>('edit', compose(rose, row(2, 7, [3], '2')))
+  for (let i = 0; i < 40; i++) {
+    if ((await op<ShareStatus>('status', refused.proposalId)).status === 'declined') break
+    await wait(50)
+  }
+  assert.equal((await op<ShareStatus>('status', refused.proposalId)).status, 'declined')
+  const intact = await get()
+  assert.equal(target(intact), target(circuit))
+  assert.deepEqual(intact.studio, circuit.studio)
+  click('Effects')
+  // The first layer combines three finishes. Other layers keep independent masks.
+  const plainRow = Array(13).fill('-').join(' ')
+  const design = compose(
+    rose + ' 2 9 75 110 0 10 70 100 0 - - - -',
+    row(2, 7, [3]) + ' ' + plainRow,
+    row(3, 13, [1, 4]) + ' ' + plainRow,
+  )
+  const applied = await op<ShareProposal>('edit', design)
+  const finished = await settled(applied.proposalId, version(1))
+  assert.deepEqual(
+    finished.studio?.layers.map((l) => [l.effectLayer, l.finish, l.selectionObjects]),
+    [
+      [1, 'gold', [2]],
+      [2, 'liquid', [3]],
+      [3, 'embroidery', [1, 4]],
+    ],
+  )
+  assert.equal(finished.studio?.layers[0].goldStyle, 'Rose gold')
+  assert.deepEqual(finished.studio?.layers[0].effectMix, [
+    { finish: 'glitter', strength: 75, scale: 110 },
+    { finish: 'puff', strength: 70, scale: 100 },
+  ])
+  assert.equal(finished.studio?.layers[1].effectMix, undefined)
+  assert.equal(button('Embroidery')?.getAttribute('aria-pressed'), 'true')
+  assert.equal(w.document.querySelector('[aria-label="Layer 3"]')?.getAttribute('aria-pressed'), 'true')
+  await assert.rejects(op('edit', design), /stale/)
+  const undoAll = await op<ShareProposal>('undo', target(finished))
+  const plain = await settled(undoAll.proposalId, version(2))
+  assert.deepEqual(plain.studio, circuit.studio)
+  assert.equal(plain.settings.width, circuit.settings.width)
+  const redoAll = await op<ShareProposal>('redo', target(plain))
+  const again = await settled(redoAll.proposalId, version(3))
+  assert.deepEqual(again.studio, finished.studio)
+  const out = await op<ShareProposal>('export', target(again))
+  const result = 'RomyDTF-' + out.proposalId + '.png'
+  await until(() => readdirSync(dir).includes(result))
+  const rendered = readFileSync(join(dir, result))
+  const proof = PNG.sync.read(rendered, { checkCRC: true })
+  assert.deepEqual([proof.width, proof.height], [300, 210])
+  files.clear()
+  click('Export PNG')
+  await until(() => button('Download PNG')?.disabled === false)
+  click('Download PNG')
+  await until(() => files.size === 1)
+  assert.deepEqual(rendered, Buffer.from(await [...files.values()][0].arrayBuffer()))
+  console.log(
+    'PASS Live Studio, atomic refusal, rose gold with glitter and puff, liquid chrome and embroidery, one undo/redo, identical PNG',
+  )
   console.log(
     'PASS Workspace waits for autosave, returns without switching, suspends Live and rejects previous targets',
   )
