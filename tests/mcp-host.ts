@@ -30,7 +30,7 @@ type CargoMessage = { executable?: string | null }
 
 export type Host = Awaited<ReturnType<typeof fixture>>
 
-export async function fixture() {
+export async function fixture(root?:string) {
   const target = execFileSync(
     'cargo',
     ['test', '--offline', '--locked', '--bin', 'romy-dtf', '--no-run', '--message-format=json'],
@@ -41,8 +41,8 @@ export async function fixture() {
     .map((s): CargoMessage => JSON.parse(s))
     .find((t) => t.executable)
   assert(target?.executable, 'cargo did not report a test executable')
-  const dir = mkdtempSync(join(tmpdir(), 'romy-mcp-'))
-  process.on('exit', () => rmSync(dir, { recursive: true, force: true }))
+  const dir = root??mkdtempSync(join(tmpdir(), 'romy-mcp-'))
+  if(!root)process.on('exit', () => rmSync(dir, { recursive: true, force: true }))
   const host = spawn(target.executable, ['--exact', 'tests::stdio_fixture', '--ignored', '--nocapture'], {
     env: { ...process.env, ROMY_DTF_TEST_DATA: dir },
     stdio: ['pipe', 'pipe', 'inherit'],
@@ -95,6 +95,7 @@ export async function fixture() {
       ])
       const size = Buffer.alloc(4)
       size.writeUInt32LE(req.length)
+      if (stdin.writableEnded) throw Error('Fixture closed')
       stdin.write(size)
       stdin.write(req)
       const header = await take(6)
@@ -114,6 +115,7 @@ export async function fixture() {
     return JSON.parse(result) as T
   }
   async function close() {
+    await queue
     const done = once(host, 'exit')
     stdin.end()
     await done
@@ -260,7 +262,9 @@ export async function exerciseLive({ w, host, button, click, files, until }: Har
   const redo = await op<ShareProposal>('redo', target(prior))
   const restored = await settled(redo.proposalId, '1003')
   assert.equal(restored.settings.width, 25.4)
-  const bytes = readFileSync(join(dir, 'current.mdtf'))
+  const saved=await host.request('/api/current',{headers:{Authorization:'Bearer fixture'}})
+  assert.equal(saved.status,200)
+  const bytes=Buffer.from(await saved.arrayBuffer()).subarray(8)
   const metadata = JSON.parse(bytes.subarray(10, 10 + bytes.readUInt32BE(6)).toString())
   assert.deepEqual(metadata.aiSteps, [1])
   const exported = await op<ShareProposal>('export', target(restored))
@@ -311,6 +315,33 @@ export async function exerciseLive({ w, host, button, click, files, until }: Har
   await until(() => !!button('MCP · Live'))
   assert.notEqual((await get()).documentId, first.documentId)
   await assert.rejects(op('export', target(restored)), /stale/)
+  const previous = await get()
+  width.value = '47'
+  width.dispatchEvent(new w.Event('change', { bubbles: true }))
+  click('Workspace')
+  await until(() => !!w.document.querySelector('dialog.desk[open]'))
+  await assert.rejects(op('state'), /not_shared/)
+  await until(() => button('Open Low Tide.svg')?.disabled === false)
+  click('Back to editor')
+  await until(() => !!button('MCP · Live'))
+  assert.equal(width.value, '47')
+  click('Workspace')
+  await until(() => !!w.document.querySelector('dialog.desk[open]'))
+  await until(() => button('Open Low Tide.svg')?.disabled === false)
+  click('Open Low Tide.svg')
+  await until(
+    () =>
+      !w.document.querySelector('dialog.desk[open]') &&
+      !!button('MCP · Live') &&
+      w.document.querySelector('.local')?.textContent?.trim() === 'Saved locally',
+  )
+  const switched = await get()
+  assert.equal(switched.settings.width, 240)
+  assert.notEqual(switched.documentId, previous.documentId)
+  await assert.rejects(op('undo', target(previous)), /stale/)
+  console.log(
+    'PASS Workspace waits for autosave, returns without switching, suspends Live and rejects previous targets',
+  )
   console.log(
     'PASS Live auto-connect, instant edit, saved AI history, undo/redo, identical PNG, duplicate suppression, pause, reconnect and stale refusal',
   )

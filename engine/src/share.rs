@@ -926,7 +926,7 @@ mod tests {
         assert_eq!(b.commit(&a, &data, &mut rev, &dir, now).0, 200);
         assert_eq!(rev, 43);
         assert_eq!(
-            std::fs::read(dir.join("current.mdtf")).unwrap(),
+            crate::catalog::current(&dir).unwrap(),
             &data[32..]
         );
         assert!(
@@ -1019,7 +1019,7 @@ mod tests {
 
 // A commit is only accepted from the editor, inside the same lock as /api/current.
 // The editor validates the full v1 round trip. Check the framing and immutable source here.
-fn artwork(bytes: &[u8]) -> Option<&[u8]> {
+pub(super) fn artwork(bytes: &[u8]) -> Option<&[u8]> {
     if !bytes.starts_with(b"MDTF1\n") || bytes.len() > super::MAX_PROJECT {
         return None;
     }
@@ -1058,7 +1058,7 @@ impl Bridge {
             return invalid("stale");
         };
         if p.status == "applied" {
-            return if std::fs::read(dir.join("current.mdtf")).is_ok_and(|stored| stored == body) {
+            return if super::catalog::current(dir).is_ok_and(|stored| stored == body) {
                 (
                     200,
                     "application/octet-stream",
@@ -1082,7 +1082,7 @@ impl Bridge {
         let Some(source) = artwork(body) else {
             return error(422);
         };
-        match std::fs::read(dir.join("current.mdtf")) {
+        match super::catalog::current(dir) {
             Ok(previous) if artwork(&previous) == Some(source) => (),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound && s.sample && s.save == 0 => (),
             _ => return invalid("conflict"),

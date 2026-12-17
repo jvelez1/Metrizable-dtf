@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
+  import { onMount, tick } from 'svelte'
   import {
     FolderOpen,
+    LayoutGrid,
     Download,
     Upload,
     Undo2,
@@ -35,6 +36,8 @@
     BookMarked,
     Trash2,
   } from '@lucide/svelte'
+  import Workspace from './Workspace.svelte'
+  import { miniature, recent, room, samples, thumbnail, type Design } from './workspace'
   import Share from './Share.svelte'
   import { checks, messages } from './share'
   import Field from './Field.svelte'
@@ -73,6 +76,7 @@
     persist,
     commitReviewed,
     currentRevision,
+    catalog, readDesign, organize, copyExample, type Command, type Catalog,
     refreshReviewed,
     unreadable,
     startAgain,
@@ -110,6 +114,7 @@
     document: DocumentState
     normalized?: string
     saved: boolean
+    existing?: Design
     preview: Outputs | { blocked: string }
   }
   let pending: Candidate | undefined
@@ -227,7 +232,8 @@
       }
     }
     try {
-      lang = (localStorage.getItem('romy-dtf-lang') ?? localStorage.getItem('mdtf-lang')) === 'es' ? 'es' : 'en'
+      lang =
+        (localStorage.getItem('romy-dtf-lang') ?? localStorage.getItem('mdtf-lang')) === 'es' ? 'es' : 'en'
     } catch {}
     attempt(() => (recipes = stored()))
     async function init() {
@@ -235,6 +241,10 @@
       if (hosted)
         try {
           d = await restore()
+          const list = await catalog()
+          activeId = list.current
+          projectNames = list.projects
+          activeLabel = list.items.find((i) => i.id === activeId)?.label ?? ''
         } catch (e) {
           const code = (e as Error).message
           problem = code === 'auth' || code === 'stored' ? code : 'unread'
@@ -246,6 +256,7 @@
       status = hosted && d ? 'Saved locally' : ''
       render(0)
       initial = false
+      if (!hosted && location.hash === '#workspace') await browse()
     }
     init().catch(() => {
       error = 'render'
@@ -254,6 +265,7 @@
     return () => {
       stop = true
       channel?.close()
+      stopThumbnails()
       ++loadingSeq
       importing?.terminate()
       preview?.terminate()
@@ -283,11 +295,212 @@
     density = 0
   }
 
+  let workspace: Workspace
+  let library = false
+  let designs: Design[] = []
+  let projectNames = ['Coast Club', 'Race Day']
+  let activeLabel = ''
+  let activeId = 1
+  let activeProject = ''
+  function newId() {
+    const [high, low] = crypto.getRandomValues(new Uint32Array(2))
+    return (high & 0x7ffff) * 4294967296 + low + 1
+  }
+  let creatingDesign = false
+  let catalogBusy = false
+  let examples: Design[] | undefined
+  let generation = 0
+  let refresh = 0
+  let queue = Promise.resolve()
+  let smallWorker: Worker | undefined
+  function stopThumbnails() {
+    ++generation
+    smallWorker?.terminate()
+    smallWorker = undefined
+    queue = Promise.resolve()
+  }
+  function requestImage(id: number) {
+    const run = generation
+    queue = queue
+      .then(async () => {
+        if (run !== generation || !library || !hosted) return
+        const item = designs.find((d) => d.id === id)
+        if (!item || item.thumbnail || item.doc || !item.stored) return
+        const original = await readDesign(id)
+        if (run !== generation || !library) return
+        const worker = (smallWorker = new Worker())
+        try {
+          const image = await thumbnail(original, worker, normalize(original))
+          if (run === generation) designs = designs.map((d) => (d.id === id ? { ...d, ...image } : d))
+        } finally {
+          worker.terminate()
+          if (smallWorker === worker) smallWorker = undefined
+        }
+      })
+      .catch(() => {})
+  }
+  function showCatalog(list: Catalog) {
+    stopThumbnails()
+    refresh++
+    projectNames = list.projects
+    const bundled = (examples ??= samples(true))
+    const previous = new Map(designs.map((item) => [item.id, item]))
+    designs = list.items.map((row) => {
+      const sample = !row.stored ? bundled.find((e) => e.id === row.id) : undefined
+      const cached = previous.get(row.id)
+      return {
+        ...sample,
+        id: row.id,
+        project: row.project,
+        favorite: !!row.favorite,
+        trash: !!row.trash,
+        label: row.label,
+        name: row.name ?? sample?.doc?.source.name,
+        stored: !!row.stored,
+        asset: row.asset,
+        thumbnail: sample?.thumbnail ?? cached?.thumbnail,
+        original: sample?.original ?? cached?.original,
+        size: cached?.size,
+        sample: !!sample,
+        portable: true,
+      }
+    })
+    activeLabel = designs.find((d) => d.id === activeId)?.label ?? ''
+    remember()
+  }
+  function catalogFailure(e: unknown) {
+    const code = (e as Error).message
+    if (code === 'auth' || code === 'conflict') problem = code === 'auth' ? 'expired' : code
+    libraryError = message('catalog')
+  }
+  async function modify(op: Command, id: number, value = '') {
+    if (catalogBusy || !hosted || loading || saving || problem || !library) return false
+    catalogBusy = true
+    libraryError = ''
+    try {
+      const item = designs.find((d) => d.id === id)
+      if (op === 'duplicate' && item?.doc && !item.stored) {
+        // A bundled sample has no bytes in SQLite until its first edit.
+        await copyExample(item.doc, item.project, value)
+      } else await organize(op, id, value)
+      showCatalog(await catalog())
+      return true
+    } catch (e) {
+      catalogFailure(e)
+      return false
+    } finally {
+      catalogBusy = false
+    }
+  }
+  let nextId = 2
+  let folder = ''
+  let libraryError = ''
+  let portable: DocumentState | undefined
+  let trigger: HTMLButtonElement
+  $: saving = status === 'Saving…'
+  $: unsaved = !hosted && designs.some((d) => d.id !== activeId && !d.portable)
+
+  function remember(justPainted = false) {
+    if (!doc) return
+    const prior = designs.find((item) => item.id === activeId)
+    const valid = (!busy || justPainted) && !error && result
+    designs = recent(designs, {
+      ...prior,
+      id: activeId,
+      doc,
+      project: prior?.project ?? (sampleActive ? 'Coast Club' : ''),
+      sample: sampleActive,
+      portable: hosted || doc === portable || (sampleActive && doc.snapshots.length === 1),
+      thumbnail: valid ? miniature(after) : undefined,
+      original: valid ? miniature(before) : prior?.original,
+    })
+  }
+  async function browse() {
+    if (!doc || library || initial || loading || exporting || document.querySelector('dialog[open]')) return
+    if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur()
+    if (!designs.length && !hosted) designs = samples(!sampleActive)
+    libraryError = ''
+    remember()
+    library = true
+    catalogBusy = hosted
+    await tick()
+    await workspace.open()
+    if (hosted) {
+      try {
+        // Finish a pending field edit before looking up the current revision.
+        if (status === 'Saving…') await flush()
+        if (!problem) showCatalog(await catalog())
+      } catch (e) {
+        catalogFailure(e)
+      } finally {
+        catalogBusy = false
+      }
+    }
+  }
+  function returnToCanvas() {
+    stopThumbnails()
+    library = false
+    libraryError = ''
+    trigger.focus({ preventScroll: true })
+  }
+  async function chooseDesign(item: Design, original: boolean) {
+    if (catalogBusy || loading) return
+    if (!original && item.id === activeId) return workspace.hide()
+    if (saving || problem) return
+    catalogBusy = true
+    try {
+      const current = item.doc ?? (await readDesign(item.id))
+      if (original) {
+        const source = current.source
+        upload(undefined, { source, cursor: 0, snapshots: [{ ...base, width: importWidth(source) }] })
+      } else upload(undefined, current, item)
+    } catch (e) {
+      catalogFailure(e)
+    } finally {
+      catalogBusy = false
+    }
+  }
+  async function downloadDesign(item: Design) {
+    try {
+      const target = item.doc ?? (await readDesign(item.id))
+      download(await pack(target), stem(item.label ? item.label + '.mdtf' : target.source.name) + '.mdtf')
+      if (item.doc === doc) {
+        portable = item.doc
+        if (!hosted) status = 'Project download requested'
+      }
+      designs = designs.map((d) => (d.id === item.id ? { ...d, portable: true } : d))
+      libraryError = t('Project download requested')
+    } catch {
+      libraryError = message('save')
+    }
+  }
   function accept(candidate: Candidate) {
     // Commit the name, pixels and editable state together. Retire outstanding edits
     // to the old preview only now, so a failed or cancelled import leaves it intact.
+    if (hosted) {
+      activeId = candidate.existing?.id ?? newId()
+      creatingDesign = !candidate.existing
+      activeLabel = candidate.existing?.label ?? ''
+      activeProject = candidate.existing?.project ?? (library ? folder : '')
+      designs = designs.map((d) => (d.stored ? { ...d, doc: undefined } : d))
+    } else if (designs.length) {
+      if (!library) remember()
+      activeId = candidate.existing?.id ?? nextId++
+      designs = recent(
+        designs,
+        candidate.existing ?? {
+          id: activeId,
+          project: library ? folder : '',
+          doc: candidate.document,
+          sample: false,
+          portable: candidate.saved,
+        },
+      )
+    }
+    if (library) workspace.hide()
     stopPreview()
-    openDocument(candidate.document, candidate.normalized)
+    openDocument(candidate.document, candidate.normalized, !hosted && candidate.existing?.sample)
+    portable = candidate.saved ? candidate.document : undefined
     busy = false
     if ('blocked' in candidate.preview) {
       before.width = after.width = 0
@@ -301,13 +514,16 @@
     if (candidate.saved && !hosted) status = ''
     else saveLater()
   }
-
   function normalize(d: DocumentState) {
     return d.source.type === 'svg' ? inspectSvg(d.source.bytes).normalized : undefined
   }
 
-  async function upload(f?: File) {
-    if (!f || exporting || initial || document.querySelector('dialog[open]')) return
+  async function upload(f?: File, selected?: DocumentState, existing?: Design) {
+    if ((!f && !selected) || exporting || initial || modal.open) return
+    if (!library && document.querySelector('dialog[open]')) return
+    if (hosted && problem && problem !== 'conflict') return
+    if (library && (loading || saving || problem)) return
+    libraryError = ''
     const seq = ++loadingSeq
     importing?.terminate()
     importing = undefined
@@ -321,12 +537,20 @@
     function fail(code: string) {
       if (seq !== loadingSeq) return
       finish()
-      toast(message(code))
+      if (library) libraryError = message(code)
+      else toast(message(code))
     }
     try {
-      if (f.size > 36 * 1024 * 1024) throw Error('size')
-      const bytes = new Uint8Array(await f.arrayBuffer())
-      const d = await load(f.name, bytes)
+      let d: DocumentState
+      let saved = existing?.portable ?? false
+      if (selected) d = selected
+      else if (f) {
+        if (f.size > 36 * 1024 * 1024) throw Error('size')
+        const bytes = new Uint8Array(await f.arrayBuffer())
+        d = await load(f.name, bytes)
+        saved = isProject(bytes)
+      } else return finish()
+      if (!hosted && !existing && designs.length && !room(designs, d)) return fail('workspaceFull')
       if (seq !== loadingSeq) return
       const svg = normalize(d)
       const worker = (importing = new Worker())
@@ -338,14 +562,16 @@
         const candidate = {
           document: d,
           normalized: svg,
-          saved: isProject(bytes),
+          saved,
+          existing,
           preview: data,
         }
-        if (doc && (!sampleActive || doc.snapshots.length > 1)) {
+        if (doc && (!sampleActive || doc.snapshots.length > 1) && !library) {
           pending = candidate
           modalKind = 'replace'
           modal.showModal()
-        } else accept(candidate)
+        } else if (hosted && !library) void confirmImport(candidate)
+        else accept(candidate)
       }
       worker.postMessage({
         id: seq,
@@ -433,6 +659,7 @@
       problem ||
       busy ||
       initial ||
+      library ||
       status === 'Saving…' ||
       status === 'Unsaved changes'
     )
@@ -457,26 +684,64 @@
       exporting = false
     }
   }
+  let writing: Promise<void> | undefined
   function saveLater(wait = 350) {
-    const n = ++saveSeq
+    ++saveSeq
     clearTimeout(saveTimer)
     status = 'Unsaved changes'
-    // Any other problem needs a decision first, and saving could replace newer or unopened work.
     if (!hosted || (problem && problem !== 'retry')) return
     if (!problem) status = 'Saving…'
-    saveTimer = setTimeout(async () => {
-      if (!doc) return
-      try {
-        await persist(doc)
+    saveTimer = setTimeout(flush, wait)
+  }
+  async function flush(): Promise<void> {
+    clearTimeout(saveTimer)
+    while (writing) await writing
+    if (
+      !hosted ||
+      !doc ||
+      (problem && problem !== 'retry') ||
+      (status !== 'Saving…' && status !== 'Unsaved changes')
+    )
+      return
+    const current = doc,
+      n = saveSeq,
+      id = activeId
+    const job = persist(current, { id, project: activeProject, existing: !creatingDesign })
+      .then(() => {
+        if (activeId === id) creatingDesign = false
         problem = ''
         if (n === saveSeq) status = 'Saved locally'
-      } catch (e) {
+      })
+      .catch((e: unknown) => {
         const code = (e as Error).message
-        problem = code === 'conflict' ? code : code === 'auth' ? 'expired' : 'retry'
+        problem = code === 'conflict' ? 'conflict' : code === 'auth' ? 'expired' : 'retry'
         status = 'Unsaved changes'
         if (n === saveSeq) saveLater(5000)
+      })
+    writing = job
+    await job
+    if (writing === job) writing = undefined
+  }
+  async function confirmImport(candidate: Candidate) {
+    if (hosted) {
+      if (problem === 'conflict') {
+        // A stale tab may still work on a portable file, never send a write.
+        accept(candidate)
+        return
       }
-    }, wait)
+      const seq = loadingSeq
+      if (status === 'Saving…') {
+        loading = true
+        try {
+          await flush()
+        } finally {
+          if (seq === loadingSeq) loading = false
+        }
+      }
+      if (seq !== loadingSeq) return
+      if (problem || status === 'Unsaved changes' || status === 'Saving…') return
+    }
+    accept(candidate)
   }
   function rescue() {
     if (!unreadable) return
@@ -485,9 +750,14 @@
   }
   function discard() {
     startAgain()
+    // Keep an unreadable row available for rescue. Begin in a fresh design.
+    activeId = newId()
+    creatingDesign = true
+    activeProject = ''
+    activeLabel = ''
     problem = ''
     modal.close()
-    if (status === 'Unsaved changes') saveLater()
+    saveLater()
   }
   function change(delta: Partial<Settings>, replace = false) {
     if (!doc || exporting || initial) return
@@ -588,6 +858,7 @@
     delete r.before
     delete r.rendered
     result = r
+    if (library) remember(true)
   }
 
   function stopPreview() {
@@ -702,7 +973,11 @@
     try {
       const snapshot = doc
       download(await pack(snapshot), stem(snapshot.source.name) + '.mdtf')
-      if (snapshot === doc && !hosted) status = 'Project download requested'
+      if (snapshot === doc) {
+        portable = doc
+        if (!hosted) status = 'Project download requested'
+        designs = designs.map(d => d.doc === snapshot ? {...d,portable:true} : d)
+      }
       toast('Project download requested')
     } catch {
       toast(message('save'))
@@ -714,6 +989,20 @@
       command = mod && ['s', 'o', 'e'].includes(k)
     // Otherwise the browser saves or opens a web page instead of the project.
     if (command) e.preventDefault()
+    if (library) {
+      if (catalogBusy || document.querySelectorAll('dialog[open]').length > 1) return
+      if (mod && k === 'o' && !loading && !modal.open) file.click()
+      if (mod && k === 's' && !modal.open) {
+        const item = designs.find((d) => d.id === activeId)
+        if (item) downloadDesign(item)
+      }
+      return
+    }
+    if (mod && e.shiftKey && k === 'h') {
+      e.preventDefault()
+      browse()
+      return
+    }
     if (document.querySelector('dialog[open]')) return
     if (e.target instanceof HTMLInputElement && e.target.type === 'text') {
       if (!command) return
@@ -735,7 +1024,7 @@
     }
   }
   function leave(e: BeforeUnloadEvent) {
-    if (status === 'Unsaved changes' || status === 'Saving…') {
+    if (catalogBusy || unsaved || status === 'Unsaved changes' || status === 'Saving…') {
       e.preventDefault()
       e.returnValue = true
     }
@@ -753,7 +1042,10 @@
   }}
   on:drop|preventDefault={(e) => {
     dragFiles = false
-    if (!modal.open) upload(e.dataTransfer?.files[0])
+    if(catalogBusy || (library && document.querySelectorAll('dialog[open]').length>1))return
+    if (library && e.dataTransfer && e.dataTransfer.files.length > 1)
+      libraryError = t('Import one file at a time.')
+    else if (!modal.open) upload(e.dataTransfer?.files[0])
   }}
 />
 <input class="hidden" bind:this={art} type="file" accept=".png,.svg" on:change={receive} />
@@ -815,6 +1107,13 @@
       <Save />
     </button>
   </div>
+  <button
+    class="workspace-button" bind:this={trigger}
+    aria-label={t('Workspace')} title={t('Workspace') + ' · ⌘⇧H'}
+    aria-haspopup="dialog" disabled={initial || !doc || exporting || loading} on:click={browse}
+  >
+    <LayoutGrid/><span>{t('Workspace')}</span>
+  </button>
   <div class="bar sep">
     <button
       class="icon"
@@ -837,7 +1136,7 @@
   </div>
   <div class="grow"></div>
   <div class="bar">
-    {#if hosted && doc && !initial}
+    {#if hosted && doc && !initial && !library}
       {#key documentEpoch}
         <Share
           {generate}
@@ -869,7 +1168,7 @@
   <article>
     <div class="tools">
       <div class="filename">
-        <FileImage /><strong>{doc?.source.name ?? 'RomyDTF'}</strong>{#if sampleActive}<small>
+        <FileImage /><strong title={doc?.source.name}>{activeLabel || doc?.source.name || 'RomyDTF'}</strong>{#if sampleActive}<small>
             {t('Sample')}
           </small>{/if}
       </div>
@@ -1549,12 +1848,26 @@
         {t('Recover')}
       </button>{/if}
   </div>{/if}
+{#if designs.length}
+  <Workspace bind:this={workspace} bind:items={designs} bind:project={folder} active={activeId}
+    {lang} {language} {hosted} loading={loading||catalogBusy} bind:projects={projectNames} {modify} {requestImage} {refresh} {recipes} status={status || (sampleActive ? 'Sample' : 'Local file')}
+    warning={problem ? message(problem) : libraryError} blocked={!!problem}
+    close={returnToCanvas} choose={chooseDesign} save={downloadDesign}
+    apply={recipe => {
+      try {
+        applyRecipe(recipe)
+        workspace.hide()
+      } catch (e) {libraryError = message((e as Error).message)}
+    }}
+    pick={() => file.click()}
+  />
+{/if}
 <dialog bind:this={modal} on:cancel={cancelExport} on:close={() => {
   if (!modal.open) pending = undefined
 }}>
   {#if modalKind === 'replace'}
     <h3>{t('Replace current artwork?')}</h3>
-    <p>{t('Save a project copy to keep your current artwork and settings.')}</p>
+    <p>{t(hosted && !problem ? 'The current design will stay in Workspace.' : 'Save a project copy to keep your current artwork and settings.')}</p>
     <div class="actions">
       <button on:click={() => modal.close()}>{t('Cancel')}</button><button
         class="outline"
@@ -1565,7 +1878,7 @@
       <button
         class="primary"
         on:click={() => {
-          if (pending) accept(pending)
+          if (pending) void confirmImport(pending)
           pending = undefined
           modal.close()
         }}
