@@ -7,6 +7,11 @@ halftone dots before exporting a transparent PNG.
 RomyDTF runs on your machine. After the first build, you can work offline without an
 account or an AI service. The editor is available in English and Spanish.
 
+Open **Workspace** to organize designs into projects, star favorites, duplicate
+a design or restore it from Trash. The Podman app saves the library on this Mac.
+If you open the standalone HTML file, download each design before closing the tab.
+[Workspace and backups](docs/guide.md#workspace)
+
 ## Quick start
 
 The tested launcher targets **macOS on Apple Silicon** with [Podman](https://podman.io/).
@@ -26,7 +31,7 @@ private. On subsequent launches you can double-click **Start.command** in Finder
 **Try the included design.** Set the width to 254 mm and the resolution to 300 ppi.
 Open **Preflight** and inspect the full-resolution preview. **Export PNG** should
 give you an image 3,000 pixels wide. Use **Save project** to keep an editable
-`.mdtf` copy. Hosted autosave holds one project at a time.
+`.mdtf` copy. Each design has its own saved history in the hosted editor.
 
 **Optional Live editing with Codex.** [Set up Live](mcp/README.md#live-editing)
 to edit the open design without a pairing code or an approval for every change.

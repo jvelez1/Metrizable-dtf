@@ -1,8 +1,10 @@
 //! Small, fixed-route local endpoint. No user-controlled filesystem paths.
 //! The launch secret never travels in a URL query or a log from the application.
+mod catalog;
 mod live;
 mod proposal;
 mod share;
+mod sqlite;
 use romy_dtf::{execute, MAX_BYTES};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -51,7 +53,6 @@ impl Drop for HeavySlot<'_> {
 }
 fn fetch(state: &State, method: &str, url: &str, body: Vec<u8>) -> Reply {
     let dir = Path::new(&state.directory);
-    let project = dir.join("current.mdtf");
     let mime = "application/octet-stream";
     match (method, url) {
         ("POST", "/api/render") => {
@@ -64,22 +65,45 @@ fn fetch(state: &State, method: &str, url: &str, body: Vec<u8>) -> Reply {
         ("GET", "/api/current") => {
             let revision = state.revision.lock().unwrap();
             let mut bytes = revision.to_le_bytes().to_vec();
-            match fs::read(project) {
+            match catalog::current(dir) {
                 Ok(p) => bytes.extend(p),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
                 _ => return error(500),
             }
             (200, mime, bytes)
         }
+        (_, path) if path.starts_with("/api/library/") => catalog::route(
+            dir,
+            &mut state.revision.lock().unwrap(),
+            method,
+            &path[13..],
+            &body,
+        ),
         ("POST", path) if path.starts_with("/api/current/") => {
             let mut revision = state.revision.lock().unwrap();
-            if path[13..].parse().ok() != Some(*revision) {
+            let parts: Vec<_> = path[13..].split('/').collect();
+            if parts[0].parse().ok() != Some(*revision) {
                 return error(409);
             }
-            if body.len() < 20 || !body.starts_with(b"MDTF1\n") {
+            let (op, id, project, body) = match parts.as_slice() {
+                [_] => ("legacy", "", &[][..], body.as_slice()),
+                [_, op @ ("open" | "edit"), id] => (*op, *id, &[][..], body.as_slice()),
+                [_, "new", id] => {
+                    let Some(n) = body.get(..2) else {
+                        return error(422);
+                    };
+                    let size = u16::from_be_bytes([n[0], n[1]]) as usize;
+                    if size > 256 || body.len() < size + 2 {
+                        return error(422);
+                    }
+                    ("new", *id, &body[2..size + 2], &body[2 + size..])
+                }
+                _ => return error(409),
+            };
+            if body.len() < 20 || body.len() > MAX_PROJECT || !body.starts_with(b"MDTF1\n") {
                 return error(422);
             }
-            write_project(dir, &mut revision, &body)
+            catalog::reply(catalog::write(dir, op, id, project, body), &mut revision)
         }
         _ => error(404),
     }
@@ -87,21 +111,7 @@ fn fetch(state: &State, method: &str, url: &str, body: Vec<u8>) -> Reply {
 
 // All writers serialize against the same revision, including older editor tabs.
 fn write_project(dir: &Path, revision: &mut u64, body: &[u8]) -> Reply {
-    let project = dir.join("current.mdtf");
-    let mime = "application/octet-stream";
-    let tmp = dir.join("saving.tmp");
-    let saved = (|| -> std::io::Result<()> {
-        let mut file = fs::File::create(&tmp)?;
-        file.write_all(body)?;
-        file.sync_all()?;
-        fs::rename(&tmp, project)?;
-        fs::File::open(dir)?.sync_all()
-    })();
-    if saved.is_err() {
-        return error(500);
-    }
-    *revision += 1;
-    (200, mime, revision.to_le_bytes().to_vec())
+    catalog::reply(catalog::write(dir, "review", "", b"", body), revision)
 }
 
 // Sets unread to the body bytes a refused editor request still owes. Malformed and foreign
@@ -254,6 +264,12 @@ fn route<'s, T: Read>(
     }
     let limit = if path == "/api/render" {
         MAX_BYTES
+    } else if path.starts_with("/api/library/") && path.ends_with("/example/0") {
+        1024 * 1024
+    } else if path.starts_with("/api/library/") {
+        256
+    } else if path.starts_with("/api/current/") && path.contains("/new/") {
+        MAX_PROJECT + 258
     } else {
         MAX_PROJECT
     };
@@ -653,14 +669,15 @@ mod tests {
         assert_eq!(fs::read(dir.join("current.mdtf")).unwrap(), saved);
 
         // A write that fails keeps the project and its revision, and works once it can proceed.
-        fs::create_dir(dir.join("saving.tmp")).unwrap();
+        fs::create_dir(dir.join("workspace.sqlite3")).unwrap();
         let valid = format!("{path}\r\n{all}\r\n{body}");
         assert_eq!(route(valid.as_bytes(), &state).0, 500);
         assert_eq!(fs::read(dir.join("current.mdtf")).unwrap(), saved);
         assert_eq!(*state.revision.lock().unwrap(), 10);
-        fs::remove_dir(dir.join("saving.tmp")).unwrap();
+        fs::remove_dir(dir.join("workspace.sqlite3")).unwrap();
         assert_eq!(route(valid.as_bytes(), &state).0, 200);
-        assert_eq!(fs::read(dir.join("current.mdtf")).unwrap(), body.as_bytes());
+        assert_eq!(catalog::current(&dir).unwrap(), body.as_bytes());
+        assert_eq!(fs::read(dir.join("current.mdtf")).unwrap(), saved);
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -699,7 +716,6 @@ mod tests {
         );
         let res = route(request("Authorization: Bearer test\r\n").as_bytes(), &state);
         assert_eq!(&res.2[8..], &bytes);
-        fs::remove_file(dir.join("current.mdtf")).unwrap();
-        fs::remove_dir(dir).unwrap();
+        fs::remove_dir_all(dir).unwrap();
     }
 }

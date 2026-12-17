@@ -3,14 +3,28 @@
 import { PNG } from 'pngjs'
 import { JSDOM } from 'jsdom'
 import assert from 'node:assert/strict'
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
+import { readFileSync, writeFileSync, mkdirSync, copyFileSync } from 'node:fs'
 import { inflateSync } from 'node:zlib'
 import { runInNewContext } from 'node:vm'
 import { setTimeout as wait } from 'node:timers/promises'
 
+const migration = process.argv.includes('--library-migration')
+const libraryTest =
+  migration || process.argv.includes('--library-write') || process.argv.includes('--library-restore')
+const restart = process.argv.includes('--library-restore')
+let folder: string | undefined
+if (libraryTest) {
+  const root = process.env.ROMY_FIXTURE_ROOT
+  assert(root)
+  folder = root + (migration ? '/migration' : restart ? '/restore' : '/write')
+  mkdirSync(folder)
+  if (migration) copyFileSync('tests/fixtures/v1-e982020.mdtf', folder + '/current.mdtf')
+  if (restart) copyFileSync(root + '/backup.sqlite3', folder + '/workspace.sqlite3')
+}
 const automatic = process.argv.includes('--live')
-const live = automatic || process.argv.includes('--share') ? await import('./mcp-host') : null
-const host = await live?.fixture()
+const live =
+  libraryTest || automatic || process.argv.includes('--share') ? await import('./mcp-host') : null
+const host = await live?.fixture(folder)
 const html = readFileSync('dist/index.html', 'utf8')
 const dom = new JSDOM(html, {
   url: host ? 'http://127.0.0.1:3847/#key=fixture' + (automatic ? '&live=1' : '') : 'file:///tmp/RomyDTF.html',
@@ -52,6 +66,7 @@ Object.assign(w.HTMLDialogElement.prototype, {
   },
 })
 Object.assign(w.HTMLCanvasElement.prototype, {
+  toDataURL: () => "data:image/png;base64,",
   getContext(this: HTMLCanvasElement) {
     return {
       drawImage: () => {},
@@ -173,6 +188,16 @@ Object.assign(w, {
 })
 Object.defineProperty(w.crypto, 'subtle', { value: crypto.subtle })
 if (host) Object.assign(w, { fetch: host.request, AbortController, AbortSignal })
+if (libraryTest)
+  Object.assign(w, {
+    IntersectionObserver: class {
+      constructor(private callback: (entries: { isIntersecting: boolean }[]) => void) {}
+      observe() {
+        this.callback([{ isIntersecting: true }])
+      }
+      disconnect() {}
+    },
+  })
 const bundle = document.querySelector('script[type="module"]')
 assert(bundle?.textContent, 'dist/index.html must inline the editor module')
 w.eval(bundle.textContent)
@@ -207,12 +232,19 @@ const painted = (canvas: HTMLCanvasElement) => {
 await until(() => canvases.size === 2)
 assert.equal(document.title, 'RomyDTF')
 assert.equal(text('header .brand').trim(), 'RomyDTF')
-assert(document.body.textContent?.includes('Summit Trail Club.svg'))
+if (!restart && !migration) assert(document.body.textContent?.includes('Summit Trail Club.svg'))
+if (process.argv.includes('--workspace')) {
+  const { exerciseWorkspace } = await import('./workspace')
+  await exerciseWorkspace({ w, button, click, files, until })
+  w.close()
+  process.exit(0)
+}
 if (host) {
   assert(live)
   try {
     const harness = { w, host, button, click, files, until }
-    if (automatic) await live.exerciseLive(harness)
+    if (libraryTest) await (await import('./library')).exerciseLibrary(harness, restart)
+    else if (automatic) await live.exerciseLive(harness)
     else await live.exercise(harness)
   } finally {
     w.close()

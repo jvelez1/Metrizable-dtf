@@ -8,7 +8,7 @@
     "build": "vite build",
     "check": "svelte-check --tsconfig ./tsconfig.json && npm run typecheck",
     "check:native": "svelte-check --tsconfig ./tsconfig.json --tsgo && npm run typecheck:native",
-    "test": "node --import tsx --test tests/*.test.ts && node --import tsx tests/editor.ts",
+    "test": "node --import tsx --test tests/*.test.ts && node --import tsx tests/editor.ts && node --import tsx tests/editor.ts --workspace",
     "test:batch": "node --import tsx mcp/batch/test.ts",
     "test:browser": "node --import tsx tests/browser.ts && node --import tsx tests/artwork.ts && node --import tsx tests/project.ts",
     "test:mcp": "sh mcp/verify.sh",

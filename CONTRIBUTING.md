@@ -13,7 +13,7 @@ the result and which checks you ran, including any you could not run.
 ## Build and test
 
 For the local editor toolchain use Node.js 22.12 or later in the 22.x series,
-npm and Rust 1.85 with the `wasm32-unknown-unknown` target. Run from the repository root.
+npm and Rust 1.85 with the `wasm32-unknown-unknown` target. Native builds also link SQLite with JSON and RETURNING support (macOS system SQLite or Debian Bookworm `libsqlite3-dev`). Run from the repository root.
 
 ```sh
 npm ci --ignore-scripts

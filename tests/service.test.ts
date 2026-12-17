@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { JSDOM } from 'jsdom'
-import { load } from '../src/files'
+import { load, pack } from '../src/files'
 import { png } from '../src/png'
 
 test('hosted session consumes its launch fragment, serializes writes and refuses a stale revision', async () => {
@@ -76,6 +76,44 @@ test('hosted session consumes its launch fragment, serializes writes and refuses
     await assert.rejects(service.persist(doc), /conflict/)
     await assert.rejects(service.persist(doc), /conflict/)
     assert.equal(data, newer)
+    // Two distinct rows can have byte-identical .mdtf files. A restart
+    // must not redirect an edit to the wrong one, or replay a stale switch.
+    data = new Uint8Array(await (await pack(doc)).arrayBuffer())
+    let active = 1
+    let writes = 0
+    globalThis.fetch = async (url, options) => {
+      if (options?.method === 'POST') {
+        writes++
+        return reply(409)
+      }
+      if (String(url).startsWith('/api/library/'))
+        return Response.json({
+          current: active,
+          projects: [],
+          items: [1, 2].map((id) => ({
+            id,
+            name: 'test.png',
+            project: '',
+            label: '',
+            favorite: 0,
+            trash: 0,
+            asset: 1,
+            stored: 1,
+          })),
+        })
+      return reply()
+    }
+    await service.restore()
+    await service.catalog()
+    active = 2
+    rev++
+    await assert.rejects(service.persist(edit(45), { id: 1, existing: true, project: '' }), /conflict/)
+    assert.equal(writes, 1)
+    await service.restore()
+    await service.catalog()
+    rev++
+    await assert.rejects(service.persist(edit(45), { id: 1, existing: true, project: '' }), /conflict/)
+    assert.equal(writes, 2)
   } finally {
     globalThis.fetch = real
     w.close()

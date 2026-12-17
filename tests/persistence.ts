@@ -434,7 +434,7 @@ try {
   await step('lost-reply', 'a save whose reply is lost is not mistaken for another tab', async () => {
     await begin()
     let lost = 0
-    await a.page.route('**/api/current/*', async (route) => {
+    await a.page.route('**/api/current/**', async (route) => {
       if (lost++) return route.continue()
       await route.fetch()
       await route.abort()
@@ -663,6 +663,48 @@ try {
     assert.deepEqual([png.width, png.height], [300, 200])
   })
 
+  await step('library', 'two designs survive container replacement with independent history', async () => {
+    await begin()
+    // A unique project isolates the test from previous steps and the bundled samples.
+    await a.button('Workspace').click()
+    await a.button('New project').click()
+    await a.page.getByLabel('Project name', { exact: true }).fill('Winter collection')
+    await a.button('Create').click()
+    await a.button('Import into project').waitFor()
+    await a.open('First print.png', photo, { replace: false })
+    await a.set('Width', 80)
+    await a.set('Width', 89)
+    await a.press('Undo')
+    await a.is(saved)
+    const first = (await app.stored()).bytes
+    await a.button('Workspace').click()
+    await a.button('Favorite First print').click()
+    await a.page.locator('.desk .star[aria-pressed=true]').waitFor()
+    await a.open('Second print.png', photo, { replace: false })
+    await a.set('Width', 99)
+    await a.is(saved)
+    const second = (await app.stored()).bytes
+    await a.page.close()
+    await app.replace()
+    a = await tabs(app.link())
+    same((await app.stored()).bytes, second, 'active document after replacement')
+    await a.button('Workspace').click()
+    await a.button('Favorites').click()
+    await a.button('Open First print.png').click()
+    await a.page.locator('.filename strong', { hasText: 'First print.png' }).waitFor()
+    await a.is(saved)
+    same((await app.stored()).bytes, first, 'first document after replacement')
+    await a.press('Redo')
+    assert.equal(await a.value('Width'), '89')
+    await a.is(saved)
+    await a.button('Workspace').click()
+    await a.button('Projects').click()
+    await a.page.locator('.groups button', { hasText: 'Winter collection' }).click()
+    await a.button('Open Second print.png').click()
+    await a.page.locator('.filename strong', { hasText: 'Second print.png' }).waitFor()
+    await a.is(saved)
+    same((await app.stored()).bytes, second, 'second document after redo in first')
+  })
   await step('backup', 'the portable copy opens in an isolated installation and in file mode', async () => {
     await begin()
     const before = [await a.settings(), await a.pixels()]
