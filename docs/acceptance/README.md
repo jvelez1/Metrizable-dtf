@@ -13,6 +13,8 @@
 | 7 | Local Podman acceptance | Accepted on the combined evidence below. [Launcher](issue-4.md), [native service and export](issue-5.md), [persistence and recovery](issue-6.md). |
 | 8 | External supplier proof | Optional after review. Confirm the builder's accepted color workflow, inspect uploaded dimensions with explicit consent and assess a small physical print before marking any settings verified. No upload or purchase authorized. |
 
+[R04 library](r04-library.md) and [R04.5 project automation](r045-project-automation.md) have local verification records. Hosted acceptance remains open.
+
 [R02.5 Live editing](r025-live.md) passed the personal Mac editing and repeat-export workflow. Broader integration checks remain open.
 
 ## Checkpoints 6 and 7 · integration review, 15 December 2026

@@ -32,6 +32,7 @@ struct State {
     directory: String,
     revision: Mutex<u64>,
     bridge: Mutex<share::Bridge>,
+    automation: Mutex<catalog::automation::Access>,
     heavy: AtomicUsize,
 }
 // Released when a request past draft size finishes, whichever way it returns.
@@ -259,6 +260,39 @@ fn route<'s, T: Read>(
         }
         return bridge.handle(!adapter, key, &path[11..], &data, *revision, Instant::now());
     }
+    if let Some(action) = path.strip_prefix("/api/project/") {
+        let owner = auth == Some(format!("Bearer {}", state.token));
+        if !owner
+            && (h != "127.0.0.1:8080"
+                || origin.is_some()
+                || !state.automation.lock().unwrap().accepts(auth.as_deref()))
+        {
+            return error(401);
+        }
+        let limit = match (owner, action) {
+            (true, "grant") => MAX_PROJECT + 262,
+            (false, path) if path.starts_with("save/") => MAX_PROJECT,
+            (false, "search") => 256,
+            _ => 0,
+        };
+        if method != "POST" || n > limit {
+            return error(400);
+        }
+        let mut data = vec![0; n];
+        if reader.read_exact(&mut data).is_err() {
+            return error(400);
+        }
+        *unread = 0;
+        // Never hold the access lock while reading the request or waiting for the writer.
+        let mut revision = state.revision.lock().unwrap();
+        return state.automation.lock().unwrap().route(
+            Path::new(&state.directory),
+            &mut revision,
+            owner,
+            action,
+            &data,
+        );
+    }
     if auth != Some(format!("Bearer {}", state.token)) {
         return error(401);
     }
@@ -355,6 +389,7 @@ fn main() -> std::io::Result<()> {
         live: live::Live::installed()?,
         directory: "/data".to_string(),
         bridge: Mutex::default(),
+        automation: Mutex::new(catalog::automation::Access::installed()),
         revision: Mutex::new(u64::from_le_bytes(seed) >> 1),
         heavy: AtomicUsize::new(0),
     });
@@ -434,6 +469,7 @@ mod tests {
             directory: std::env::var("ROMY_DTF_TEST_DATA").unwrap(),
             live: None,
             bridge: Mutex::default(),
+            automation: Mutex::default(),
             revision: Mutex::new(1000),
             heavy: AtomicUsize::new(0),
         };
@@ -456,6 +492,7 @@ mod tests {
                 directory: std::env::var("ROMY_DTF_TEST_DATA").unwrap().into(),
             }),
             bridge: Mutex::default(),
+            automation: Mutex::new(catalog::automation::Access::fixture()),
             revision: Mutex::new(1000),
             heavy: AtomicUsize::new(0),
         };
@@ -486,6 +523,7 @@ mod tests {
             token: "check".into(),
             live: None,
             bridge: Mutex::default(),
+            automation: Mutex::default(),
             revision: Mutex::new(0),
             heavy: AtomicUsize::new(0),
         };
@@ -535,6 +573,7 @@ mod tests {
             token: "a1".repeat(32),
             live: None,
             bridge: Mutex::default(),
+            automation: Mutex::default(),
             revision: Mutex::new(10),
             heavy: AtomicUsize::new(0),
         };
@@ -690,6 +729,7 @@ mod tests {
             token: "test".into(),
             live: None,
             bridge: Mutex::default(),
+            automation: Mutex::default(),
             revision: Mutex::new(10),
             heavy: AtomicUsize::new(0),
         };

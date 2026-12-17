@@ -20,6 +20,7 @@
 !tests/*.mts
 !tests/*.ts
 !mcp/*.ts
+!mcp/*.mts
 !mcp/batch/*.ts
 !mcp/batch/*.mts
 !scripts/*.ts

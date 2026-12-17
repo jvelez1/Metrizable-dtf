@@ -1,6 +1,7 @@
 //! Synthetic probe, scoped editor or offline batch. Only rmcp handles protocol messages and framing.
 mod batch;
 mod live;
+mod project;
 use rmcp::{
     model::{
         CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
@@ -102,8 +103,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (read, write) = stdio_pipes();
     let transport = AsyncRwTransport::new_server(read, write).with_max_line_length(MAX_LINE_BYTES);
     let mode = std::env::args().nth(1);
-    if matches!(mode.as_deref(), Some("editor" | "live" | "batch")) {
-        let adapter = if mode.as_deref() == Some("batch") {
+    if matches!(mode.as_deref(), Some("editor" | "live" | "batch" | "project")) {
+        let adapter = if mode.as_deref() == Some("project") {
+            live::Live::Project(Default::default())
+        } else if mode.as_deref() == Some("batch") {
             live::Live::Batch(Default::default())
         } else if mode.as_deref() == Some("live") {
             let key = std::fs::read_to_string("/run/secrets/romy-live")?;

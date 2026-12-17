@@ -77,7 +77,7 @@
     commitReviewed,
     currentRevision,
     catalog, readDesign, organize, copyExample, type Command, type Catalog,
-    refreshReviewed,
+    refreshReviewed, projectAccess, followProject, type ProjectAccess,
     unreadable,
     startAgain,
   } from './service'
@@ -202,9 +202,26 @@
       snapshots: [{ ...base, width: 280, screen: true, reduction: 24, angle: 22, fine: true }],
     }
   }
+  let access: ProjectAccess | undefined
   let channel: BroadcastChannel | undefined
   onMount(() => {
     let stop = false
+    let poll: ReturnType<typeof setTimeout>
+    async function syncProject() {
+      if (stop || !hosted) return
+      try {
+        const seen = access
+        const update = await projectAccess()
+        if (stop || access !== seen) return
+        access = update
+        await applyProjectUpdates(update, () => !stop && !catalogBusy)
+      } catch {
+        // Access is optional. Ordinary editing and autosave work without the connector.
+      } finally {
+        if (!stop) poll = setTimeout(syncProject, access?.project || library ? 1500 : 4000)
+      }
+    }
+    if (hosted) void syncProject()
     if (hosted && typeof BroadcastChannel !== 'undefined') {
       channel = new BroadcastChannel('romy-dtf-revisions')
       channel.onmessage = async ({ data }) => {
@@ -264,6 +281,7 @@
     })
     return () => {
       stop = true
+      clearTimeout(poll)
       channel?.close()
       stopThumbnails()
       ++loadingSeq
@@ -415,6 +433,28 @@
       original: valid ? miniature(before) : prior?.original,
     })
   }
+  async function applyProjectUpdates(update: ProjectAccess, available: () => boolean) {
+    const prior = doc, seq = saveSeq
+    const clean = () => available() && prior === doc && seq === saveSeq && !initial && !problem &&
+      !loading && !pending && !exporting && !writing &&
+      !document.querySelector('dialog[open]:not(.desk)') &&
+      !(document.activeElement instanceof HTMLInputElement && !library) &&
+      (status === 'Saved locally' || (sampleActive && !status))
+    if (!prior || !clean()) return false
+    const result = await followProject(update, prior, clean)
+    if (!result || !clean()) return false
+    if (result.next) {
+      ++saveSeq
+      openDocument(result.next, normalize(result.next))
+      status = 'Saved locally'
+      render(0)
+    }
+    if (library) {
+      designs = []
+      showCatalog(result.list)
+    }
+    return true
+  }
   async function browse() {
     if (!doc || library || initial || loading || exporting || document.querySelector('dialog[open]')) return
     if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur()
@@ -429,7 +469,12 @@
       try {
         // Finish a pending field edit before looking up the current revision.
         if (status === 'Saving…') await flush()
-        if (!problem) showCatalog(await catalog())
+        if (!problem) {
+          // A headless edit may have landed just before the operator opened Workspace.
+          const update = await projectAccess().catch(() => undefined)
+          if (update) access = update
+          if (!update || !(await applyProjectUpdates(update, () => library))) showCatalog(await catalog())
+        }
       } catch (e) {
         catalogFailure(e)
       } finally {
@@ -1849,7 +1894,7 @@
       </button>{/if}
   </div>{/if}
 {#if designs.length}
-  <Workspace bind:this={workspace} bind:items={designs} bind:project={folder} active={activeId}
+  <Workspace bind:access bind:this={workspace} bind:items={designs} bind:project={folder} active={activeId}
     {lang} {language} {hosted} loading={loading||catalogBusy} bind:projects={projectNames} {modify} {requestImage} {refresh} {recipes} status={status || (sampleActive ? 'Sample' : 'Local file')}
     warning={problem ? message(problem) : libraryError} blocked={!!problem}
     close={returnToCanvas} choose={chooseDesign} save={downloadDesign}

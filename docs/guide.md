@@ -53,6 +53,10 @@ membership, favorites and titles separately. Keep portable copies of important
 work. Opening a portable file creates a new design. The HTML file opened directly
 from Finder still has a temporary workspace.
 
+**Optional project automation.** In a project, **Project MCP** grants one
+hour of read access or automatic edits. It can keep working after you close
+the tab. See [setup, privacy and revocation](../mcp/README.md#project-access).
+
 **Back up the library** after closing tabs and stopping RomyDTF. Export the
 whole named volume to a new private archive, including any SQLite journal and
 legacy file. Run these commands from a private folder with a fresh archive name.

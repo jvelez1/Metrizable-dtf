@@ -1,4 +1,20 @@
 const es: Record<string, string> = {
+  'Project MCP': 'MCP del proyecto',
+  'Project access active': 'Acceso MCP activo',
+  'Automatic edits': 'Edición automática',
+  'Read only': 'Solo lectura',
+  'One import ready': 'Una importación disponible',
+  'Revoke project access': 'Revocar acceso al proyecto',
+  'All connected project clients can read design names and settings for one hour, even after you close this tab. External AI clients may send this data to their provider.':
+    'Durante una hora, todos los clientes MCP del proyecto podrán leer nombres y ajustes aunque cierres esta pestaña. Los clientes de IA externos pueden enviar estos datos a su proveedor.',
+  'Includes designs added later. No images, exports or deletion through these tools.':
+    'Incluye los diseños que añadas después. Estas herramientas no permiten ver imágenes, exportar ni eliminar.',
+  'Allow automatic edits, undo and redo': 'Permitir edición automática, deshacer y rehacer',
+  'Optional one-time import': 'Importación opcional de un solo uso',
+  'Allow edits for 1 hour': 'Permitir edición durante 1 hora',
+  'Share read only for 1 hour': 'Compartir en solo lectura durante 1 hora',
+  'Choose a supported PNG or SVG with a print size.': 'Elige un PNG o SVG compatible con medidas de impresión.',
+  'Could not confirm project access. Check the connection and try again.': 'No se pudo confirmar el acceso. Comprueba la conexión e inténtalo de nuevo.',
   Import: 'Importar',
   'Open project': 'Abrir proyecto',
   'Save project': 'Guardar proyecto',

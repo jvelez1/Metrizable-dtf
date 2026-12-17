@@ -1,5 +1,7 @@
 //! The native catalog is the only writer. Original artwork is immutable. A design
 //! stores just its MDTF header, history and checksum alongside a shared asset ID.
+#[path = "automation.rs"]
+pub(crate) mod automation;
 use super::{error, share::artwork, sqlite::Db, Reply, MAX_PROJECT};
 use std::fs;
 use std::io::{self, Error, ErrorKind};

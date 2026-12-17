@@ -73,7 +73,7 @@ export async function fixture(root?:string) {
       const u = new URL(path, 'http://127.0.0.1:3847')
       assert.equal(u.origin, 'http://127.0.0.1:3847')
       const body = Buffer.from(await new Blob([init.body ?? '']).arrayBuffer())
-      let auth = 'MCP ' + 'a'.repeat(64)
+      let auth = init.headers?.Authorization ?? 'MCP ' + 'a'.repeat(64)
       if (!adapter) {
         assert(init.headers?.Authorization, 'the editor must send an Authorization header')
         auth = init.headers.Authorization

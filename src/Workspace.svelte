@@ -29,7 +29,8 @@
     Pencil,
     Copy,
   } from '@lucide/svelte'
-  import type { Command } from './service'
+  import ProjectAccessPanel from './ProjectAccess.svelte'
+  import type { Command, ProjectAccess } from './service'
   import { builtin, type Recipe } from './recipes'
   import { matches, uniqueProject, filename, titleOf, dimensions, distinct, type Design } from './workspace'
   import { translate } from './strings'
@@ -39,6 +40,7 @@
   export let lang: string
   export let language: () => void
   export let hosted: boolean
+  export let access: ProjectAccess | undefined
   export let loading: boolean
   export let blocked: boolean
   export let status: string
@@ -284,6 +286,9 @@
                   </button>{/if}
                 <h1>{title}</h1>
               </div>
+              {#if hosted}
+                <ProjectAccessPanel bind:access {project} {lang} {busy} />
+              {/if}
               {#if folders}
                 <button class="outline" on:click={begin} disabled={loading}>
                   <FolderPlus />{t('Create project')}

@@ -1,7 +1,7 @@
 # Local MCP tools
 
 Use the Model Context Protocol (MCP) to inspect a design, apply or review edits,
-or run an approved batch. All four launchers speak stdio. The editor works without
+or run an approved batch. All five launchers speak stdio. The editor works without
 a client. Only the optional Codex setup changes personal client settings.
 
 **Choose a trusted client.** A client may send measurements, settings and any
@@ -19,12 +19,58 @@ launcher as a local stdio command in your client. Start a new client session if 
 | [stdio.sh](stdio.sh) | None | Synthetic sample only. Works with the editor closed. |
 | [editor.sh](editor.sh) | None | One approved tab in the [hosted editor](../README.md#quick-start). Start the editor first. |
 | [live.sh](live.sh) | None | Active Live tab, automatic reversible changes and new PNGs. Requires Live setup below. |
+| [project.sh](project.sh) | None | One [shared project](#project-access) while the service runs. Requires the runner image. |
 | [batch.sh](batch.sh) | Manifest SHA-256 | Separate [batch setup](batch/README.md) and image. Only the dedicated input and output folders. |
 
 Keep the web launch key out of client configuration. The editor adapter shares the
 app container's network namespace and contacts the service at `127.0.0.1:8080`.
 It mounts neither the project volume nor the launch key. Sharing a network namespace
 alone does not restrict outbound traffic. File mode cannot share an editor tab.
+
+## Project access
+
+**Experimental on Apple Silicon.** Save a backup and finish any running jobs
+before updating the app. Build the matching images from the same checkout with
+`./mcp/build.sh`, then `./mcp/build-batch.sh` and `./Start.command --build`.
+The last command replaces the local editor container and keeps the data volume.
+Register the absolute path of `mcp/project.sh` as a separate stdio server in
+your trusted client. Do not copy any key into the client configuration.
+
+1. Open **Workspace → Projects**, enter one project and select **Project MCP**.
+   Start with **Share read only for 1 hour**. Everything saved in that project,
+   including future additions, is in scope. Trash and unopened samples are excluded.
+2. To authorize edits, revoke read access, reopen the panel and select **Allow
+   automatic edits, undo and redo**. Optionally select one supported SVG or PNG
+   with a physical size. For an inferred size, import and confirm in the editor.
+   A staged file expires with the grant unless consumed first.
+3. Close the tab if desired. Keep the app container running. For example, ask
+   the client to find “Sol”, check its width, set it to 280 mm, turn on black
+   knockout and a circular 35 LPI screen at 22°, then report the output dimensions.
+4. **Project access active → Revoke project access** stops further access.
+   With no browser open, run `./mcp/revoke-project.sh` on the Mac. The grant
+   also ends after one hour or when the service restarts. Closing a tab,
+   pausing Live or disconnecting one client does **not** revoke project access.
+
+**Scope and privacy.** All clients using this local project connector share the
+one active authorization. The trusted worker handles approved document bytes
+locally. Tools return names (including original filenames when no title is set),
+settings and measurements. External clients may transmit these to their provider.
+No tool returns artwork, accepts paths, deletes, moves, exports or changes the
+active design. Use Review or Live separately for thumbnails and PNG output.
+
+| Tool | Contract |
+| --- | --- |
+| `project_search` | Send `query` (empty for recent designs, up to 256 UTF-8 bytes). Literal substring search, ASCII case folding, up to 50 titles. Narrow the query when truncated. Returns `grantId`, string `revision`, permissions and design IDs. |
+| `project_inspect` | Send grant, revision and numeric `designId`. Returns saved settings, history availability, sizing and Rust output plan. Pixel preflight remains pending and the DTF reference is unverified. |
+| `project_import` | Send grant and revision. Consume the approved file once and return the new ID. |
+| `project_edit` | Send grant, revision, design ID and a `changes` object using the editor fields. One saved history step. As in the editor, editing after undo replaces redo steps. |
+| `project_undo`, `project_redo` | Send grant, revision and design ID. Move one step in that design’s saved history. |
+
+Use the returned revision for the next operation. If a call is interrupted or
+returns `stale`, search and inspect again before deciding whether to retry.
+A manual edit or a change elsewhere in the library can invalidate a revision.
+Clean tabs poll for consecutive project changes. Keep unsaved work as a
+portable copy before reloading a conflicting tab.
 
 ## Live editing
 
