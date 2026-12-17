@@ -35,6 +35,23 @@ The DOM harness cannot verify browser layout, download permissions or Podman.
 | Headless processing | `npm run test:batch` after the native build |
 | MCP or containers | [Isolated MCP checks](mcp/README.md#verification) and [hosted acceptance records](docs/acceptance/README.md) |
 
+### Hosted integration on macOS
+
+Run `npm run test:integrated` before signing off a change that spans the
+editor, render service and MCP. Use the Node version above, installed npm
+dependencies, Playwright Chromium, Codex CLI, Claude Code and a running
+rootless `podman-machine-default`. Keep loopback port 8080 free. The first
+image build can require network access. Host Rust is optional for this check.
+
+The command runs `mcp/verify-live.sh`, refreshing the local MCP and batch
+image tags. It builds private editor images and tests browser workflows,
+native export, persistence and recovery. A temporary Codex profile drives
+Live and Project with synthetic files and no model turn. It compares a mixed
+finish with a manual PNG and verifies project access after the tab closes.
+Tests use temporary credentials, containers, storage and exports. The Finder
+installation on port 3847 can stay open. Record the commit and results before
+marking hosted acceptance complete.
+
 ## Review expectations
 
 - Keep production pixel calculations in Rust. Reuse the same implementation for

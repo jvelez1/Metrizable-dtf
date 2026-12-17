@@ -13,9 +13,12 @@
 | 7 | Local Podman acceptance | Accepted on the combined evidence below. [Launcher](issue-4.md), [native service and export](issue-5.md), [persistence and recovery](issue-6.md). |
 | 8 | External supplier proof | Optional after review. Confirm the builder's accepted color workflow, inspect uploaded dimensions with explicit consent and assess a small physical print before marking any settings verified. No upload or purchase authorized. |
 
-[R07 and R08 selection and effects](r07-r08-studio.md) have local rendering and Safari evidence. [All four MCP transport suites passed on Podman](r07-r08-studio.md#podman-mcp-verification). Hosted browser checks and operator review remain open.
-
-[R04 library](r04-library.md) and [R04.5 project automation](r045-project-automation.md) have local verification records. Hosted acceptance remains open.
+The [17 December hosted run](r07-r08-studio.md#hosted-integration-on-mac)
+passed browser export, [R04 recovery](r04-library.md#hosted-recovery-on-mac),
+R07 selection and R08 mixed effects through Codex Live. Studio still needs
+visual review on real designs. [R04.5 Project automation](r045-project-automation.md#hosted-project-workflow)
+passed closed-tab import, editing and revocation. Launcher, cross-project and
+narrow-layout checks remain open.
 
 [R02.5 Live editing](r025-live.md) passed the personal Mac editing and repeat-export workflow. Broader integration checks remain open.
 

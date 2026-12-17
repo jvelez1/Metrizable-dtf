@@ -1,8 +1,8 @@
 # R07 and R08 · Selection and Effects Studio
 
 Local verification on Apple Silicon, 17 December 2026. Branch
-`codex/r07-selection-effects` based on `06a5814`. Operator review and hosted
-acceptance remain open. Follow the [Circuit 08 walkthrough](../guide.md#select-a-region-and-try-an-effect).
+`codex/r07-selection-effects` based on `06a5814`. The [hosted checks](#hosted-integration-on-mac) passed on the merged editor.
+Visual review on real artwork remains open. Follow the [Circuit 08 walkthrough](../guide.md#select-a-region-and-try-an-effect).
 
 ## Scope
 
@@ -183,8 +183,8 @@ each test run. The batch image was `localhost/romy-dtf-batch:0.2.0`
 - Project passed scoped import, native dimensions, conflict and revocation.
 
 Codex called the sample and Claude Code discovered it. The four transport
-tests used the repository's stdio client. Editing the hosted browser tab
-directly from Codex remains a separate check.
+tests used the repository's stdio client. The [hosted run](#hosted-integration-on-mac) subsequently exercised Codex
+against a real browser tab.
 
 ## Same-selection mixes
 
@@ -223,10 +223,48 @@ The following local checks ran on 17 December 2026 after adding mixes.
   at 5,315 × 5,906 px. A one-pixel transparent barrier stayed clear and
   the unselected region was unchanged. This measures software output only.
 
+## Merged baseline
+
+On 17 December 2026, `ddf25a9` passed `npm run verify` (48 Rust tests,
+two service fixtures excluded from the unit count, 57 Node tests and the
+editor harness), `npm run check:native` and `npm run test:batch`. The detail
+and full-press checks in `tests/studio-proof.ts --detail --mix-press`
+confirmed native and WASM parity for the six mixes and the 450 × 500 mm
+fixture.
+
+## Hosted integration on Mac
+
+On 17 December 2026 the operator ran [`npm run test:integrated`](../../CONTRIBUTING.md#hosted-integration-on-macos)
+on Apple Silicon with rootless Podman and Chromium 148.0.7778.96. The
+editor was at `ddf25a9` with the local test changes on
+`codex/r08-integrated-checks`. The app image ID began with `b902af7675e7`.
+The operator reported the following results from the disposable installation.
+
+- All 1,715 native and WASM render commands matched byte for byte. All 15
+  paired SVG and PNG exports produced identical files, including rotated
+  PNG inputs. The offline browser suites reported no external requests
+  or console errors.
+- A 450 × 500 mm design with transparency and 35 LPI cleanup survived save
+  and reopen. Browser export at 300 ppi passed dimensions, density and
+  cancellation followed by retry. This full-size run used the editor.
+- [Workspace recovery](r04-library.md#hosted-recovery-on-mac) passed after
+  replacing the container. Ten forced stops during saves each preserved
+  the complete previous revision.
+- Codex Live selected object 2 in Circuit 08, set the width to 25.4 mm and
+  applied Rose gold with Glitter and Puff 3D. Undo and redo restored the
+  expected layer states. The Live PNG matched the manual download byte for
+  byte at 300 × 210 px and 11,811 pixels per metre on both axes.
+- [Codex Project](r045-project-automation.md#hosted-project-workflow) imported
+  and edited a staged SVG with the tab closed. Reopening and revocation passed.
+  Both Codex tests used temporary profiles and synthetic artwork.
+
+The first run exposed a stale request size in `tests/backend.ts`. Studio
+mixes increased the maximum program size. The test now sizes a full layer
+with the encoder and sends a declared length one byte over the limit.
+The corrected run returned HTTP 413. The server and render limits were unchanged.
+
 ## Open checks
 
-- Repeat Playwright, hosted native export and container replacement with
-  disposable data. Verify a mixed finish from Codex in a hosted Live tab.
 - Review actual artwork on light and dark backgrounds, especially gradients,
   low-opacity edges and fine text. Verify on a supplier proof before making
   claims about printing. These are color simulations without metallic ink.

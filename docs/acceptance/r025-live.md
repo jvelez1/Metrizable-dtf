@@ -31,19 +31,17 @@ and a full 450 × 500 mm Live export remain unverified.
 
 ## Remaining integration checks
 
-The operator ran the installed connector. The development sandbox could not
-access the Podman socket or start Chromium to repeat the complete suite.
+The [17 December hosted run](r07-r08-studio.md#hosted-integration-on-mac)
+covered browser and MCP transport checks, automatic Codex Live edits,
+undo, redo and a mixed PNG compared with a manual download.
 
-1. Run `npm run test:browser` and `sh mcp/verify-live.sh` on the Mac. Check the
-   real adapter build, both editor transports, discovery, revocation and batch.
-2. Use an isolated test profile and disposable data to check the real
+1. Use an isolated test profile and disposable data to check the real
    [Podman mounts and user mapping](https://docs.podman.io/en/latest/markdown/podman-run.1.html).
    Start in Review, attach the adapter, upgrade to Live, then switch back.
    Verify the original project survives and unrelated containers stay untouched.
-3. In Codex, read the sample, edit and undo without a prompt, then redo.
-   Verify thumbnails are unavailable until enabled and reset on design change.
+2. In Codex, verify thumbnails are unavailable until enabled and reset on design change.
    Check pause, client restart and conflicting edits in a second tab.
-4. Save a full-press PNG through Live. Check exact pixels, alpha, density,
+3. Save a full-press PNG through Live. Check exact pixels, alpha, density,
    memory, cancellation and retry. Confirm that the shared Mac folder supports
    hard links, existing files survive and repeated requests return one result.
    Record client versions and any permission prompts. Never expose a launch key.

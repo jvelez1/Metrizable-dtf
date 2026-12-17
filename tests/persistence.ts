@@ -67,7 +67,7 @@ if (!image) {
 // Only removal is needed at the end, so naming that much avoids a circular type.
 const installs: { remove: () => Promise<void> }[] = []
 function install(label: string) {
-  const name = `romy-dtf-test-${process.pid}-${label}`
+  const name = `romy-dtf-test-${randomBytes(8).toString('hex')}-${label}`
   const dir = join(work, label)
   let child: ChildProcess | undefined,
     key = newKey()
@@ -667,7 +667,7 @@ try {
     await begin()
     // A unique project isolates the test from previous steps and the bundled samples.
     await a.button('Workspace').click()
-    await a.button('New project').click()
+    await a.page.locator('.shortcuts').getByRole('button', { name: 'New project', exact: true }).click()
     await a.page.getByLabel('Project name', { exact: true }).fill('Winter collection')
     await a.button('Create').click()
     await a.button('Import into project').waitFor()
