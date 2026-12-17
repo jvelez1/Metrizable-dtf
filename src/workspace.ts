@@ -31,10 +31,14 @@ export type Design = {
 export const maxDesigns = 12
 export const maxBytes = 72 * 1024 * 1024
 
+function sourcesOf(doc: DocumentState) {
+  return [doc.source.bytes, ...Object.values(doc.prints ?? {}).map(print => print.source.bytes)]
+}
+
 export function room(items: Design[], doc: DocumentState) {
   const sources = new Set([
-    doc.source.bytes,
-    ...items.flatMap((item) => (item.doc ? [item.doc.source.bytes] : [])),
+    ...sourcesOf(doc),
+    ...items.flatMap((item) => (item.doc ? sourcesOf(item.doc) : [])),
   ])
   let size = 0
   for (const bytes of sources) size += bytes.byteLength

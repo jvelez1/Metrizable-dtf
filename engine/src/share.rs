@@ -1,4 +1,5 @@
 //! One tab at a time, with manual pairing or an explicitly enabled Live credential. Never load current.mdtf for a read.
+use super::garment_live;
 use super::proposal::{patch, patch_with_studio, screened, Proposal, Settings};
 use super::{error, Reply};
 use std::io::Read;
@@ -72,6 +73,7 @@ struct Snapshot {
     count: u32,
     settings: Settings,
     studio: Option<romy_dtf::live_effects::Studio>,
+    garment: Option<garment_live::Garment>,
 }
 
 const SHAPES: [&str; 9] = [
@@ -112,6 +114,10 @@ const CODES: [&str; 12] = [
     "render",
 ];
 fn parse(text: &str) -> Option<Snapshot> {
+    let (text, garment) = match text.split_once(" | ") {
+        Some((base, data)) => (base, Some(garment_live::parse(data)?)),
+        None => (text, None),
+    };
     let mut parts = text.split(' ');
     let seq = parts.next()?.parse().ok()?;
     let revision = parts.next()?.parse().ok()?;
@@ -169,10 +175,30 @@ fn parse(text: &str) -> Option<Snapshot> {
         count: *count,
         settings,
         studio,
+        garment,
     })
 }
 
 impl Snapshot {
+    fn export_plan(&self, action: &str, fields: &str) -> Option<romy_dtf::Plan> {
+        if action == "garment_export" {
+            if self.save == 2 || self.render == 0 {
+                return None;
+            }
+            return self
+                .garment
+                .as_ref()?
+                .plans
+                .get(fields.parse::<usize>().ok()?)
+                .copied()
+                .flatten();
+        }
+        let [w, h, ppi, lpi, ..] = self.settings;
+        if !self.exportable() {
+            return None;
+        }
+        romy_dtf::plan(w, h, ppi, lpi, screened(&self.settings)).ok()
+    }
     fn exportable(&self) -> bool {
         self.save != 2
             && matches!(self.render, 1 | 2)
@@ -275,6 +301,7 @@ struct Link {
     updated: Instant,
     snapshot: Option<Snapshot>,
     preview: Option<(Instant, String)>,
+    mockup: Option<(Instant, String)>,
     proposal: Option<Proposal>,
 }
 #[derive(Default)]
@@ -320,6 +347,7 @@ impl Bridge {
             updated: now,
             expires: now + SESSION,
             preview: None,
+            mockup: None,
             proposal: None,
         });
         ok("active".into())
@@ -349,7 +377,7 @@ impl Bridge {
             return error(422);
         };
         let Some(p) = link.proposal.as_mut().filter(|p| {
-            p.action == "export"
+            matches!(p.action.as_str(), "export" | "garment_export")
                 && p.id.as_bytes() == id
                 && p.status == "rendering"
                 && p.fresh(now)
@@ -357,11 +385,10 @@ impl Bridge {
         }) else {
             return invalid("stale");
         };
-        if s.revision != revision || !s.exportable() {
+        if s.revision != revision || s.export_plan(&p.action, &p.fields).is_none() {
             return invalid("conflict");
         }
-        let [w, h, ppi, lpi, ..] = s.settings;
-        let Ok(plan) = romy_dtf::plan(w, h, ppi, lpi, screened(&s.settings)) else {
+        let Some(plan) = s.export_plan(&p.action, &p.fields) else {
             return error(422);
         };
         // The authenticated editor sends the fixed RGBA8 + sRGB + pHYs layout in src/png.ts.
@@ -427,6 +454,7 @@ impl Bridge {
                 updated: now,
                 snapshot: None,
                 preview: None,
+                mockup: None,
                 proposal: None,
             });
             return ok("waiting".into());
@@ -471,14 +499,14 @@ impl Bridge {
                     return error(403);
                 };
                 let Some(p) = link.proposal.as_mut().filter(|p| {
-                    p.action == "export"
+                    matches!(p.action.as_str(), "export" | "garment_export")
                         && p.id == input
                         && p.fresh(now)
                         && p.base == format!("{} {} {}", link.id, s.seq, revision)
                 }) else {
                     return invalid("stale");
                 };
-                if s.revision != revision || !s.exportable() {
+                if s.revision != revision || s.export_plan(&p.action, &p.fields).is_none() {
                     return invalid("conflict");
                 }
                 p.status = match (op, p.status) {
@@ -501,7 +529,11 @@ impl Bridge {
                 p.status = "declined";
                 return ok("declined".into());
             }
-            if op == "image" {
+            if op == "garment_hide" && link.live {
+                link.mockup = None;
+                return ok("hidden".into());
+            }
+            if op == "image" || (link.live && op == "garment_image") {
                 let Some(current) = &link.snapshot else {
                     return error(403);
                 };
@@ -518,7 +550,11 @@ impl Bridge {
                 if !bounded_png(png) {
                     return error(422);
                 }
-                link.preview = Some((now, png.into()));
+                if op == "garment_image" {
+                    link.mockup = Some((now, png.into()))
+                } else {
+                    link.preview = Some((now, png.into()))
+                }
                 return ok("shared".into());
             }
             if op == "hide" {
@@ -541,7 +577,7 @@ impl Bridge {
             let Some(snapshot) = parse(data) else {
                 return error(422);
             };
-            if !link.live && snapshot.studio.is_some() {
+            if !link.live && (snapshot.studio.is_some() || snapshot.garment.is_some()) {
                 return error(422);
             }
             if snapshot.revision != revision {
@@ -550,7 +586,9 @@ impl Bridge {
             if let Some(old) = &link.snapshot {
                 if snapshot.seq < old.seq
                     || (snapshot.seq == old.seq
-                        && (snapshot.settings != old.settings || snapshot.studio != old.studio))
+                        && (snapshot.settings != old.settings
+                            || snapshot.studio != old.studio
+                            || snapshot.garment != old.garment))
                 {
                     return invalid("stale");
                 }
@@ -558,7 +596,8 @@ impl Bridge {
                 link.expires = now + SESSION;
             }
             if link.snapshot.as_ref() != Some(&snapshot) {
-                link.preview = None
+                link.preview = None;
+                link.mockup = None;
             }
             let base = format!("{} {} {}", link.id, snapshot.seq, snapshot.revision);
             link.snapshot = Some(snapshot);
@@ -623,15 +662,32 @@ impl Bridge {
             }
             return ok(p.receipt());
         }
+        let garment_op = op.starts_with("garment_");
+        if garment_op && (!link.live || snapshot.garment.is_none()) {
+            return invalid("live_required");
+        }
+        if op == "garment_preview" {
+            return match &link.mockup {
+                Some((time, png)) if now.duration_since(*time) < Duration::from_secs(60) => {
+                    ok(png.clone())
+                }
+                _ => invalid("share_preview_in_editor"),
+            };
+        }
+        if garment_op && !garment_live::valid(op, extra) {
+            return invalid("invalid_patch");
+        }
         if op == "edit" && !link.live {
             return invalid("live_required");
         }
-        if matches!(op, "propose" | "edit" | "undo" | "redo" | "export") {
-            if op == "export" && !snapshot.exportable() {
+        if garment_op || matches!(op, "propose" | "edit" | "undo" | "redo" | "export") {
+            if matches!(op, "export" | "garment_export")
+                && snapshot.export_plan(op, extra).is_none()
+            {
                 return invalid("check_export_in_editor");
             }
             let action = if op == "propose" { "edit" } else { op };
-            if action != "edit" && !extra.is_empty() {
+            if !garment_op && action != "edit" && !extra.is_empty() {
                 return error(422);
             }
             if (op == "undo" && snapshot.cursor == 0)
@@ -644,8 +700,9 @@ impl Bridge {
             }
             if let Some(p) = &link.proposal {
                 if p.base == current
-                    && p.action == "export"
-                    && op == "export"
+                    && matches!(op, "export" | "garment_export")
+                    && p.action == op
+                    && p.fields == extra
                     && p.status == "generated"
                 {
                     return ok(p.receipt());
@@ -711,6 +768,10 @@ impl Bridge {
         if op == "state" {
             response.pop();
             if link.live {
+                if let Some(g) = &snapshot.garment {
+                    response.push_str(r#","garment":"#);
+                    response.push_str(&g.json);
+                }
                 if let Some(studio) = &snapshot.studio {
                     response.push_str(r#","studio":"#);
                     response.push_str(&studio.json());
@@ -949,10 +1010,7 @@ mod tests {
         assert_eq!(b.commit(&a, &data, &mut rev, &dir, now).0, 200);
         assert_eq!(b.commit(&a, &data, &mut rev, &dir, now).0, 200);
         assert_eq!(rev, 43);
-        assert_eq!(
-            crate::catalog::current(&dir).unwrap(),
-            &data[32..]
-        );
+        assert_eq!(crate::catalog::current(&dir).unwrap(), &data[32..]);
         assert!(
             String::from_utf8(b.handle(false, &c, "status", id.as_bytes(), 43, now).2)
                 .unwrap()
@@ -1044,10 +1102,18 @@ mod tests {
 // A commit is only accepted from the editor, inside the same lock as /api/current.
 // The editor validates the full v1 round trip. Check the framing and immutable source here.
 pub(super) fn artwork(bytes: &[u8]) -> Option<&[u8]> {
+    project_parts(bytes).map(|(_, source, _)| source)
+}
+
+// The high bit signals a garment attachment section after the original.
+// Its final big-endian word gives the original length. Store the section
+// alongside the checksum so the immutable source and SQLite key stay stable.
+pub(super) fn project_parts(bytes: &[u8]) -> Option<(&[u8], &[u8], &[u8])> {
     if !bytes.starts_with(b"MDTF1\n") || bytes.len() > super::MAX_PROJECT {
         return None;
     }
-    let n = u32::from_be_bytes(bytes.get(6..10)?.try_into().ok()?) as usize;
+    let word = u32::from_be_bytes(bytes.get(6..10)?.try_into().ok()?);
+    let n = (word & 0x7fff_ffff) as usize;
     if !(2..=1024 * 1024).contains(&n) || bytes.len() <= 10 + n + 32 {
         return None;
     }
@@ -1055,7 +1121,17 @@ pub(super) fn artwork(bytes: &[u8]) -> Option<&[u8]> {
     if !json.starts_with('{') || !json.ends_with('}') {
         return None;
     }
-    Some(&bytes[10 + n..bytes.len() - 32])
+    let end = bytes.len() - 32;
+    let split = if word >> 31 == 0 {
+        end
+    } else {
+        let size = u32::from_be_bytes(bytes[end - 4..end].try_into().ok()?) as usize;
+        if size == 0 || size >= end.checked_sub(14 + n)? {
+            return None;
+        }
+        10 + n + size
+    };
+    Some((&bytes[..10 + n], &bytes[10 + n..split], &bytes[split..]))
 }
 impl Bridge {
     pub fn commit(
@@ -1077,7 +1153,17 @@ impl Bridge {
             return error(422);
         };
         let Some(p) = link.proposal.as_mut().filter(|p| {
-            p.id.as_bytes() == id && matches!(p.action.as_str(), "edit" | "undo" | "redo")
+            p.id.as_bytes() == id
+                && matches!(
+                    p.action.as_str(),
+                    "edit"
+                        | "undo"
+                        | "redo"
+                        | "garment_configure"
+                        | "garment_add_placement"
+                        | "garment_update_placement"
+                        | "garment_remove_placement"
+                )
         }) else {
             return invalid("stale");
         };
@@ -1115,6 +1201,7 @@ impl Bridge {
         if result.0 == 200 {
             p.status = "applied";
             link.preview = None;
+            link.mockup = None;
         }
         result
     }

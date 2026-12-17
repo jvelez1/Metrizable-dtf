@@ -35,7 +35,7 @@ if [ -f "$config" ]; then
 fi
 echo 'Live allows automatic measurements, reversible edits and new PNGs in ~/RomyDTF-Exports.'
 echo 'It connects all sessions using this local launcher. Your AI provider may receive settings.'
-echo 'Thumbnail access stays off until you enable it for a design. Save your work and close old tabs.'
+echo 'Artwork and garment previews each require separate opt-in in the editor. Save your work and close old tabs.'
 echo 'Press Return to enable Live and configure romy_dtf in Codex, or Ctrl+C to cancel.'
 read -r answer
 [ -z "$answer" ] || exit 1
@@ -69,7 +69,8 @@ codex mcp add romy_dtf -- "$PWD/mcp/live.sh"
 # Limit approval to known Live tools. Never grant future destructive tools.
 if ! grep -Fq '[mcp_servers.romy_dtf.tools.' "$config" &&
    ! grep -Fq '[mcp_servers.romy_dtf.tools]' "$config"; then
-  for tool in document_state geometry_measure preflight_run request_status session_pair commands_edit commands_propose commands_apply history_undo history_redo export_create preview_render; do
+  for tool in document_state geometry_measure preflight_run request_status session_pair commands_edit commands_propose commands_apply history_undo history_redo export_create preview_render \
+    garment_configure garment_add_placement garment_update_placement garment_remove_placement garment_preview garment_export; do
     printf '\n[mcp_servers.romy_dtf.tools.%s]\napproval_mode = "approve"\n' "$tool" >> "$config"
   done
 fi

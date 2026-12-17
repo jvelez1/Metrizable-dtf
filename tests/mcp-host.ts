@@ -440,3 +440,115 @@ export async function exerciseLive({ w, host, button, click, files, until }: Har
     'PASS Live auto-connect, instant edit, saved AI history, undo/redo, identical PNG, duplicate suppression, pause, reconnect and stale refusal',
   )
 }
+
+export async function exerciseGarment({ w, host, button, click, files, until }: Harness, png: string) {
+  const { op, dir } = host
+  type State = ShareState & { garment: { model: string; size: string; zone: string; placements: { zone: string; width: number }[] } }
+  const get = () => op<State>('state')
+  const target = (s: State) => [s.documentId, s.sequence, s.revision].join(' ')
+  async function apply(s: State, action: string, fields = '') {
+    const id = (await op<ShareProposal>(action, target(s) + (fields ? '\n' + fields : ''))).proposalId
+    for (let n = 0; n < 80; n++) {
+      const result = await op<ShareStatus>('status', id)
+      if (result.status === 'applied') {
+        const next = await get().catch(() => undefined)
+        if (next && next.revision !== s.revision && next.render !== 'pending' && next.save === 'saved') return next
+      }
+      await wait(100)
+    }
+    throw Error(action + ' failed to settle')
+  }
+  await until(() => !!button('MCP · Live'))
+  const first = await get()
+  const front = await apply(first, 'garment_configure', '2 4 1052688 - - -')
+  assert.equal(front.garment.model, 'hood-1')
+  assert.equal(front.garment.size, 'XL')
+  await until(() => button('Apply placement')?.disabled === false)
+  assert(w.document.querySelector('dialog[open][data-garment]'))
+  const next = await apply(front, 'garment_add_placement', '2 53000 0 70 0')
+  await until(() => button('Download print PNG')?.disabled === false)
+  assert.deepEqual(next.garment.placements.map(p => [p.zone,p.width]), [['front',280],['left',53]])
+  assert(!JSON.stringify(next).includes('Summit'))
+  await assert.rejects(op('garment_remove_placement',target(front)+'\n0'),/stale/)
+  await assert.rejects(op('garment_preview', target(next)), /share_preview_in_editor/)
+  const consent = w.document.querySelector<HTMLInputElement>('dialog[data-garment] input[type=checkbox]')
+  assert(consent && !consent.disabled)
+  consent.click()
+  for(let i=0;i<30;i++){
+    const image=await host.request('/api/share/garment_preview',{method:'POST',body:target(next)},true)
+    if(image.ok){ assert.equal(await image.text(),png); break }
+    assert(i<29,'mockup not shared')
+    await wait(100)
+  }
+  consent.click()
+  await wait(350)
+  await assert.rejects(op('garment_preview', target(next)), /share_preview_in_editor/)
+  const proposal = await op<ShareProposal>('garment_export',target(next)+'\n2')
+  const name = 'RomyDTF-' + proposal.proposalId + '.png'
+  await until(() => readdirSync(dir).includes(name))
+  const bytes = readFileSync(join(dir,name))
+  assert.equal(PNG.sync.read(bytes).width,626)
+  click('Download print PNG')
+  await until(()=>files.size===1)
+  assert.deepEqual(bytes,Buffer.from(await [...files.values()][0].arrayBuffer()))
+  await until(()=>button('Apply placement')?.disabled===false)
+  const tooLarge=await op<ShareProposal>('garment_update_placement',target(next)+'\n2 2000000 - - -')
+  for(let i=0;i<30;i++){
+    if((await op<ShareStatus>('status',tooLarge.proposalId)).status==='declined')break
+    assert(i<29,'oversized placement was not declined')
+    await wait(100)
+  }
+  assert.equal((await get()).revision,next.revision)
+  const updated=await apply(next,'garment_update_placement','2 60000 - - -')
+  const removed=await apply(updated,'garment_remove_placement','0')
+  assert.equal(removed.garment.placements.length,1)
+  assert.equal(removed.garment.placements[0].width,60)
+  const restored=await apply(removed,'undo')
+  assert.equal(restored.garment.placements.length,2)
+  await until(()=>button('Apply placement')?.disabled===false)
+  click('Burgundy')
+  await wait(550)
+  await assert.rejects(op('garment_remove_placement',target(restored)+'\n0'),/draft_pending/)
+  console.log('PASS Live garment, two areas, consent and revocation, per-area PNG parity, undo and unsaved edits')
+  // Exercise an actual cross-connector update. The active design is the saved
+  // Summit sample. Project makes an independent variant and assigns it to a sleeve.
+  const { execute } = await import('../mcp/project.mjs')
+  Object.assign(globalThis, {DOMParser:w.DOMParser,XMLSerializer:w.XMLSerializer})
+  const grant = await host.request('/api/project/grant', {
+    method:'POST', headers:{Authorization:'Bearer fixture'}, body:'variants\nCoast Club\n',
+  })
+  assert.equal(grant.status,200)
+  type ProjectReply = { grantId:string; revision:string; designId:number; items:{designId:number}[] }
+  const run = (action:string, args:unknown): Promise<ProjectReply> => execute(action,args,(op,body)=>host.request('/api/project/'+op,{
+    method:'POST',headers:{Authorization:'Project '+'c'.repeat(64)},body,
+  },true),'target/release/romy-dtf')
+  const {grantId,revision,items} = await run('search',{query:''})
+  assert.equal(items.length,1)
+  const designId=items[0].designId
+  const variant = await run('variant',{grantId,revision,designId,name:'Alternative'})
+  const edited = await run('edit',{grantId,revision:variant.revision,designId:variant.designId,changes:{wear:25}})
+  const placed = await run('garment_update_placement',{
+    grantId,revision:edited.revision,designId,changes:{zone:'left',width:41,sourceDesignId:variant.designId},
+  })
+  const field=()=>w.document.querySelector<HTMLInputElement>('dialog[data-garment] [aria-label="Print width"]')?.value
+  await wait(1600)
+  assert.equal(field(),'60','Project overwrote a local garment draft')
+  const cancel = [...w.document.querySelectorAll('dialog[data-garment] button')].find(b=>b.textContent?.trim()==='Cancel')
+  assert(cancel instanceof w.HTMLButtonElement)
+  cancel.click()
+  await until(()=>field()==='41' && button('Download print PNG')?.disabled===false)
+  await until(()=>!!button('MCP · Live'))
+  const external=await get()
+  assert.equal(external.revision,placed.revision)
+  assert(!JSON.stringify(external).includes('Alternative'))
+  const sleeve=await op<ShareProposal>('garment_export',target(external)+'\n2')
+  const file='RomyDTF-'+sleeve.proposalId+'.png'
+  await until(()=>readdirSync(dir).includes(file))
+  const output=readFileSync(join(dir,file))
+  assert.equal(PNG.sync.read(output).width,484)
+  files.clear()
+  click('Download print PNG')
+  await until(()=>files.size===1)
+  assert.deepEqual(output,Buffer.from(await [...files.values()][0].arrayBuffer()))
+  console.log('PASS Project variant reaches Live after cancelling a draft and exports the copied sleeve byte for byte')
+}

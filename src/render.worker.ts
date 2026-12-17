@@ -2,7 +2,8 @@ import { svgPixels, withObjects } from './svgPixels'
 import { initWasm } from '@resvg/resvg-wasm'
 import resvg from '@resvg/resvg-wasm/index_bg.wasm?url&inline'
 import core from './engine.wasm?url&inline'
-import { draftScale, header, headerBytes, patternBytes, rust } from './model'
+import { compose, placements, type Layer, type Swatch, type ClothEngine, type Garment } from './garment'
+import { draftScale, heightMM, header, headerBytes, patternBytes, rust } from './model'
 import type { Request, Outputs, Engine } from './model'
 import { studioBytes } from './studio'
 import { png } from './png'
@@ -11,7 +12,7 @@ function binary(uri: string) {
   return Uint8Array.from(atob(uri.slice(uri.indexOf(',') + 1)), (c) => c.charCodeAt(0))
 }
 const engine = WebAssembly.instantiate(binary(core)).then(
-  ({ instance }) => instance.exports as unknown as Engine,
+  ({ instance }) => instance.exports as unknown as Engine & ClothEngine,
 )
 let ready: Promise<void> | undefined
 type Task = Request & { normalized?: string; endpoint?: string }
@@ -38,7 +39,41 @@ async function pixels(task: Task, w: number, h: number) {
     bitmap.close()
   }
 }
-async function process(task: Task) {
+// One worker per open Garment Studio. Changing the shirt or moving a print
+// reuses the already screened artwork. A width change needs new physical dots.
+type Placement = { id: number; garment: Garment; width: number; cloth?: Uint8ClampedArray; design?: Task; copies?: Record<string,Task> }
+let fabric: Uint8ClampedArray | undefined
+let design: Task | undefined
+let copies:Record<string,Task>={}
+const cached = new Map<string, Swatch>()
+async function mockup(task: Placement) {
+  if (task.design && task.cloth) {
+    design = task.design
+    fabric = task.cloth
+    copies = task.copies ?? {}
+    cached.clear()
+  }
+  if (!design || !fabric) throw Error('render')
+  const visible = placements(task.garment, task.width)
+  const jobs = visible.map(p => {
+    const key = task.garment.artwork?.[p.zone]
+    return {p, input:key ? copies[key] : design, cacheKey:(key??'main')+'/'+p.width}
+  })
+  for(const key of cached.keys()) if(!jobs.some(j=>j.cacheKey===key)) cached.delete(key)
+  const layers: Layer[] = []
+  for (const {p,input,cacheKey} of jobs) {
+    if(!input) throw Error('project')
+    const settings = { ...input.settings, width: p.width }
+    const art = cached.get(cacheKey) ?? await process({ ...input, settings, mode: 'draft' }, true)
+    if (!art) throw Error('render')
+    cached.set(cacheKey,art)
+    layers.push({...p,art,height:heightMM(settings,input.source)})
+  }
+  const frame = compose(await engine, fabric, task.garment, layers, task.id)
+  self.postMessage(frame, { transfer: [frame.pixels.buffer] })
+}
+
+async function process(task: Task, forGarment = false) {
   const { source, settings, id, mode } = task
   const head = header(settings, source)
   const instance = await engine
@@ -72,7 +107,7 @@ async function process(task: Task) {
     mask[30] |= 256
     rust(instance, mask, overlay, pattern)
   }
-  const before = mode !== 'export' ? rendered.slice() : undefined
+  const before = !forGarment && mode !== 'export' ? rendered.slice() : undefined
   if (task.endpoint && mode === 'export') {
     const body = new Blob([head, ...(pattern ? [pattern] : []), rendered])
     // The service runs one full-size render at a time and answers 503 while another finishes,
@@ -94,6 +129,9 @@ async function process(task: Task) {
     head.set(new Uint32Array(data, 0, headerBytes / 4))
     rendered.set(new Uint8Array(data, start))
   } else rust(instance, head, rendered, pattern)
+  if (forGarment) {
+    return { pixels: rendered, w, h }
+  }
   const info: Outputs = {
     id,
     w,
@@ -117,8 +155,10 @@ async function process(task: Task) {
     self.postMessage(info, { transfer: [before!.buffer, rendered.buffer, ...(overlay ? [overlay.buffer] : [])] })
   }
 }
-self.onmessage = (event: MessageEvent<Task>) => {
-  process(event.data).catch((err) =>
+self.onmessage = (event: MessageEvent<Task | Placement>) => {
+  const task = event.data
+  const work = 'garment' in task ? mockup(task) : process(task)
+  work.catch((err) =>
     self.postMessage({ id: event.data.id, error: err?.message ?? 'render' }),
   )
 }

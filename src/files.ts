@@ -1,6 +1,6 @@
 import { objectIds } from './studio'
 import { objectNames } from './svgObjects'
-import { base, check, importWidth, MAX_INPUT, patternBytes, usedPatterns } from './model'
+import { base, check, importWidth, MAX_INPUT, patternBytes, usedPatterns, printKeys } from './model'
 import type { Source, DocumentState, Settings } from './model'
 import { flat, inspectAttribute, inspectStylesheet, unsafe } from './css'
 const encoder = new TextEncoder()
@@ -185,7 +185,34 @@ export function inspect(name: string, bytes: Uint8Array<ArrayBuffer>): Source {
   return { name, bytes, type: png ? 'png' : 'svg', ...data }
 }
 
+const maxProject = 36 * 1024 * 1024
+const maxPrints = 32
+function digestKey(bytes:Uint8Array) {
+  return Array.from(bytes.subarray(-32),v=>v.toString(16).padStart(2,'0')).join('')
+}
+// Copy the current artwork and settings only. Never embed a nested garment,
+// its project history, or any of its other designs.
+export async function copyPrint(input:DocumentState, label?:string) {
+  const {garment,...settings}=input.snapshots[input.cursor]
+  const source=label?{...input.source,name:label.slice(0,200)+'.'+input.source.type}:input.source
+  const print:DocumentState={source,snapshots:[check(settings)],cursor:0}
+  if(settings.pattern) print.patterns=usedPatterns({...print,patterns:input.patterns})
+  const bytes=new Uint8Array(await (await pack(print)).arrayBuffer())
+  return {key:digestKey(bytes),print}
+}
 export async function pack(doc: DocumentState) {
+  const keys=printKeys(doc.snapshots)
+  if(keys.size>maxPrints) throw Error('size')
+  const prints:Blob[]=[]
+  let total=doc.source.bytes.length
+  for (const key of keys) {
+    const print=doc.prints?.[key]
+    if(!print || print.snapshots.length!==1 || print.snapshots[0].garment || print.prints) throw Error('project')
+    const packet=await pack(print)
+    total+=packet.size
+    if(total>maxProject)throw Error('size')
+    prints.push(packet)
+  }
   const metadata = encoder.encode(
     JSON.stringify({
       name: doc.source.name,
@@ -196,13 +223,17 @@ export async function pack(doc: DocumentState) {
       confirmed: typeof doc.confirmed === 'number' ? doc.cursor >= doc.confirmed : doc.confirmed,
       confirmationStep: typeof doc.confirmed === 'number' ? doc.confirmed : undefined,
       patterns: usedPatterns(doc),
+      printSizes:prints.length?prints.map(p=>p.size):undefined,
     }),
   )
   if (metadata.length > 1024 * 1024) throw Error('project')
   const header = new Uint8Array(10)
   header.set(signature)
-  new DataView(header.buffer).setUint32(6, metadata.length)
-  const body = new Blob([header, metadata, doc.source.bytes])
+  new DataView(header.buffer).setUint32(6, metadata.length + (prints.length ? 0x80000000 : 0))
+  const trailer=new Uint8Array(prints.length?4:0)
+  if(prints.length) new DataView(trailer.buffer).setUint32(0, doc.source.bytes.length)
+  const body = new Blob([header, metadata, doc.source.bytes,...prints,trailer])
+  if(body.size+32>maxProject) throw Error('size')
   const digest = await crypto.subtle.digest('SHA-256', await body.arrayBuffer())
   return new Blob([body, digest], { type: 'application/octet-stream' })
 }
@@ -210,16 +241,23 @@ export async function pack(doc: DocumentState) {
 export const isProject = (bytes: Uint8Array) => signature.every((v, i) => v === bytes[i])
 
 export async function load(name: string, bytes: Uint8Array<ArrayBuffer>): Promise<DocumentState> {
+  return decodeDocument(name,bytes,false)
+}
+async function decodeDocument(name:string,bytes:Uint8Array<ArrayBuffer>,nested:boolean):Promise<DocumentState>{
   if (!isProject(bytes)) {
     // Damage to the first bytes must not be reported as an artwork problem.
-    if (/\.mdtf$/i.test(name)) throw Error('project')
+    if (nested || /\.mdtf$/i.test(name)) throw Error('project')
     const source = inspect(name, bytes)
     return { source, snapshots: [{ ...base, width: importWidth(source) }], cursor: 0 }
   }
   if (bytes.length < 50 || bytes.length > 36 * 1024 * 1024) throw Error('project')
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes.slice(0, -32)))
   if (!digest.every((x, i) => bytes[bytes.length - 32 + i] === x)) throw Error('damaged')
-  const n = new DataView(bytes.buffer, bytes.byteOffset).getUint32(6)
+  const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength)
+  const word = view.getUint32(6)
+  const attached = !!(word >>> 31)
+  if(nested && attached) throw Error('project')
+  const n=word & 0x7fffffff
   if (n > 1024 * 1024 || n + 42 >= bytes.length) throw Error('project')
   let meta: {
     name: string
@@ -229,6 +267,7 @@ export async function load(name: string, bytes: Uint8Array<ArrayBuffer>): Promis
     confirmed?: number | boolean
     confirmationStep?: number
     patterns?: Record<string, string>
+    printSizes?: number[]
   }
   let patterns: DocumentState['patterns']
   try {
@@ -262,7 +301,30 @@ export async function load(name: string, bytes: Uint8Array<ArrayBuffer>): Promis
       (!Number.isInteger(confirmed) || confirmed < 0 || confirmed >= snapshots.length))
   )
     throw Error('project')
-  const source=inspect(meta.name, bytes.slice(10+n,-32))
+  const keys=printKeys(snapshots)
+  if(nested && (snapshots.length!==1 || snapshots[0].garment)) throw Error('project')
+  if(attached !== !!keys.size || attached !== (meta.printSizes!==undefined) || keys.size>maxPrints) throw Error('project')
+  const end=bytes.length-32
+  const primaryEnd=attached?10+n+view.getUint32(end-4):end
+  if(attached && primaryEnd>=end-4) throw Error('project')
+  const source=inspect(meta.name, bytes.slice(10+n,primaryEnd))
+  let prints:DocumentState['prints']
+  if(attached) {
+    if(!Array.isArray(meta.printSizes) || meta.printSizes.length!==keys.size)throw Error('project')
+    prints={}
+    let cursor=primaryEnd
+    for(const size of meta.printSizes) {
+      if(!Number.isInteger(size) || size<50 || cursor+size>end-4) throw Error('project')
+      const data=bytes.slice(cursor,cursor+size)
+      const id=digestKey(data)
+      if(!keys.delete(id))throw Error('project')
+      const print=await decodeDocument('print.mdtf',data,true)
+      if(digestKey(new Uint8Array(await (await pack(print)).arrayBuffer()))!==id) throw Error('project')
+      prints[id]=print
+      cursor+=size
+    }
+    if(cursor!==end-4) throw Error('project')
+  }
   const ids=snapshots.flatMap(s=>objectIds(s.studio))
   if(ids.length){
     if(source.type!=='svg')throw Error('project')
@@ -276,6 +338,7 @@ export async function load(name: string, bytes: Uint8Array<ArrayBuffer>): Promis
     ...(meta.aiSteps?.length && { aiSteps: meta.aiSteps }),
     ...(confirmed !== undefined && { confirmed }),
     ...(patterns && { patterns }),
+    ...(prints && { prints }),
   }
 }
 

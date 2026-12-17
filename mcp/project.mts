@@ -4,6 +4,8 @@ import { spawnSync } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
 import { JSDOM } from 'jsdom'
 import { applyEffect, effectFields, objectCount } from '../src/effectEdit'
+import { editGarment, garmentActions, areaDocument } from '../src/garmentCommands'
+import { areas } from '../src/garment'
 import { load, pack } from '../src/files'
 import { advance, base, check, full, header, heightMM, unconfirmed, type DocumentState } from '../src/model'
 
@@ -87,10 +89,11 @@ export async function execute(op: string, args: unknown, request: Request, engin
     if (!object(result) || !Array.isArray(result.items)) throw Error('unavailable')
     return { ...result, items: result.items.slice(0, 50), truncated: result.items.length > 50 }
   }
-  if (!['inspect', 'edit', 'undo', 'redo', 'import', 'variant'].includes(op)) throw Error('invalid_arguments')
+  const garmentEdit=garmentActions.some(a=>a===op)
+  if (!garmentEdit && !['inspect', 'edit', 'undo', 'redo', 'import', 'variant'].includes(op)) throw Error('invalid_arguments')
   const fields = ['grantId', 'revision']
   if (op !== 'import') fields.push('designId')
-  if (op === 'edit') fields.push('changes')
+  if (op === 'edit'||garmentEdit) fields.push('changes')
   if (op === 'variant') fields.push('name')
   keys(args, fields)
   const { grantId, revision, designId } = args
@@ -114,6 +117,23 @@ export async function execute(op: string, args: unknown, request: Request, engin
   }
   const bytes = await (await send('read/' + target)).arrayBuffer()
   let doc = await load('saved.mdtf', new Uint8Array(bytes))
+  if (garmentEdit) {
+    try {
+      doc=await editGarment(doc,op,args.changes,async id=>{
+        if(id===designId) throw Error('invalid_patch')
+        const bytes=await (await send('read/'+version+'/'+id)).arrayBuffer()
+        return load('artwork.mdtf',new Uint8Array(bytes))
+      })
+      const g=doc.snapshots[doc.cursor].garment
+      if(g)for(const z of areas(g)){
+        const {source, settings}=areaDocument(doc,z)
+        if(inspect({...source,cursor:0,snapshots:[settings]},engine).blocked)throw Error('invalid_patch')
+      }
+    } catch(e) {
+      if(e instanceof Error && ['no_change','not_found','not_authorized','stale','busy','unavailable'].includes(e.message))throw e
+      throw Error('invalid_patch')
+    }
+  }
   if (op === 'edit') {
     try {
       doc = modify(doc, args.changes)

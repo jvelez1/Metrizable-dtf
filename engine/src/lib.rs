@@ -2,6 +2,7 @@
 //! The header is 32 little-endian u32s followed by optional pattern and selection data, then straight sRGB RGBA8.
 #[cfg(not(target_arch = "wasm32"))]
 pub mod live_effects;
+pub mod garment;
 mod materials;
 mod studio;
 mod surface;
@@ -587,6 +588,10 @@ mod bridge {
             }
             0
         })
+    }
+    #[no_mangle]
+    pub extern "C" fn garment() -> u32 {
+        BUFFER.with(|b| garment::render(&mut b.borrow_mut()).err().unwrap_or(0))
     }
     #[no_mangle]
     pub extern "C" fn process() -> u32 {

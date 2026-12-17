@@ -1246,7 +1246,8 @@ dialog strong {
   border: 1px solid #3a4047;
   background: #23282c;
 }
-@media (max-width: 1240px) {
+.shirt-button svg { color:var(--accent); }
+@media (max-width: 1370px) {
   .workspace-button span { display: none; }
   .workspace-button { width: 32px; padding: 0; }
 }

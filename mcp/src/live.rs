@@ -54,6 +54,12 @@ const TOOLS: Catalog = &[
 
 // Keep proposals explicit. Only the trusted connector exposes automatic editing.
 const LIVE: Catalog = &[
+    ("garment_configure","garment_configure","Create a garment starting on front or change model, size, fabric color or flat measurements in mm. Read document_state.garment. Poll request_status after edits."),
+    ("garment_add_placement","garment_add_placement","Add a new area to the current garment, reusing the editor artwork or fromZone. One undo step. Use Project for other saved designs."),
+    ("garment_update_placement","garment_update_placement","Select an included area or update width and positioning in mm. Switch artwork with fromZone. Poll request_status."),
+    ("garment_remove_placement","garment_remove_placement","Remove one print from the garment, reversibly. Removing the last detaches the garment. Never deletes artwork."),
+    ("garment_preview","garment_preview","Read the combined mockup for the current side after the user enables garment sharing. Never treat as a production file."),
+    ("garment_export","garment_export","Export one zone as a transparent production PNG without fabric to the approved folder. Poll request_status until generated. Supply changes.zone."),
     ("session_pair", "connect", "Check automatic connection. No code in Live mode. Start with document_state."),
     ("document_state", "state", "Read the Live tab and studio layers. SVG objects use one-based editor indices. No object names or source pixels. Refresh after edits and wait for save and render to settle."),
     ("geometry_measure", "measure", "Measure the current document including transparent margins."),
@@ -139,7 +145,7 @@ fn changes_schema() -> Value {
     }
     json!({"type":"object","properties":fields,"additionalProperties":false,"minProperties":1})
 }
-fn rgb(value: &Value) -> Option<u64> {
+pub(crate) fn rgb(value: &Value) -> Option<u64> {
     let s = value.as_str()?.strip_prefix('#')?;
     if s.len() != 6 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
@@ -352,6 +358,9 @@ fn schema(op: &str) -> Value {
     ) {
         fields = json!({"documentId":{"type":"string","pattern":"^[a-f0-9]{32}$"},"sequence":{"type":"string","pattern":"^[0-9]{1,20}$"},"revision":{"type":"string","pattern":"^[0-9]{1,20}$"}});
     }
+    if op.starts_with("garment_") && op!="garment_preview" {
+        fields["changes"]=crate::garment::changes(op,false);
+    }
     if matches!(op, "propose" | "edit") {
         fields["changes"] = changes_schema();
         if op == "edit" {
@@ -369,7 +378,7 @@ fn tool((name, op, desc): &(&'static str, &'static str, &'static str)) -> Tool {
         ToolAnnotations::new()
             .read_only(matches!(
                 *op,
-                "state" | "measure" | "preflight" | "status" | "inspect" | "progress" | "project_search" | "project_inspect"
+                "state" | "measure" | "preflight" | "status" | "inspect" | "progress" | "project_search" | "project_inspect" | "garment_preview"
             ))
             .destructive(false)
             .open_world(false),
@@ -404,6 +413,10 @@ fn payload(op: &str, args: &Args) -> Option<String> {
         v.parse::<u64>().ok()
     };
     let base = format!("{id} {} {}", number("sequence")?, number("revision")?);
+    if op.starts_with("garment_") && op!="garment_preview" {
+        let row=crate::garment::encode(op,args.get("changes")?)?;
+        return Some(format!("{base}\n{row}"));
+    }
     if matches!(op, "propose" | "edit") {
         let edits = args.get("changes")?;
         let encoded = if op == "edit" { live_changes(edits)? } else { changes(edits)? };
@@ -544,7 +557,7 @@ impl ServerHandler for Live {
                 _ => "request_rejected",
             }));
         }
-        if op == "preview" {
+        if matches!(op,"preview"|"garment_preview") {
             let Ok(data) = String::from_utf8(bytes) else {
                 return Ok(failure("invalid_reply"));
             };
@@ -628,7 +641,7 @@ mod tests {
         assert!(editor.get_tool("commands_edit").is_none());
         let live = Live::Trusted("c".repeat(64));
         assert!(live.get_tool("commands_edit").is_some());
-        assert_eq!(live.catalog().len(), 12);
+        assert_eq!(live.catalog().len(), 18);
         assert_eq!(batch.catalog().len(), 4);
         for entry in batch.catalog() {
             assert!(editor.get_tool(entry.0).is_none());

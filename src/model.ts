@@ -1,3 +1,4 @@
+import { garmentSettings, type Garment } from './garment'
 import { objectIds, studioBytes, studioSettings, type Studio } from './studio'
 export const MAX_INPUT = 32 * 1024 * 1024
 export const base = {
@@ -45,7 +46,7 @@ export const added = {
 }
 // With separate tones, reduction is the midtones. Both values are present or neither.
 type Tones = { shadows?: number; highlights?: number }
-export type Settings = typeof base & Partial<typeof added> & Tones & { studio?: Studio }
+export type Settings = typeof base & Partial<typeof added> & Tones & { studio?: Studio; garment?: Garment }
 export const full = (s: Settings) => ({
   ...added,
   shadows: s.reduction,
@@ -70,6 +71,11 @@ export type DocumentState = {
   cursor: number
   confirmed?: number
   patterns?: Record<string, string>
+  // Flat, immutable copies. Only referenced copies travel with the history.
+  prints?: Record<string, DocumentState>
+}
+export function printKeys(snapshots: Settings[]) {
+  return new Set(snapshots.flatMap(s=>Object.values(s.garment?.artwork ?? {})))
 }
 // A pattern is one cell of 64 × 64 grey levels in base64. The project stores each one once, and
 // the undo steps refer to it by a key made from its content.
@@ -191,6 +197,8 @@ export function check(s: Settings): Settings {
   const valid: Record<string, unknown> = {}
   if (given.studio !== undefined) valid.studio = studioSettings(given.studio)
   delete given.studio
+  if (given.garment !== undefined) valid.garment = garmentSettings(given.garment)
+  delete given.garment
   const known = { ...base, ...added, shadows: 0, highlights: 0 }
   for (const [key, normal] of Object.entries(known)) {
     const value = given[key]
@@ -324,6 +332,11 @@ export function advance(doc: DocumentState, settings: Settings, replace = false)
   if (snapshots.length > 100) {
     snapshots.shift()
     if (confirmed) confirmed--
+  }
+  if (rest.prints) {
+    const keys = printKeys(snapshots)
+    rest.prints = Object.fromEntries(Object.entries(rest.prints).filter(([id])=>keys.has(id)))
+    if(!keys.size) delete rest.prints
   }
   return {
     ...rest,

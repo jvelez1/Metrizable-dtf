@@ -8,8 +8,10 @@
   import { translate } from './strings'
   import { checks, messages, exchange, nonce, snapshot, thumbnail, type Shared } from './share'
   const preference = 'romy-live-paused'
+  export let trusted=false
   let live = false
   try { live = liveAvailable && localStorage.getItem(preference) !== '1' } catch {}
+  $: trusted=live
   function chooseLive(on: boolean) {
     try { localStorage.setItem(preference, on ? '0' : '1') } catch {}
     live = on
@@ -18,7 +20,7 @@
   export let revert: (delta: number) => void
   export let canvas: HTMLCanvasElement
   export let commit: (doc: DocumentState, key: string, id: string, revision: string) => Promise<void>
-  export let generate: (signal: AbortSignal) => Promise<{ file: Blob; download: () => void }>
+  export let generate: (signal: AbortSignal, area?:number) => Promise<{ file: Blob; download: () => void }>
   let controller: AbortController | undefined
   let working = false
   let exportError = false

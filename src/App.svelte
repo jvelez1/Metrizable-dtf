@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte'
   import {
+    Shirt,
     FolderOpen,
     LayoutGrid,
     Download,
@@ -36,6 +37,9 @@
     BookMarked,
     Trash2,
   } from '@lucide/svelte'
+  import GarmentStudio from './GarmentStudio.svelte'
+  import {zones,type Garment} from './garment'
+  import {areaDocument} from './garmentCommands'
   import Variants from './Variants.svelte'
   import Workspace from './Workspace.svelte'
   import StudioPanel from './Studio.svelte'
@@ -233,7 +237,7 @@
         const update = await projectAccess()
         if (stop || access !== seen) return
         access = update
-        await applyProjectUpdates(update, () => !stop && !catalogBusy && !comparing)
+        await applyProjectUpdates(update, () => !stop && !catalogBusy && !comparing && cleanFitting())
       } catch {
         // Access is optional. Ordinary editing and autosave work without the connector.
       } finally {
@@ -249,7 +253,7 @@
         const clean = () =>
           !stop &&
           !initial &&
-          !comparing &&
+          !comparing && !fitting &&
           prior === doc &&
           seq === saveSeq &&
           !problem &&
@@ -338,6 +342,44 @@
 
   let workspace: Workspace
   let library = false
+  let fitting = false
+  let fittingEdit=false
+  let sharingGarment=false
+  let mockup:HTMLCanvasElement|undefined
+  let trusted=false
+  function cleanFitting() {
+    return !fitting || (!fittingEdit && !document.querySelector('dialog[data-garment] input:not([type=checkbox]):focus,dialog[data-garment] select:focus'))
+  }
+  function showGarment(){
+    fittingEdit=false
+    mockup=undefined
+    fitting=true
+  }
+  let shirtButton: HTMLButtonElement
+  function closeFitting() {
+    fitting = false
+    fittingEdit=false
+    sharingGarment=false
+    mockup=undefined
+    void tick().then(() => shirtButton.focus())
+  }
+  async function garmentChoices() {
+    if (hosted) {
+      await flush()
+      if (problem || !fitting) return []
+      const list=await catalog()
+      if(!fitting)return []
+      showCatalog(list)
+    }
+    const items = !hosted && !designs.length ? samples(!sampleActive) : designs
+    return items.filter(item=>!item.trash && item.id!==activeId)
+  }
+  function applyPlacement(garment: Garment, width: number, prints: NonNullable<DocumentState['prints']>) {
+    if (!doc) return
+    if(Object.keys(prints).length) doc={...doc,prints}
+    change({ garment, width })
+    closeFitting()
+  }
   let comparing = false
   let variantTrigger: HTMLButtonElement
   let variantBase: Design | undefined
@@ -550,15 +592,18 @@
     const prior = doc, seq = saveSeq
     const clean = () => available() && prior === doc && seq === saveSeq && !initial && !problem &&
       !loading && !pending && !exporting && !writing &&
-      !document.querySelector('dialog[open]:not(.desk)') &&
-      !(document.activeElement instanceof HTMLInputElement && !library) &&
+      !document.querySelector('dialog[open]:not(.desk):not([data-garment])') &&
+      !(document.activeElement instanceof HTMLInputElement && !library && !fitting) &&
       (status === 'Saved locally' || (sampleActive && !status))
     if (!prior || !clean()) return false
     const result = await followProject(update, prior, clean)
     if (!result || !clean()) return false
     if (result.next) {
       ++saveSeq
+      const garmentChanged=JSON.stringify(settings.garment)!==JSON.stringify(result.next.snapshots[result.next.cursor].garment)
       openDocument(result.next, normalize(result.next))
+      if(!library && garmentChanged && settings.garment)showGarment()
+      else if(fitting && !settings.garment)closeFitting()
       status = 'Saved locally'
       render(0)
     }
@@ -859,6 +904,7 @@
       initial ||
       library ||
       comparing ||
+      !cleanFitting() ||
       status === 'Saving…' ||
       status === 'Unsaved changes'
     )
@@ -878,7 +924,10 @@
           if (JSON.stringify(layer) !== JSON.stringify(before[i])) chosenLayer = i
         })
       }
+      const garmentChanged=JSON.stringify(settings.garment)!==JSON.stringify(candidate.snapshots[candidate.cursor].garment)
       doc = candidate
+      if(garmentChanged && candidate.snapshots[candidate.cursor].garment)showGarment()
+      else if(fitting && !candidate.snapshots[candidate.cursor].garment)closeFitting()
       view = 'Processed'
       toast(lang === 'es' ? 'Cambio de IA guardado · ⌘Z para deshacer' : 'AI edit saved · ⌘Z to undo')
       settings = doc.snapshots[doc.cursor]
@@ -1006,7 +1055,7 @@
   // Every setting that a reset or a recipe has to replace.
   const initialSettings = { ...added, shadows: undefined, highlights: undefined, ...base }
   function reset() {
-    if (doc) change({ ...initialSettings, studio: undefined, width: importWidth(doc.source) })
+    if (doc) change({ ...initialSettings, studio: undefined, garment: undefined, width: importWidth(doc.source) })
   }
   async function loadPattern(f?: File) {
     if (!f || !doc || exporting || initial) return
@@ -1150,8 +1199,12 @@
     modal.showModal()
   }
   let cancelOutput: (() => void) | undefined
-  async function generate(signal: AbortSignal) {
+  async function generate(signal: AbortSignal, area?:number) {
     if (!doc || exporting || busy || loading || signal.aborted) throw Error('render')
+    const print=area===undefined?undefined:areaDocument(doc,zones[area])
+    const target=print?.source??doc
+    const params=print?.settings??settings
+    const svg=target===doc?normalized:normalize(target)
     const worker = (output = new Worker())
     exporting = true
     const name = stem(activeLabel ? activeLabel + '.png' : doc.source.name) + '_' + settings.width + 'mm_' + settings.ppi + 'ppi.png'
@@ -1166,11 +1219,11 @@
         worker.onerror = () => reject(Error('render'))
         worker.postMessage({
           id: ticket,
-          source: doc!.source,
-          settings,
-          pattern: patternOf(doc!, settings),
-          normalized,
-          objects: objectShapes(normalized, settings.studio),
+          source:target.source,
+          settings:params,
+          pattern:patternOf(target,params),
+          normalized:svg,
+          objects:objectShapes(svg,params.studio),
           mode: 'export',
           token,
           endpoint,
@@ -1227,7 +1280,7 @@
       command = mod && ['s', 'o', 'e'].includes(k)
     // Otherwise the browser saves or opens a web page instead of the project.
     if (command) e.preventDefault()
-    if (comparing) return
+    if (comparing || fitting) return
     if (library) {
       if (catalogBusy || document.querySelectorAll('dialog[open]').length > 1) return
       if (mod && k === 'o' && !loading && !modal.open) file.click()
@@ -1284,7 +1337,7 @@
   }}
   on:drop|preventDefault={(e) => {
     dragFiles = false
-    if(comparing || catalogBusy || (library && document.querySelectorAll('dialog[open]').length>1))return
+    if(fitting || comparing || catalogBusy || (library && document.querySelectorAll('dialog[open]').length>1))return
     if (library && e.dataTransfer && e.dataTransfer.files.length > 1)
       libraryError = t('Import one file at a time.')
     else if (!modal.open) upload(e.dataTransfer?.files[0])
@@ -1315,7 +1368,7 @@
 />
 <input class="hidden" bind:this={file} type="file" accept=".mdtf,.svg,.png" on:change={receive} />
 
-<header inert={comparing}>
+<header inert={comparing || fitting}>
   <div class="brand">
     <svg width="28" height="27" viewBox="0 0 32 30" aria-hidden="true">
       <path fill="currentColor" d="M1 26 7 4h6L7 26zm9 0L16 4h6l-6 22zm9 0 6-22h6l-6 22z" />
@@ -1360,6 +1413,9 @@
     aria-label={t('Variants')} title={t('Variants')} disabled={!controls || !!problem || comparing} on:click={variants}>
     <Columns2/><span>{t('Variants')}</span>
   </button>
+  <button class="workspace-button shirt-button" bind:this={shirtButton} aria-haspopup="dialog"
+    aria-label={t('Garment Studio')} title={t('Garment Studio')} disabled={!controls || !!problem || fitting}
+    on:click={showGarment}><Shirt/><span>{t('Garment')}</span></button>
   <div class="bar sep">
     <button
       class="icon"
@@ -1382,9 +1438,10 @@
   </div>
   <div class="grow"></div>
   <div class="bar">
-    {#if hosted && doc && !initial && !library && !comparing}
+    {#if hosted && doc && !initial && !library && !comparing && (!fitting || trusted)}
       {#key documentEpoch}
         <Share
+          bind:trusted
           {generate}
           commit={commitReview}
           revert={historyStep}
@@ -1399,6 +1456,8 @@
             error,
             pending: status === 'Saving…' || status === 'Unsaved changes',
             seq: saveSeq + 1,
+            garmentBusy:fitting && fittingEdit,
+            mockup:fitting && sharingGarment && !fittingEdit ? mockup : undefined,
           }}
         />
       {/key}
@@ -1410,7 +1469,7 @@
   </div>
 </header>
 
-<main inert={comparing}>
+<main inert={comparing || fitting}>
   <article>
     <div class="tools">
       <div class="filename">
@@ -2128,6 +2187,13 @@
         {t('Recover')}
       </button>{/if}
   </div>{/if}
+{#if fitting && doc}
+  {#key doc.snapshots[doc.cursor]}
+  <GarmentStudio {doc} {lang} {normalized} live={trusted} bind:editing={fittingEdit}
+    bind:liveCanvas={mockup} bind:shareImage={sharingGarment} locked={exporting || !!problem} title={activeLabel || stem(doc.source.name)}
+    choices={garmentChoices} read={readDesign} close={closeFitting} apply={applyPlacement} />
+  {/key}
+{/if}
 {#if variantBase}
   <Variants {lang} background={bg} {custom} current={variantBase} {siblings}
     read={readDesign} create={createVariant} choose={chooseVariant} close={closeVariants} />
