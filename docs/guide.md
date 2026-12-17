@@ -148,6 +148,17 @@ working copy. The first upgrade keeps the old `current.mdtf` as a rollback
 snapshot. Earlier builds only see that snapshot. Export newer edits before
 downgrading. Keep backups private because they contain original artwork.
 
+## Compare variants
+
+1. Open a design and select **Variants** beside **Workspace**. Enter a name such as **Rose** and choose **Create and edit**. If a comparison is already open, select **New variant** first.
+2. Apply Gold in Studio. To try Chrome from the same starting point, reopen **Variants**, select the original and choose **Edit** on its card. Create **Silver** from there. A copy starts with the current settings and history of the design in the editor. Each copy has its own undo and redo.
+3. With Silver open, choose **Variants → Compare with → Rose**. Both drafts use the same physical scale and background. A 100 mm design looks half as wide as a 200 mm one. The background is for inspection only.
+4. Choose **Edit** to continue working or **Review PNG** on the version you want. That version becomes active. Check its dimensions and preflight before **Download PNG**. If another tab changed the library, refresh the comparison before deciding.
+
+In the hosted editor, variants and Workspace duplicates share one stored original. Trash hides a version from comparison. A new import creates a separate original even when the file looks identical. A saved Prepare recipe can be reused across versions. Changing a recipe later leaves previously applied settings intact.
+
+**Save project** downloads the selected version with its artwork and history. Each portable file opens independently, without a link to the other versions. In standalone file mode, save each version you want to keep before leaving the tab.
+
 ## Autosave and recovery
 
 The launcher is prepared for the local rootless connection named `podman-machine-default`. See the [acceptance record](acceptance/issue-4.md) for what was tested on a real Mac.

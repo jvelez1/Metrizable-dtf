@@ -8,6 +8,7 @@ struct Grant {
     id: String,
     project: Vec<u8>,
     edit: bool,
+    variants: bool,
     expires: Instant,
     pending: Option<Vec<u8>>,
 }
@@ -74,9 +75,9 @@ impl Access {
                 else {
                     return error(422);
                 };
-                if !matches!(mode, b"edit" | b"read")
+                if !matches!(mode, b"edit" | b"read" | b"variants")
                     || text(project).is_err()
-                    || (!doc.is_empty() && (mode != b"edit" || artwork(doc).is_none()))
+                    || (!doc.is_empty() && (mode == b"read" || artwork(doc).is_none()))
                 {
                     return error(422);
                 }
@@ -98,7 +99,8 @@ impl Access {
                 self.grant = Some(Grant {
                     id,
                     project: project.to_vec(),
-                    edit: mode == b"edit",
+                    edit: mode != b"read",
+                    variants: mode == b"variants",
                     expires: now + Duration::from_secs(3600),
                     pending: (!doc.is_empty()).then(|| doc.to_vec()),
                 });
@@ -113,11 +115,12 @@ impl Access {
             let project = g.map_or(&[][..], |v| v.project.as_slice());
             // The project name follows a single newline and cannot contain controls.
             let mut status = format!(
-                "{start} {} {} {} {}\n",
+                "{start} {} {} {} {} {}\n",
                 *revision,
                 g.is_some_and(|v| v.edit),
                 g.is_some_and(|v| v.pending.is_some()),
-                g.map_or(0, |v| v.expires.duration_since(now).as_secs().max(1))
+                g.map_or(0, |v| v.expires.duration_since(now).as_secs().max(1)),
+                g.is_some_and(|v| v.variants)
             )
             .into_bytes();
             status.extend_from_slice(project);
@@ -171,9 +174,10 @@ impl Grant {
             std::str::from_utf8(data).map_err(|_| invalid())?;
             let items = scalar(&connect(dir)?, SEARCH, &[&self.project, data])?;
             let mut result = format!(
-                r#"{{"grantId":"{}","revision":"{rev}","editable":{},"importReady":{},"items":"#,
+                r#"{{"grantId":"{}","revision":"{rev}","editable":{},"canCreateVariants":{},"importReady":{},"items":"#,
                 self.id,
                 self.edit,
+                self.variants,
                 self.pending.is_some()
             )
             .into_bytes();
@@ -203,21 +207,42 @@ impl Grant {
                     SELECT max(0,max(id))+1,CAST(? AS TEXT),last_insert_rowid(),?,?,max(recent)+1 FROM designs RETURNING id",
                     &[&self.project,&doc[..mid-source.len()],&doc[mid..]])?
             }
-            ("read" | "save", [key]) => {
+            ("read" | "save" | "variant", [key]) => {
+                if *op == "variant" && !self.variants {
+                    return Err(denied());
+                }
                 check_id(key)?;
                 let id = key.as_bytes();
                 scalar(&db,"SELECT id FROM designs WHERE project=CAST(? AS TEXT) AND id=CAST(? AS INTEGER) AND trash=0 AND asset IS NOT NULL",&[&self.project,id])?;
                 if *op == "read" {
                     return read(&db, id);
                 }
-                let source = artwork(data).ok_or_else(invalid)?;
-                let mid = data.len() - 32;
-                scalar(
-                    &db,
-                    "UPDATE designs SET header=?,digest=? WHERE id=CAST(? AS INTEGER)
-                  AND (SELECT source FROM assets WHERE assets.id=designs.asset)=? RETURNING id",
-                    &[&data[..mid - source.len()], &data[mid..], id, source],
-                )?
+                if *op == "variant" {
+                    let label = std::str::from_utf8(data).map_err(|_| invalid())?.trim();
+                    if label.encode_utf16().count() > 64 {
+                        return Err(invalid());
+                    }
+                    let exists = scalar(
+                        &db,
+                        "SELECT EXISTS(SELECT 1 FROM designs WHERE
+                        asset=(SELECT asset FROM designs WHERE id=CAST(? AS INTEGER)) AND trash=0
+                        AND project=CAST(? AS TEXT) AND label=CAST(? AS TEXT) COLLATE NOCASE)",
+                        &[id, &self.project, label.as_bytes()],
+                    )?;
+                    if exists == b"1" {
+                        return Err(invalid());
+                    }
+                    duplicate(&db, id, label.as_bytes())?
+                } else {
+                    let source = artwork(data).ok_or_else(invalid)?;
+                    let mid = data.len() - 32;
+                    scalar(
+                        &db,
+                        "UPDATE designs SET header=?,digest=? WHERE id=CAST(? AS INTEGER)
+                      AND (SELECT source FROM assets WHERE assets.id=designs.asset)=? RETURNING id",
+                        &[&data[..mid - source.len()], &data[mid..], id, source],
+                    )?
+                }
             }
             _ => return Err(denied()),
         };
@@ -246,6 +271,7 @@ fn expiration_discards_access_and_staged_bytes() {
         id: "0".repeat(32),
         project: b"Coast Club".to_vec(),
         edit: true,
+        variants: false,
         expires: Instant::now(),
         pending: Some(vec![1]),
     });

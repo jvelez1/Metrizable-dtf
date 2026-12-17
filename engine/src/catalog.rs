@@ -186,6 +186,17 @@ fn text(body: &[u8]) -> io::Result<&[u8]> {
     }
     Ok(body)
 }
+// Caller holds the transaction and has checked the caller's project scope.
+// The new design shares the immutable artwork, never the editable row.
+fn duplicate(db: &Db, id: &[u8], label: &[u8]) -> io::Result<Vec<u8>> {
+    scalar(
+        db,
+        "INSERT INTO designs(id,label,project,asset,header,digest,recent)
+         SELECT (SELECT max(0,max(id))+1 FROM designs),CAST(? AS TEXT),project,asset,header,digest,(SELECT max(recent)+1 FROM designs)
+         FROM designs WHERE id=CAST(? AS INTEGER) AND header IS NOT NULL AND trash=0 RETURNING id",
+        &[text(label)?, id],
+    )
+}
 fn change(db: &Db, op: &str, key: &str, body: &[u8]) -> io::Result<()> {
     if op == "example" && key == "0" {
         let [n, p, rest @ ..] = body else {
@@ -238,9 +249,7 @@ fn change(db: &Db, op: &str, key: &str, body: &[u8]) -> io::Result<()> {
             )?;
         }
         "duplicate" => {
-            scalar(db,"INSERT INTO designs(id,label,project,asset,header,digest,recent)
-                SELECT (SELECT max(0,max(id))+1 FROM designs),CAST(? AS TEXT),project,asset,header,digest,(SELECT max(recent)+1 FROM designs)
-                FROM designs WHERE id=CAST(? AS INTEGER) AND header IS NOT NULL AND trash=0 RETURNING id",&[text(body)?,id])?;
+            duplicate(db, id, body)?;
         }
         _ => return Err(invalid()),
     }

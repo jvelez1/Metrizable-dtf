@@ -66,7 +66,7 @@ async function run(mode: string, args: string[], check: (call: Call) => Promise<
     })
     await send('notifications/initialized', {}, true)
     const { tools } = await send<ToolList>('tools/list')
-    assert.equal(tools.length, mode === 'editor' ? 11 : mode === 'live' ? 12 : mode === 'project' ? 6 : 4)
+    assert.equal(tools.length, mode === 'editor' ? 11 : mode === 'live' ? 12 : mode === 'project' ? 7 : 4)
     const call: Call = async <T>(name: string, params: Record<string, unknown> = {}, fail = false) => {
       const r = await send<CallResult>('tools/call', { name, arguments: params })
       const text = r.content[0]?.text ?? ''
@@ -221,7 +221,7 @@ await run('project', [], async (call) => {
   )
   owner(
     'grant',
-    Buffer.concat([Buffer.from('edit\nCoast Club\n'), Buffer.from(await (await pack(doc)).arrayBuffer())]),
+    Buffer.concat([Buffer.from('variants\nCoast Club\n'), Buffer.from(await (await pack(doc)).arrayBuffer())]),
   )
   const { grantId, revision } = await call<Scope>('project_search', { query: '' })
   const created = await call<Target>('project_import', { grantId, revision })
@@ -232,6 +232,9 @@ await run('project', [], async (call) => {
     widthPx: 300,
     heightPx: 150,
   })
+  const copy = await call<Target>('project_variant', { ...target, name: 'Silver' })
+  assert.notEqual(copy.designId, target.designId)
+  assert.deepEqual((await call<{ output: Measurement }>('project_inspect', copy)).output, {widthPx: 300, heightPx: 150})
   owner('revoke', Buffer.alloc(0))
   assert.equal(await call<string>('project_search', { query: '' }, true), 'not_authorized')
   console.log('PASS isolated project stdio, scoped import, native dimensions, conflict and revocation')

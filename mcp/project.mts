@@ -87,10 +87,11 @@ export async function execute(op: string, args: unknown, request: Request, engin
     if (!object(result) || !Array.isArray(result.items)) throw Error('unavailable')
     return { ...result, items: result.items.slice(0, 50), truncated: result.items.length > 50 }
   }
-  if (!['inspect', 'edit', 'undo', 'redo', 'import'].includes(op)) throw Error('invalid_arguments')
+  if (!['inspect', 'edit', 'undo', 'redo', 'import', 'variant'].includes(op)) throw Error('invalid_arguments')
   const fields = ['grantId', 'revision']
   if (op !== 'import') fields.push('designId')
   if (op === 'edit') fields.push('changes')
+  if (op === 'variant') fields.push('name')
   keys(args, fields)
   const { grantId, revision, designId } = args
   if (
@@ -105,6 +106,12 @@ export async function execute(op: string, args: unknown, request: Request, engin
   if (typeof designId !== 'number' || !Number.isSafeInteger(designId) || !designId)
     throw Error('invalid_arguments')
   const target = version + '/' + designId
+  if (op === 'variant') {
+    const name = args.name
+    if (typeof name !== 'string' || !name.trim() || name.trim().length > 64 || /[\x00-\x1f\x7f]/.test(name))
+      throw Error('invalid_arguments')
+    return (await send('variant/' + target, name.trim())).json()
+  }
   const bytes = await (await send('read/' + target)).arrayBuffer()
   let doc = await load('saved.mdtf', new Uint8Array(bytes))
   if (op === 'edit') {

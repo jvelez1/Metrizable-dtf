@@ -12,6 +12,7 @@ npm test
 # npm test, which the editor image runs without a Rust toolchain.
 node --import tsx tests/editor.ts --share
 node --import tsx tests/editor.ts --live
+node --import tsx tests/editor.ts --variants
 node --import tsx tests/library.ts --restart
 sh tests/live-launcher.sh
 node --import tsx tests/automation.ts

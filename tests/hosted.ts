@@ -148,6 +148,7 @@ try {
   await button('Import into project').waitFor()
   await button('Project MCP').click()
   await page.getByLabel('Allow automatic edits, undo and redo').check()
+  await page.getByLabel('Allow creating variants').check()
   await page.locator('dialog[open] input[accept=".png,.svg"]').setInputFiles({
     name: 'Approved.svg',
     mimeType: 'image/svg+xml',
@@ -164,13 +165,14 @@ try {
     project,
     async (tools, call) => {
       assert(tools.includes('project_import'))
+      assert(tools.includes('project_variant'))
       type Scope = { grantId: string; revision: string }
       type Target = Scope & { designId: number }
-      const scope = await call<Scope & { items: unknown[]; importReady: boolean }>('project_search', {
+      const scope = await call<Scope & { items: unknown[]; importReady: boolean; canCreateVariants: boolean }>('project_search', {
         query: '',
       })
       assert.deepEqual(scope.items, [])
-      assert(scope.importReady)
+      assert(scope.importReady && scope.canCreateVariants)
       const { grantId, revision } = scope
       const created = await call<Target>('project_import', { grantId, revision })
       const changes = { width: 50.8, finish: 'chrome' }
@@ -181,6 +183,11 @@ try {
         designId: created.designId,
       })
       assert.deepEqual(output, { widthPx: 600, heightPx: 300 })
+      const fork = await call<Target>('project_variant', {
+        grantId, revision: edited.revision, designId: created.designId, name: 'Copper',
+      })
+      assert.notEqual(fork.designId, created.designId)
+      await call('project_edit', { ...fork, changes: { width: 25.4, finish: 'gold' } })
       page = await open()
       await filename('Circuit 08.svg')
       await button('Workspace').click()
@@ -189,6 +196,27 @@ try {
       await button('Open Approved.svg').click()
       await filename('Approved.svg')
       assert.equal(await page.getByLabel('Width', { exact: true }).inputValue(), '50.8')
+      await button('Variants').click()
+      const compare = page.getByRole('dialog', { name: 'Variants', exact: true })
+      await button('Review PNG Copper').waitFor()
+      await compare.getByRole('button', { name: 'Paper', exact: true }).click()
+      const sizes = await compare.locator('.frame.paper canvas').evaluateAll(nodes =>
+        nodes.map(el => el.getBoundingClientRect().width),
+      )
+      assert.equal(sizes.length, 2)
+      assert(Math.abs(sizes[0] - sizes[1] * 2) < 1 && sizes[1] > 0)
+      await button('Review PNG Copper').click()
+      const download = page.waitForEvent('download')
+      await button('Download PNG').click()
+      const file = await download
+      assert.equal(file.suggestedFilename(), 'Copper_25.4mm_300ppi.png')
+      const png = PNG.sync.read(readFileSync(await file.path()))
+      assert.deepEqual([png.width, png.height], [300, 150])
+      await filename('Copper')
+      await page.reload()
+      await filename('Copper')
+      assert.equal(await page.getByLabel('Width', { exact: true }).inputValue(), '25.4')
+      console.log('PASS Codex Project fork, shared scale, selected PNG and reopened variant')
       await button('Workspace').click()
       await button('Project access active').click()
       await button('Revoke project access').click()

@@ -42,6 +42,7 @@ type Result = {
   settings: Settings
   svgObjectCount: number
   importReady: boolean
+  canCreateVariants: boolean
   canRedo: boolean
 }
 const run = async (op: string, args: unknown): Promise<Result> => execute(op, args, send, engine)
@@ -73,6 +74,8 @@ try {
   await assert.rejects(run('inspect', target(first)), /not_authorized/)
   const fresh = await search()
   assert(fresh.importReady)
+  assert.equal(fresh.canCreateVariants, false)
+  await assert.rejects(run('variant', { ...target(fresh), name: 'Denied' }), /not_authorized/)
   const { revision, grantId } = fresh
   await assert.rejects(run('import', { revision, grantId, path: '/tmp/test' }), /invalid_arguments/)
   await assert.rejects(edit(fresh, { width: 40, path: '../test' }), /invalid_patch/)
@@ -224,7 +227,24 @@ try {
   assert.deepEqual(last.settings.studio?.layers?.[1].mix, mixed)
   last = await edit(last, { effectMix: [] })
   assert.equal(last.settings.studio?.layers?.[1].mix, undefined)
+  assert.equal((await post('project/revoke')).status, 200)
+  await grant('variants\nCoast Club\n')
+  const allow = await search()
+  assert(allow.canCreateVariants)
+  for (const name of ['', ' ', 'bad\nlabel', 'x'.repeat(65)])
+    await assert.rejects(run('variant', { ...target(allow), name }), /invalid_arguments/)
+  for (const id of [2,3])
+    await assert.rejects(run('variant', { ...target(allow, id), name: 'Denied' }), /not_found/)
+  const copy = await run('variant', { ...target(allow), name: 'Cobre' })
+  assert.notEqual(copy.designId, 1)
+  await assert.rejects(run('variant', { ...target(allow), name: 'Repeat' }), /stale/)
+  await assert.rejects(run('variant', { ...target(copy), name: 'cobre' }), /request_rejected/)
+  const changedCopy = await run('edit', { ...target(copy, copy.designId), changes: { width: 76.2 } })
+  assert.equal(changedCopy.settings.width, 76.2)
+  assert.equal((await run('inspect', target(changedCopy))).settings.width, 50.8)
   const before = await search()
+  assert(before.items.some((item) => item.designId === copy.designId && item.label === 'Cobre'))
+  console.log('PASS Project variants require a separate grant, reject stale or unrelated designs and edit independently')
   await host.close()
   host = await fixture(host.dir)
   await assert.rejects(search(), /not_authorized/)
